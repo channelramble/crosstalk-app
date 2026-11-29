@@ -212,7 +212,7 @@ test.describe("on a computer", () => {
     await page.keyboard.press("Control+k");
     await expect(search).toBeFocused();
     // Not from under a sheet: it has the keyboard.
-    await page.getByRole("button", { name: "Chat settings" }).click();
+    await page.getByRole("button", { name: "Chat settings", exact: true }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await page.keyboard.press("Control+k");
     await expect(search).not.toBeFocused();
@@ -254,7 +254,7 @@ test.describe("on a computer", () => {
 
   test("an icon-only button says its name under the mouse; one with words on it, or a tooltip of its own, is left as it is", async ({ page }) => {
     await open(page, "$long");
-    await page.getByRole("button", { name: "Chat settings" }).click();
+    await page.getByRole("button", { name: "Chat settings", exact: true }).click();
     const close = page.getByRole("dialog").getByRole("button", { name: "Close" });
     await expect(close).not.toHaveAttribute("title", /./);
     await close.hover();
@@ -264,7 +264,7 @@ test.describe("on a computer", () => {
     await cancel.hover();
     await expect(cancel).not.toHaveAttribute("title", /./);
     await page.keyboard.press("Escape");
-    const settings = page.getByRole("button", { name: "Chat settings" });
+    const settings = page.getByRole("button", { name: "Chat settings", exact: true });
     await settings.hover();
     await expect(settings).toHaveAttribute("title", "Chat settings");
   });

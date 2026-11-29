@@ -70,7 +70,8 @@
   padding-top: 4px;
   padding-bottom: max(4px, calc(var(--safe-bottom) - 14px));
 }
-:root.keyboard-open[data-nav="bottom"] .app.mobile .main > .topbar {
+/* (Not while it's the bar being typed in: a chat's name is changed there.) */
+:root.keyboard-open[data-nav="bottom"] .app.mobile .main > .topbar:not(:focus-within) {
   display: none;
 }
 /* What used to be last on the screen has the bar under it now. */

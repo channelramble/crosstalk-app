@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.13.0
+
+- **A chat's name is changed where it's shown.** Tap (or click) the name in the chat's bar: it becomes a box with
+  the name selected. Enter or a tap elsewhere saves it, Escape puts it back. In Chat settings, the This chat row
+  now says "Rename, pin, duplicate, export or delete", so the name box inside it can be found.
+- **The weekly Fable limit is said as what it is.** Claude Code has a weekly allowance for Fable of its own. When it
+  ran out, a reply said "Claude Code is out of messages", though every other model still had usage. It now says
+  "Claude Code's weekly Fable limit is used up", when it comes back, and that other models still work, with
+  **Change model** under it to pick one. The same goes for any other limit on one family of models (Opus, Sonnet).
+- **A warning before a limit runs out.** When an agent's weekly limit passes 80%, and again at 95% (a shorter one at
+  90%), every open device says so, with when it resets, and a notification goes to your phone. For a limit on one
+  family of models (the weekly Fable limit) it says that chats on it will stop and to switch them to another model to
+  keep going. Once per limit and period: it doesn't repeat, or come again after a restart.
+
+**Textures are the whole look now**
+- **A texture draws everything, not just the bars.** Skeuomorphic, Liquid glass and Aero used to repaint the top bar,
+  the buttons and a few fields, and leave the rest flat. Each now draws the whole app in its material: cards and rows,
+  the glyphs and the tiles they sit on in Settings, every kind of button and field, switches, meters and counts, a
+  chat's bubbles, code, steps, requests and status line, the chats list, menus and sheets. The app works exactly as
+  it does under Flat: nothing changes size or place, and words read as well as they did.
+  - **Skeuomorphic:** plates and wells of brushed metal, engraved glyphs on glossy tiles, screens let into the page
+    for code and steps, a band of warning tape on a request.
+  - **Liquid glass:** everything rounded all the way, with rims, inner glows and beads of glass; glyphs with a body
+    and a small shadow.
+  - **Aero:** small window corners, panes with a lip of gloss, two-tone buttons that glow under a pointer, glossy
+    tiles and meters.
+- **Aqua**, a fifth texture, after the first Mac OS X: pinstripes on every panel, lozenge buttons of clear gel, round
+  jewels for tiles, counts and knobs, candy-striped switches and meters, and your own messages as gel.
+- **Themes made for a texture.** Each texture has three of its own, on a white, a dark grey and a true black page:
+  Metal (brushed aluminium and graphite), Aqua (pinstripes and ripples of blue), Pools (soft pools of colour to see
+  through glass) and Beams (bands of light for Aero). Pick a texture and Settings recommends its three, under the
+  textures and first among the themes; every other theme still works with every texture.
+
 ## 0.12.1
 
 - **Navigation at the bottom sits lower on a phone with a home indicator.** The bar stood on an empty band about as

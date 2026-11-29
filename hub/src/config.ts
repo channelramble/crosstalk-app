@@ -2,7 +2,7 @@ import { mkdirSync, existsSync, readFileSync, writeFileSync, chmodSync, closeSyn
 import { homedir, hostname } from "node:os";
 import { join, resolve } from "node:path";
 
-export const HUB_VERSION = "0.12.1";
+export const HUB_VERSION = "0.13.0";
 /** A random name for this run of the hub, new at every start. It tells nothing about the machine; the hub knows its own answer by it. */
 export const HUB_RUN = crypto.randomUUID();
 

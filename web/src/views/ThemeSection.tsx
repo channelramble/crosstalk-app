@@ -15,6 +15,7 @@ import {
   PRESET_GROUPS,
   PRESETS,
   presetById,
+  presetsFor,
   previewVars,
   TEXTURES,
   isGlassy,
@@ -34,7 +35,8 @@ import { ConfirmButton, Switch } from "../ui";
 /**
  * Settings → This device → Theme: the looks to pick from, each drawn small in its own colours and put on the moment
  * it's tapped; then your own (a colour, a gradient or a picture, with what panels look like over it), which changes the
- * app as each control moves; then the texture, which draws whatever theme is on as flat, as brushed metal, as glass or as Aero's frosted frames.
+ * app as each control moves; then the texture, which draws whatever theme is on as flat, as brushed metal, as Aqua's pinstripes and gel, as glass or as Aero's
+ * frosted frames, with the looks made for it offered under it.
  * Kept on this device only (themeDevice.ts).
  */
 export function ThemeSection() {
@@ -55,16 +57,33 @@ export function ThemeSection() {
       <div className="card theme-card">
         <div className="help">How Crosstalk looks on this device. Your other devices keep their own look.</div>
         <div className="theme-tiles" role="radiogroup" aria-label="Theme" onKeyDown={arrowKeys}>
-          {PRESET_GROUPS.map((group) => (
-            <div className="theme-group" key={group}>
-              <div className="theme-group-name">{group}</div>
-              <div className="theme-grid">
-                {PRESETS.filter((p) => p.group === group).map((p) => (
-                  <Tile key={p.id} id={p.id} name={p.name} about={p.about} on={theme.theme === p.id} vars={presetPreview(p.id)} onPick={() => set({ theme: p.id })} />
-                ))}
+          {PRESET_GROUPS.map((group) => {
+            // The looks made for a texture: the ones for the texture in use first, marked as going with it; each of the
+            // others says whose it is. Any of them works under any texture.
+            const inGroup = PRESETS.filter((p) => p.group === group);
+            const shown = [...inGroup.filter((p) => p.for === theme.texture), ...inGroup.filter((p) => p.for !== theme.texture)];
+            if (!shown.length) return null;
+            return (
+              <div className="theme-group" key={group}>
+                <div className="theme-group-name">{group}</div>
+                <div className="theme-grid">
+                  {shown.map((p) => (
+                    <Tile
+                      key={p.id}
+                      id={p.id}
+                      name={p.name}
+                      about={p.for ? `${p.about} Made for the ${textureName(p.for)} texture.` : p.about}
+                      on={theme.theme === p.id}
+                      vars={presetPreview(p.id)}
+                      onPick={() => set({ theme: p.id })}
+                      note={p.for ? (p.for === theme.texture ? "Recommended" : textureName(p.for)) : undefined}
+                      recommended={!!p.for && p.for === theme.texture}
+                    />
+                  ))}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
           <div className="theme-group">
             <div className="theme-group-name">Yours</div>
             <div className="theme-grid">
@@ -96,12 +115,13 @@ export function ThemeSection() {
 
       <section className="card texture-card" aria-labelledby={textureId}>
         <h3 id={textureId}>Texture</h3>
-        <div className="help">How bars, buttons and panels are drawn. It works with every theme and changes none of its colours.</div>
+        <div className="help">What everything is made of: the bars, buttons, panels and glyphs of the whole app. It works with every theme and changes none of its colours, and the app works the same under each.</div>
         <div className="texture-grid" role="radiogroup" aria-label="Texture" onKeyDown={arrowKeys}>
           {TEXTURES.map((t) => (
             <TextureTile key={t.id} id={t.id} name={t.name} about={t.about} on={theme.texture === t.id} onPick={() => set({ texture: t.id })} />
           ))}
         </div>
+        <MadeFor texture={theme.texture} theme={theme.theme} onPick={(id) => set({ theme: id })} />
       </section>
 
       <section className="card" aria-label="Reduce see-through effects">
@@ -142,8 +162,13 @@ function presetPreview(id: string): Record<string, string> {
   return vars;
 }
 
-/** One look, drawn small in its own colours. */
-function Tile({ id, name, about, on, vars, onPick }: { id: string; name: string; about: string; on: boolean; vars: Record<string, string>; onPick: () => void }) {
+const textureName = (id: Texture) => TEXTURES.find((t) => t.id === id)?.name ?? id;
+
+/**
+ * One look, drawn small in its own colours. `note`: a quiet line under its name (a look made for a texture says which,
+ * or that it's the one recommended with the texture in use).
+ */
+function Tile({ id, name, about, on, vars, onPick, note, recommended = false }: { id: string; name: string; about: string; on: boolean; vars: Record<string, string>; onPick: () => void; note?: string; recommended?: boolean }) {
   return (
     <button type="button" role="radio" aria-checked={on} aria-label={`${name}. ${about}`} title={about} className={`theme-tile${on ? " on" : ""}`} onClick={onPick} data-theme-tile={id}>
       <Preview vars={vars} />
@@ -153,7 +178,37 @@ function Tile({ id, name, about, on, vars, onPick }: { id: string; name: string;
         </span>
       )}
       <span className="theme-tile-name">{name}</span>
+      {note && (
+        <span className={`theme-tile-note${recommended ? " rec" : ""}`} aria-hidden="true">
+          {note}
+        </span>
+      )}
     </button>
+  );
+}
+
+/**
+ * Under the textures: the looks made for the one in use (its own background on a white, a dark grey and a true black
+ * page), one tap each. A recommendation and no more: every theme works with every texture.
+ */
+function MadeFor({ texture, theme, onPick }: { texture: Texture; theme: string; onPick: (id: string) => void }) {
+  const made = presetsFor(texture);
+  if (!made.length) return null;
+  const name = textureName(texture);
+  return (
+    <div className="texture-made" role="group" aria-label={`Themes made for ${name}`}>
+      <div className="help">
+        {made.some((p) => p.id === theme) ? `This theme was made for ${name}.` : `${name} looks best on a theme made for it. Any other theme works too.`}
+      </div>
+      <div className="texture-made-row">
+        {made.map((p) => (
+          <button key={p.id} type="button" className={`btn small texture-made-btn${p.id === theme ? " on" : ""}`} aria-pressed={p.id === theme} title={p.about} onClick={() => onPick(p.id)} data-made-for={p.id}>
+            <span className="texture-made-dot" style={presetPreview(p.id) as CSSProperties} aria-hidden="true" />
+            {p.name}
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
 

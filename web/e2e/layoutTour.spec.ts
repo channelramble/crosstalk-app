@@ -151,7 +151,7 @@ test("every main screen fits, with a picture of each", async ({ page }) => {
     await look("chat-typing");
     await input.fill("");
 
-    await page.getByRole("button", { name: "Chat settings" }).click();
+    await page.getByRole("button", { name: "Chat settings", exact: true }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await look("chat-settings");
     await page.keyboard.press("Escape");

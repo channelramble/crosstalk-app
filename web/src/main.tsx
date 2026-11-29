@@ -24,6 +24,10 @@ import "./styles/together.css";
 import "./styles/themes.css";
 // How surfaces and controls are drawn (Settings → This device → Texture): colours, sizes and places are never touched.
 import "./styles/textures.css";
+import "./styles/textures/skeuo.css";
+import "./styles/textures/aqua.css";
+import "./styles/textures/glass.css";
+import "./styles/textures/aero.css";
 // Last: every duration, curve and moving rule, and the Reduce Motion policy over them all.
 import "./styles/motion.css";
 import { App } from "./App";

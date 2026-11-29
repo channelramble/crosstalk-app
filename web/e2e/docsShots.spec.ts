@@ -228,10 +228,12 @@ test("pictures for the README and the guide", async ({ browser, token }) => {
     if (sc) sc.scrollTop -= 120;
   });
   await shot("phone-themes");
-  // (The glass picture is Nebula under the Liquid glass texture: what the Liquid glass theme was.)
+  // Each texture on a theme made for it.
   for (const [name, file, texture, room, words] of [
-    ["Nebula", "phone-theme-glass", "Liquid glass", t.ids.done, "Starter"],
-    ["OLED black", "phone-theme-metal", "Skeuomorphic", t.ids.work, "git push origin fix/login-race"],
+    ["Pools, grey", "phone-theme-glass", "Liquid glass", t.ids.done, "Starter"],
+    ["Metal grey", "phone-theme-metal", "Skeuomorphic", t.ids.work, "git push origin fix/login-race"],
+    ["Aqua white", "phone-theme-aqua", "Aqua", t.ids.done, "Starter"],
+    ["Beams, black", "phone-theme-aero", "Aero", t.ids.work, "git push origin fix/login-race"],
   ] as const) {
     await page.goto("/#/settings/display");
     await tiles.getByRole("radio", { name: new RegExp(`^${name}\\.`) }).click();

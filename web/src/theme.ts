@@ -8,7 +8,7 @@
  * first paint, and styles/themes.css holds the rules that only a theme with a backdrop needs.
  *
  * Beside the theme there's a texture (Flat, Skeuomorphic, Liquid glass, Aero): how surfaces and controls are drawn, in
- * whatever colours the theme has. It's `data-texture` on the page's root and styles/textures.css; only Liquid glass
+ * whatever colours the theme has. It's `data-texture` on the page's root and styles/textures.css and styles/textures/; only Liquid glass
  * needs anything worked out here (its see-through bars and its edges), for every theme.
  *
  * OLED black is the look styles.css draws by itself: it sets nothing, so a device that never chose a theme pays
@@ -16,6 +16,11 @@
  */
 
 // ------------------------------------------------------------ colour maths
+
+import { AERO_PRESETS } from "./texturePresets/aero";
+import { AQUA_PRESETS } from "./texturePresets/aqua";
+import { GLASS_PRESETS } from "./texturePresets/glass";
+import { SKEUO_PRESETS } from "./texturePresets/skeuo";
 
 export type Rgb = { r: number; g: number; b: number };
 export type Rgba = Rgb & { a: number };
@@ -181,7 +186,7 @@ export interface ThemeSpec {
   bold?: boolean;
 }
 
-export const PRESET_GROUPS = ["Dark", "Light", "Colourful"] as const;
+export const PRESET_GROUPS = ["Dark", "Light", "Colourful", "Made for a texture"] as const;
 export type PresetGroup = (typeof PRESET_GROUPS)[number];
 
 export interface Preset {
@@ -192,6 +197,11 @@ export interface Preset {
   about: string;
   /** Null: the look styles.css draws by itself. */
   spec: ThemeSpec | null;
+  /**
+   * The texture this look was made for (its background is that texture's own: brushed metal, pinstripes, …). It works
+   * under any texture, and any look works under that texture: the picker only says which go together.
+   */
+  for?: Exclude<Texture, "flat">;
 }
 
 export const DEFAULT_THEME = "oled";
@@ -257,16 +267,20 @@ export const PRESETS: Preset[] = [
   },
 ];
 
+/** The looks made for a texture (texturePresets/): each texture's own background on a white, a dark grey and a true black page. */
+PRESETS.push(...SKEUO_PRESETS, ...AQUA_PRESETS, ...GLASS_PRESETS, ...AERO_PRESETS);
+
 /** The theme that became the Nebula preset with the Liquid glass texture. */
 const WAS_GLASS_THEME = "glass";
 
 /** How surfaces and controls are drawn, whatever the theme's colours. */
-export type Texture = "flat" | "skeuo" | "glass" | "aero";
+export type Texture = "flat" | "skeuo" | "aqua" | "glass" | "aero";
 export const DEFAULT_TEXTURE: Texture = "flat";
 /** The textures to pick from, in the order they're shown. */
 export const TEXTURES: { id: Texture; name: string; about: string }[] = [
   { id: "flat", name: "Flat", about: "Plain and simple." },
   { id: "skeuo", name: "Skeuomorphic", about: "Brushed metal and raised, glossy buttons." },
+  { id: "aqua", name: "Aqua", about: "Pinstripes, gel buttons and candy colours, after the first Mac OS X." },
   { id: "glass", name: "Liquid glass", about: "Clear, shiny panels you can see through." },
   { id: "aero", name: "Aero", about: "Frosted glass frames and glossy buttons, after Windows 7." },
 ];
@@ -275,6 +289,8 @@ export const isGlassy = (texture: Texture): boolean => texture === "glass" || te
 const TEXTURE_IDS = TEXTURES.map((t) => t.id);
 
 export const presetById = (id: string): Preset | undefined => PRESETS.find((p) => p.id === id);
+/** The looks made for a texture, in the order they're shown (none for Flat: every plain look is its own). */
+export const presetsFor = (texture: Texture): Preset[] => PRESETS.filter((p) => p.for === texture);
 
 export type TextChoice = "auto" | "light" | "dark";
 export type CustomBase = "color" | "gradient" | "picture";
@@ -805,10 +821,10 @@ export function paintFor(settings: ThemeSettings, calm = false): Paint | null {
   return isGlassy(settings.texture) ? glassOverOled(still) : null;
 }
 
-/** The attribute a texture puts on the page's root (styles/textures.css keys its rules on it). */
+/** The attribute a texture puts on the page's root (the stylesheets in styles/textures/ key their rules on it). */
 export const TEXTURE_ATTR = "data-texture";
 /** What that attribute says: null for Flat, which is the app as it's drawn without one. */
-export const textureAttr = (settings: ThemeSettings): string | null => (settings.texture === "skeuo" || isGlassy(settings.texture) ? settings.texture : null);
+export const textureAttr = (settings: ThemeSettings): string | null => (settings.texture !== "flat" && TEXTURE_IDS.includes(settings.texture) ? settings.texture : null);
 
 /** Whether a theme has a gradient or a picture behind the app. */
 export function hasBackdrop(settings: ThemeSettings): boolean {

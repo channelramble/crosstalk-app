@@ -684,6 +684,9 @@ function useAgentModels(member: Member): ModelOption[] {
   return useCatalog(member.provider, memberAccount(member)).catalog?.models ?? [];
 }
 
+/** What's in This chat, on its closed row. */
+export const THIS_CHAT_SUMMARY = "Rename, pin, duplicate, export or delete";
+
 /** This chat: its name, pinning, who can reach it, its folder, and duplicating, exporting or deleting it. */
 function ThisChat({ room, members, machine, onClose, onDuplicate }: { room: Room; members: Member[]; machine: string | null; onClose: () => void; onDuplicate: () => void }) {
   const toast = useStore((s) => s.toast);
@@ -859,7 +862,9 @@ export function ChatSettingsSheet({ room, members, machine, at, onClose, onDupli
         ) : (
           member && <AgentSections room={room} member={member} folds={folds} group={false} onClose={onClose} />
         )}
-        <Fold at="chat" title={SECTION_TITLES.chat} summary={room.name} icon={ICONS.chat} folds={folds}>
+        {/* Its summary says what's in it: its name is in the sheet's own title already, and a row that only repeated it
+            hid that this is where the chat is renamed. */}
+        <Fold at="chat" title={SECTION_TITLES.chat} summary={THIS_CHAT_SUMMARY} icon={ICONS.chat} folds={folds}>
           <ThisChat room={room} members={members} machine={machine} onClose={onClose} onDuplicate={onDuplicate} />
         </Fold>
       </div>

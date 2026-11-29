@@ -205,7 +205,7 @@ test("half-folded like a book: the chats on the left half, the chat and its dial
     await expect.poll(() => fromBottom(page)).toBeLessThan(2);
     await shot(page, "fold-3-book.png", cdp);
     // A dialog opens on the chat's half, not across the fold.
-    await page.getByRole("button", { name: "Chat settings" }).click();
+    await page.getByRole("button", { name: "Chat settings", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
     await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
@@ -253,7 +253,7 @@ test("half-folded like a laptop: the messages above the fold, the message box ju
     expect((await box(page, '[role="dialog"]')).top).toBeGreaterThanOrEqual(502);
     expect((await box(page, '[role="dialog"]')).bottom).toBeLessThanOrEqual(1004);
     await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "Chat settings" }).click();
+    await page.getByRole("button", { name: "Chat settings", exact: true }).click();
     await expect(page.getByRole("dialog", { name: /Chat settings/ })).toBeVisible();
     await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
     expect((await box(page, '[role="dialog"]')).top).toBeGreaterThanOrEqual(502);
@@ -456,7 +456,7 @@ test.describe("on a touch screen", () => {
       await page.setViewportSize(UNFOLDED);
       await c.open();
       expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
-      const settings = await page.getByRole("button", { name: "Chat settings" }).boundingBox();
+      const settings = await page.getByRole("button", { name: "Chat settings", exact: true }).boundingBox();
       expect(settings!.height).toBeGreaterThanOrEqual(44);
       const input = page.getByRole("textbox", { name: "Message", exact: true });
       await expect(input).toHaveAttribute("enterkeyhint", "enter");

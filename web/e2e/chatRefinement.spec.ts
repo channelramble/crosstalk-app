@@ -1,3 +1,4 @@
+import { OTHER_MODELS_WORK } from "@crosstalk/shared";
 import { test, expect, noHorizontalOverflow, chatSettingsAll } from "./fixtures";
 import type { Page, APIRequestContext, WebSocketRoute } from "@playwright/test";
 import { join } from "node:path";
@@ -318,6 +319,34 @@ test("with a second machine saved on this device, the chat header names the mach
     await page.screenshot({ ...shot("chat-settings-machine.png"), animations: "disabled" });
     await noHorizontalOverflow(page);
   } finally { await s.cleanup(); }
+});
+
+test("a reply stopped by the weekly limit of one family of models says so, and Change model opens Answers with", async ({ page, request, token }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const s = await scenario(page, request, token);
+  // What the hub writes for Claude Code's weekly Fable limit (shared/protocol.ts limitGaveUpWords).
+  const words = `Claude Code's weekly Fable limit is used up. It comes back at Tue 8:00 AM. ${OTHER_MODELS_WORK}`;
+  Object.assign(s.member, { status: "error", statusDetail: words });
+  const ask = s.message("human", "Rename the chat in settings");
+  const failed = s.message("agent", `⚠️ ${words}`, "fable", "error");
+  s.history.messages.push(ask, failed);
+  s.history.turns.push(s.turn("fable", { status: "error", error: words, triggerMessageId: ask.id, replyMessageId: failed.id, createdAt: 2000 }));
+  s.member.readSeq = 2;
+  try {
+    await s.open();
+    const reply = page.locator(".agent-reply").last();
+    await expect(reply).toContainText("weekly Fable limit is used up");
+    await expect(reply).not.toContainText("out of messages");
+    // The way on, there without a tap, beside Try again.
+    await expect(reply.getByRole("button", { name: "Try again", exact: true })).toBeVisible();
+    await reply.getByRole("button", { name: "Change model", exact: true }).click();
+    const sheet = page.getByRole("dialog");
+    await expect(sheet).toBeVisible();
+    await expect(sheet.getByRole("button", { name: /^Answers with/ })).toHaveAttribute("aria-expanded", "true");
+    await noHorizontalOverflow(page);
+  } finally {
+    await s.cleanup();
+  }
 });
 
 test("the newest failed reply offers Try again, and older failures keep Take back behind a tap", async ({ page, request, token }) => {

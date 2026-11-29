@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { limitResetTime, limitWaitWords, limitCarriedOnWords, limitGaveUpWords, type LimitWait } from "@crosstalk/shared";
+import { limitDontWaitWords, limitModelScope, limitResetTime, limitWaitWords, limitCarriedOnWords, limitGaveUpWords, OTHER_MODELS_WORK, type LimitWait } from "@crosstalk/shared";
 import { countdownTickMs, limitBackWords, limitCountdown, limitWaitLine } from "./limitWait";
 
 const NOW = Date.UTC(2026, 9, 28, 12, 0, 0);
@@ -80,4 +80,22 @@ test("carried on, and gave up, say what happened in plain words", () => {
   expect(gave).toEndWith("Tap Try again when you want it to carry on.");
   // Never waited at all (a reset more than a day out): it says so without a count.
   expect(limitGaveUpWords(wait({ resetsAt: NOW + 30 * 3600_000 }), 0, NOW)).toContain("Crosstalk doesn't wait more than a day");
+});
+
+test("a limit on one family of models says so, and that the other models still answer: never that the agent is out of messages", () => {
+  expect([limitModelScope("Weekly (Fable)"), limitModelScope("Weekly (Opus)"), limitModelScope("Weekly"), limitModelScope("5-hour"), limitModelScope("Weekly (all models)"), limitModelScope(null)]).toEqual(["Fable", "Opus", null, null, null, null]);
+  const fable = wait({ label: "Weekly (Fable)", resetsAt: NOW + 50 * 60 * MIN });
+  const at = limitResetTime(NOW + 50 * 60 * MIN, NOW);
+  // More than a day away: Crosstalk doesn't wait, and the way on is another model.
+  expect(limitGaveUpWords(fable, 0, NOW)).toBe(`Claude Code's weekly Fable limit is used up. It comes back at ${at}. ${OTHER_MODELS_WORK}`);
+  expect(limitDontWaitWords(fable, NOW)).toBe(`Claude Code's weekly Fable limit is used up. It comes back at ${at}. ${OTHER_MODELS_WORK}`);
+  for (const words of [limitGaveUpWords(fable, 0, NOW), limitDontWaitWords(fable, NOW), limitWaitWords(fable, NOW)]) expect(words).not.toContain("out of messages");
+  // Waiting for it (it's close): that limit, by name, and when.
+  expect(limitWaitWords(wait({ label: "Weekly (Fable)" }), NOW)).toBe(`Claude Code's weekly Fable limit is used up until ${limitResetTime(NOW + 60 * MIN, NOW)}. It'll carry on then.`);
+  // A second account is named as ever.
+  expect(limitGaveUpWords({ ...fable, account: "work", accountLabel: "Work" }, 0, NOW)).toStartWith("Claude Code (Work)'s weekly Fable limit is used up.");
+  // A limit on the whole plan is said as before.
+  expect(limitGaveUpWords(wait({ label: "Weekly", resetsAt: NOW + 50 * 60 * MIN }), 0, NOW)).toContain("Claude Code is out of messages.");
+  // A rate limit is never one model's.
+  expect(limitWaitWords(wait({ kind: "rate", label: "Weekly (Fable)" }), NOW)).toStartWith("Claude Code has hit a rate limit");
 });

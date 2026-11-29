@@ -148,7 +148,7 @@ test("text and page size zooms the whole app at once, is kept on this device and
     await expect(page.getByRole("dialog", { name: "Chat settings", exact: true }).getByRole("region", { name: "Answers with", exact: true })).toBeVisible();
     await fitsScreen(page);
     await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "Chat settings" }).click();
+    await page.getByRole("button", { name: "Chat settings", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "Chat settings" })).toBeVisible();
     await fitsScreen(page);
     await page.keyboard.press("Escape");

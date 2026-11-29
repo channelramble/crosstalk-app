@@ -81,7 +81,7 @@ export const SETTINGS_PAGES: SettingsPage[] = [
     about: "Notifications, theme, text size, navigation, paired devices",
     sections: [
       { id: "notifications", title: "Notifications", keywords: ["push", "alerts", "add to home screen"] },
-      { id: "appearance", title: "Theme", keywords: ["appearance", "look", "colour", "color", "dark", "light", "oled", "background", "picture", "wallpaper", "gradient", "glass", "see-through", "blur", "accent", "your own", "texture", "flat", "metal", "brushed", "skeuomorphic", "liquid glass"] },
+      { id: "appearance", title: "Theme", keywords: ["appearance", "look", "colour", "color", "dark", "light", "oled", "background", "picture", "wallpaper", "gradient", "glass", "see-through", "blur", "accent", "your own", "texture", "flat", "metal", "brushed", "skeuomorphic", "aqua", "pinstripes", "gel", "liquid glass", "aero", "frosted"] },
       { id: "display", title: "Text size", keywords: ["zoom", "bigger", "smaller", "font", "page size", "display"] },
       { id: "navigation", title: "Navigation", keywords: ["bottom", "bar at the bottom", "one hand", "one-handed", "thumb", "reach", "top bar", "safari", "layout"] },
       { id: "devices", title: "Paired devices", keywords: ["pair a new device", "phone", "qr", "code", "sign out"] },

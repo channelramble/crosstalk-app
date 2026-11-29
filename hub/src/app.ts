@@ -69,6 +69,7 @@ import { localLibraryOf } from "./localLibrary";
 import { MacServer, clock } from "./mac";
 import { FACTORY_SCREEN, ScreenManager } from "./screen";
 import { Updater } from "./update";
+import { LimitWarnings } from "./limitWarnings";
 import { SelfUpdate, releaseSource } from "./selfUpdate";
 import { hubService, stagedBuild, takeNextBuild } from "./setup/system";
 import { isModelAlias, modelName, pickModel, userNamed } from "./agents/model-lock";
@@ -512,7 +513,17 @@ export class App {
    * Push notifications for things worth interrupting you for. The title is the chat (a lock screen cuts off the end of
    * a line, so the chat comes first); the text says who and what: "Codex needs your OK: npm test".
    */
+  /** Says a plan's limit is nearly used up, before it runs out (limitWarnings.ts). */
+  private limitWarnings = new LimitWarnings({
+    kvGet: (k) => this.store.kvGet(k),
+    kvSet: (k, v) => this.store.kvSet(k, v),
+    accountLabel: (p, id) => (id === DEFAULT_ACCOUNT ? null : this.providers.accounts().find((a) => a.provider === p && a.id === id)?.label ?? null),
+    notice: (text) => this.bus.emit({ t: "notice", level: "warn", text }),
+    push: (note) => void this.push.send(note),
+  });
+
   private notify(e: import("@crosstalk/shared").ServerEvent) {
+    if (e.t === "usage") this.limitWarnings.seen(e.usage);
     // Answered (or expired): a phone that hasn't shown its notification yet doesn't, nor shows it again.
     if (e.t === "approval" && e.approval.status !== "pending") this.push.drop(e.approval.id, e.approval.status === "expired" ? "No longer waiting for you" : "Already answered");
     if (e.t === "approval" && e.approval.status === "pending") {

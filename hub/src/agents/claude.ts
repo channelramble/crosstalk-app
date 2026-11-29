@@ -59,6 +59,9 @@ const RATE_LABEL: Record<string, string> = {
   seven_day: "Weekly",
   seven_day_opus: "Weekly (Opus)",
   seven_day_sonnet: "Weekly (Sonnet)",
+  // The weekly allowance of the models a plan includes beyond its own (Claude Code calls it the "Fable limit"): the
+  // other models still answer when it's used up.
+  seven_day_overage_included: "Weekly (Fable)",
   overage: "Extra usage",
 };
 

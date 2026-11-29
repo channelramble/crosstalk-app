@@ -820,7 +820,7 @@ async function expectReadableAsFlat(page: Page, settings: ThemeSettings, texture
   expect(poor, `${what}: words that read below 4.5:1, and worse than under Flat`).toEqual([]);
 }
 
-for (const texture of ["skeuo", "glass", "aero"] as const) {
+for (const texture of ["skeuo", "aqua", "glass", "aero"] as const) {
   for (const theme of TEXTURE_THEMES) {
     test(`${texture} on ${theme.id}: words read on what's behind them, in a chat, in Settings and on Home`, async ({ page, request, token }) => {
       test.setTimeout(90_000);
@@ -899,7 +899,7 @@ test("a texture changes no size and no place: every box on screen is where it is
           if (settled) break;
         }
         expect(flat.length).toBeGreaterThan(100);
-        for (const texture of ["skeuo", "glass", "aero"] as const) {
+        for (const texture of ["skeuo", "aqua", "glass", "aero"] as const) {
           await change(textured(theme, texture));
           expect((await root(page)).texture).toBe(texture);
           const moved = async () => {
@@ -982,9 +982,13 @@ test("the Texture tiles work from the keyboard and fit a narrow phone", async ({
   expect((await root(page)).texture).toBe("skeuo");
   await page.keyboard.press(tab);
   await page.keyboard.press("Enter");
+  await expect(textureTile(page, "Aqua")).toHaveAttribute("aria-checked", "true");
+  expect((await root(page)).texture).toBe("aqua");
+  // The arrow keys move through the group and pick as they go, round its ends; Home and End jump.
+  await page.keyboard.press("ArrowDown");
+  await expect(textureTile(page, "Liquid glass")).toBeFocused();
   await expect(textureTile(page, "Liquid glass")).toHaveAttribute("aria-checked", "true");
   expect((await root(page)).texture).toBe("glass");
-  // The arrow keys move through the group and pick as they go, round its ends; Home and End jump.
   await page.keyboard.press("ArrowDown");
   await expect(textureTile(page, "Aero")).toBeFocused();
   await expect(textureTile(page, "Aero")).toHaveAttribute("aria-checked", "true");

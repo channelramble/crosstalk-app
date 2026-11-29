@@ -1,7 +1,7 @@
 // Themes: the colour maths, every preset and any colours of your own staying readable, what's saved and how an older
 // saved shape is read, and that OLED black (the look styles.css draws by itself) sets nothing.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   ACCENT_SWATCHES,
@@ -29,6 +29,7 @@ import {
   parseColor,
   PRESET_GROUPS,
   PRESETS,
+  presetsFor,
   presetById,
   previewVars,
   readable,
@@ -308,7 +309,7 @@ describe("textures", () => {
   const ALL: ThemeSettings[] = [...PRESETS.map((p) => with_(p.id, "flat")), ...OWN];
 
   test("there are three: Flat (as the app comes), Skeuomorphic and Liquid glass, each with a line about it", () => {
-    expect(TEXTURES.map((t) => [t.id, t.name])).toEqual([["flat", "Flat"], ["skeuo", "Skeuomorphic"], ["glass", "Liquid glass"], ["aero", "Aero"]]);
+    expect(TEXTURES.map((t) => [t.id, t.name])).toEqual([["flat", "Flat"], ["skeuo", "Skeuomorphic"], ["aqua", "Aqua"], ["glass", "Liquid glass"], ["aero", "Aero"]]);
     for (const t of TEXTURES) expect(t.about.length).toBeGreaterThan(8);
     expect(DEFAULT_SETTINGS.texture).toBe("flat");
   });
@@ -334,7 +335,7 @@ describe("textures", () => {
     expect(textureAttr({ ...DEFAULT_SETTINGS, texture: "shiny" as Texture })).toBeNull();
     // index.html sets the same attribute from what's saved, before the app loads, with or without a paint.
     const html = readFileSync(join(import.meta.dir, "..", "index.html"), "utf8");
-    expect(html).toContain('if (kept.texture === "skeuo" || kept.texture === "glass" || kept.texture === "aero") root.setAttribute("data-texture", kept.texture);');
+    expect(html).toContain('if (kept.texture === "skeuo" || kept.texture === "aqua" || kept.texture === "glass" || kept.texture === "aero") root.setAttribute("data-texture", kept.texture);');
     expect(html.indexOf('root.setAttribute("data-texture"')).toBeLessThan(html.indexOf("if (!paint) return;"));
   });
 
@@ -448,17 +449,81 @@ describe("textures", () => {
     expect(migrate({ theme: "ocean", texture: "aero" })).toEqual(with_("ocean", "aero"));
   });
 
-  test("the texture stylesheet changes how things are drawn and nothing else: no size, no place, no font, no colour of words", () => {
-    const sheet = readFileSync(join(import.meta.dir, "styles", "textures.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-    const props = new Set<string>();
-    for (const block of sheet.matchAll(/\{([^{}]*)\}/g)) for (const d of block[1].split(";")) if (d.includes(":")) props.add(d.slice(0, d.indexOf(":")).trim());
-    const drawn = /^(--(tx|gx|ax)-[\w-]+|--csb-bg|background|background-image|background-color|box-shadow|border(-(top|right|bottom|left))?-color|text-shadow|(-webkit-)?backdrop-filter|border-top-(left|right)-radius)$/;
-    expect([...props].filter((p) => !drawn.test(p))).toEqual([]);
-    // Every rule is under a texture's attribute, or draws the picker's own previews: Flat is untouched.
-    // (A list of selectors is split at its own commas, not at those inside :is(…).)
-    const heads = [...sheet.replace(/@media[^{]*\{/g, "").matchAll(/(?:^|\})\s*([^{}]+)\{/g)].flatMap((m) => m[1].split(/,(?![^()]*\))/).map((h) => h.trim())).filter(Boolean);
-    expect(heads.length).toBeGreaterThan(60);
-    expect(heads.filter((h) => !/^:root(\[data-scheme="light"\])?\[data-texture="(skeuo|glass|aero)"\]/.test(h) && !/^(:root(\[data-scheme="light"\])?(\[data-backdrop\])? )?\.xp-(flat|skeuo|glass|aero)\b/.test(h))).toEqual([]);
+  test("the texture stylesheets change how things are drawn and nothing else: no size, no place, no font, no colour of words", () => {
+    const dir = join(import.meta.dir, "styles", "textures");
+    const files = readdirSync(dir).filter((f) => f.endsWith(".css")).sort();
+    // One file a texture (Flat has none: it's the app as it is), each brought in by the app.
+    expect(files).toEqual(TEXTURES.filter((t) => t.id !== "flat").map((t) => `${t.id}.css`).sort());
+    const main = readFileSync(join(import.meta.dir, "main.tsx"), "utf8");
+    for (const file of files) expect(main).toContain(`import "./styles/textures/${file}";`);
+    const read = (path: string) => readFileSync(path, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const sheets = [{ file: "textures.css", own: "flat", text: read(join(import.meta.dir, "styles", "textures.css")) }, ...files.map((file) => ({ file, own: file.replace(".css", ""), text: read(join(dir, file)) }))];
+    // What may be set: how a surface, a glyph or a word's shadow is drawn. Nothing that has a size or a place, no
+    // `content`, no font, no colour of words, nothing that moves.
+    const drawn = new RegExp(
+      "^(" +
+        [
+          "--(tx|qx|gx|ax)-[\\w-]+",
+          "--csb-bg",
+          "background(-(image|color|size|position|repeat|clip|origin|attachment|blend-mode))?",
+          "box-shadow",
+          "border(-(top|right|bottom|left))?-color",
+          "border-radius",
+          "border-(top|bottom)-(left|right)-radius",
+          "text-shadow",
+          "(-webkit-)?backdrop-filter",
+          "filter",
+          "mix-blend-mode",
+          "stroke(-(width|linecap|linejoin|opacity))?",
+          "fill(-opacity)?",
+          "paint-order",
+          "outline-color",
+          "caret-color",
+          "accent-color",
+          "scrollbar-color",
+        ].join("|") +
+        ")$",
+    );
+    let total = 0;
+    for (const { file, own, text } of sheets) {
+      const props = new Set<string>();
+      for (const block of text.matchAll(/\{([^{}]*)\}/g)) for (const d of block[1].split(";")) if (d.includes(":")) props.add(d.slice(0, d.indexOf(":")).trim());
+      expect([...props].filter((p) => !drawn.test(p)), `${file}: only what's drawn`).toEqual([]);
+      // Every rule is under its own texture's attribute, or draws its own preview in the picker: Flat is untouched, and
+      // one texture never reaches another. (A list of selectors is split at its own commas, not at those inside :is(…).)
+      const heads = [...text.replace(/@media[^{]*\{/g, "").matchAll(/(?:^|\})\s*([^{}]+)\{/g)].flatMap((m) => m[1].split(/,(?![^()]*\))/).map((h) => h.trim())).filter(Boolean);
+      total += heads.length;
+      const mine = new RegExp(`^:root(\\[data-scheme="light"\\])?\\[data-texture="${own}"\\]`);
+      const preview = new RegExp(`^(:root(\\[data-scheme="light"\\])?(\\[data-backdrop\\])? )?\\.xp-${own}\\b`);
+      expect(heads.filter((h) => !mine.test(h) && !preview.test(h)), `${file}: only its own texture`).toEqual([]);
+      // Nothing moves here.
+      expect(text, file).not.toMatch(/\b(transition|animation|@keyframes)\b/);
+    }
+    expect(total).toBeGreaterThan(60);
+  });
+
+  test("each texture has looks made for it: its own background on a white, a dark grey and a true black page, which read like any other", () => {
+    for (const t of TEXTURES.filter((x) => x.id !== "flat")) {
+      const made = presetsFor(t.id);
+      // (None yet is allowed while a texture's are being drawn; once there are any, there are the three.)
+      if (!made.length) continue;
+      expect(made.map((p) => p.group), t.id).toEqual(["Made for a texture", "Made for a texture", "Made for a texture"]);
+      // White, dark grey, true black, in that order.
+      expect(made.map((p) => p.id), t.id).toEqual([`${t.id}-white`, `${t.id}-grey`, `${t.id}-black`]);
+      expect(made.map((p) => paintOf(p.spec!, p.id).scheme), t.id).toEqual(["light", "dark", "dark"]);
+      // The black one's page is true black wherever its drawing isn't (a phone's screen is off there): the darkest
+      // colour it says it has.
+      const black = made[2].spec!;
+      const darkest = Math.min(...(black.backdrop?.kind === "css" ? black.backdrop.colors : [black.bg]).map((c) => luminance(hex(c))));
+      expect(darkest, `${t.id}-black`).toBe(0);
+      for (const p of made) {
+        expect(p.for).toBe(t.id as Exclude<Texture, "flat">);
+        for (const texture of TEXTURES) expectReadable(p.spec!, `${p.name} under ${texture.name}`, false, texture.id);
+      }
+    }
+    expect(presetsFor("flat")).toEqual([]);
+    // Every id is its own.
+    expect(new Set(PRESETS.map((p) => p.id)).size).toBe(PRESETS.length);
   });
 });
 

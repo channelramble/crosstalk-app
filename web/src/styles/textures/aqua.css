@@ -1,0 +1,557 @@
+/* Aqua: see ../textures.css for what a texture may and may not do. */
+
+/* ============================================================ Aqua */
+
+/*
+ * After the first Mac OS X: panels ruled with fine pinstripes, lozenge buttons of clear gel with a bright band across
+ * their upper half (the main one in the theme's accent), round jewels for the small things, candy-striped meters and
+ * soft drop shadows. Nothing is see-through: the panels are as solid as the theme has them.
+ *
+ * What it's drawn with. Each recipe has a dark page's and a light page's version, because a gel's gloss is white: free
+ * under dark words, and under light words kept to the upper edge, above where words start, with the band shown instead
+ * by the lower half being shaded. The preview in Settings (.xp-aqua) uses the same, whatever texture is on.
+ */
+:root[data-texture="aqua"],
+.xp-aqua {
+  /* Pinstripes: two pixels and two. On a bar a light stripe and a dark one; on a panel, where the quiet words are,
+     only the stripe that costs them nothing. */
+  --qx-pin: repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.032) 0 2px, rgba(0, 0, 0, 0.22) 2px 4px);
+  --qx-pin-soft: repeating-linear-gradient(180deg, rgba(0, 0, 0, 0) 0 2px, rgba(0, 0, 0, 0.2) 2px 4px);
+  /* And for the theme's darkest panel under its dimmest words (a block of code's title): strictly that stripe. */
+  --qx-pin-free: repeating-linear-gradient(180deg, rgba(0, 0, 0, 0) 0 2px, rgba(0, 0, 0, 0.2) 2px 4px);
+  /* A bar's roundness, top to bottom. */
+  --qx-bar: linear-gradient(180deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0) 50%, rgba(0, 0, 0, 0.14) 100%);
+  --qx-line: rgba(0, 0, 0, 0.8);
+  --qx-bar-drop: 0 1px 5px rgba(0, 0, 0, 0.4);
+  --qx-hi: rgba(255, 255, 255, 0.16);
+  --qx-lo: rgba(0, 0, 0, 0.55);
+  /* Clear gel, with light words on it: a glint along the top, and the lower half shaded so the upper reads as the band. */
+  --qx-gel: linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.07) 15%, rgba(255, 255, 255, 0) 19%, rgba(0, 0, 0, 0) 48%, rgba(0, 0, 0, 0.28) 52%, rgba(0, 0, 0, 0.14) 100%);
+  /* Gel of the accent, with dark words on it: the whole band, and the glow that rises from its foot. */
+  --qx-gel-accent: linear-gradient(180deg, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.3) 48%, rgba(255, 255, 255, 0) 52%, rgba(255, 255, 255, 0.32) 100%);
+  /* Gel of a colour that carries white words whatever the page (the red of a dangerous button). */
+  --qx-gel-solid: linear-gradient(180deg, rgba(255, 255, 255, 0.5) 0%, rgba(255, 255, 255, 0.14) 15%, rgba(255, 255, 255, 0) 19%, rgba(0, 0, 0, 0) 48%, rgba(0, 0, 0, 0.16) 52%, rgba(0, 0, 0, 0.04) 100%);
+  --qx-gel-press: linear-gradient(180deg, rgba(0, 0, 0, 0.34) 0%, rgba(0, 0, 0, 0.18) 48%, rgba(0, 0, 0, 0.3) 52%, rgba(0, 0, 0, 0.14) 100%);
+  --qx-edge: inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 -1px 1px rgba(255, 255, 255, 0.08), inset 0 0 0 0.5px rgba(0, 0, 0, 0.55), 0 1px 2.5px rgba(0, 0, 0, 0.55);
+  --qx-edge-accent: inset 0 1px 0 rgba(255, 255, 255, 0.7), inset 0 -2px 3px rgba(255, 255, 255, 0.3), inset 0 0 0 0.5px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.55);
+  --qx-press-edge: inset 0 1px 3px rgba(0, 0, 0, 0.6), inset 0 0 0 0.5px rgba(0, 0, 0, 0.5);
+  /* The body of what's chosen (the segment you're on): the accent, deepened so it colours the panel without
+     lightening it under light words, and thinned into it. */
+  --qx-tint: color-mix(in srgb, color-mix(in srgb, var(--accent) 40%, black) 30%, var(--surface));
+  /* Your own bubble: the accent deepened first, so that thinned into the bubble it colours it without lightening it. */
+  --qx-you: color-mix(in srgb, color-mix(in srgb, var(--accent) 48%, black) 30%, var(--human-bubble));
+  /* A big gel (a bubble, a card that's chosen): its gloss is a cap along the top, as deep as the space above its words. */
+  --qx-cap: linear-gradient(180deg, rgba(255, 255, 255, 0.2) 0, rgba(255, 255, 255, 0.05) 7px, rgba(255, 255, 255, 0) 8px), linear-gradient(0deg, rgba(0, 0, 0, 0.2) 0, rgba(0, 0, 0, 0) 16px);
+  /* A field: sunk, shaded under its upper lip. */
+  --qx-well: inset 0 1px 2.5px rgba(0, 0, 0, 0.7), inset 0 0 0 0.5px rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.07);
+  /* A panel's soft shadow on the page. */
+  --qx-lift: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 2px 8px rgba(0, 0, 0, 0.5);
+  /* A bead with words in it (a pill, a badge). */
+  --qx-bead: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0) 48%, rgba(0, 0, 0, 0.22) 52%, rgba(0, 0, 0, 0.1) 100%);
+  --qx-bead-edge: inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 0 0 0.5px rgba(0, 0, 0, 0.4), 0 1px 1.5px rgba(0, 0, 0, 0.35);
+  /* A jewel: a round thing with no words (a knob, a lamp, a tile with a glyph): the light pooled at its top, and the
+     glow at its foot. */
+  --qx-jewel: radial-gradient(120% 62% at 50% 0%, rgba(255, 255, 255, 0.8) 0%, rgba(255, 255, 255, 0.22) 62%, rgba(255, 255, 255, 0) 66%), radial-gradient(90% 55% at 50% 100%, rgba(255, 255, 255, 0.42) 0%, rgba(255, 255, 255, 0) 100%);
+  --qx-jewel-edge: inset 0 0 0 0.5px rgba(0, 0, 0, 0.4), inset 0 -1px 2px rgba(0, 0, 0, 0.22), 0 1px 2.5px rgba(0, 0, 0, 0.5);
+  /* A softer one, for a tile that carries an agent's own mark. */
+  --qx-dome: radial-gradient(120% 62% at 50% 0%, rgba(255, 255, 255, 0.32) 0%, rgba(255, 255, 255, 0.08) 62%, rgba(255, 255, 255, 0) 66%), radial-gradient(90% 55% at 50% 100%, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0) 100%);
+  /* A tube of coloured gel (a meter's fill): candy stripes under a gloss. */
+  --qx-tube: linear-gradient(180deg, rgba(255, 255, 255, 0.7) 0%, rgba(255, 255, 255, 0.16) 45%, rgba(0, 0, 0, 0.1) 55%, rgba(255, 255, 255, 0.3) 100%), repeating-linear-gradient(-55deg, rgba(255, 255, 255, 0.24) 0 5px, rgba(255, 255, 255, 0) 5px 10px);
+  /* The shadow a glyph or a title casts on what it floats over. */
+  --qx-drop: 0 1px 1px rgba(0, 0, 0, 0.65);
+  --qx-drop-on: 0 1px 0 rgba(255, 255, 255, 0.5);
+  /* Every other row of a list, tinted. */
+  --qx-row: rgba(0, 0, 0, 0.16);
+}
+/* A light page: white stripes and the faintest grey ones, clear gel that's white across its upper half, and the
+   accent's gel carrying white words, so its gloss keeps to the top. */
+:root[data-scheme="light"][data-texture="aqua"],
+:root[data-scheme="light"] .xp-aqua {
+  --qx-pin: repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.7) 0 2px, rgba(0, 0, 0, 0.034) 2px 4px);
+  --qx-pin-soft: repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.6) 0 2px, rgba(0, 0, 0, 0.02) 2px 4px);
+  --qx-pin-free: repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.8) 0 2px, rgba(255, 255, 255, 0) 2px 4px);
+  --qx-bar: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0) 60%, rgba(0, 0, 0, 0.03) 100%);
+  --qx-line: rgba(0, 0, 0, 0.3);
+  --qx-hi: rgba(255, 255, 255, 0.95);
+  --qx-lo: rgba(0, 0, 0, 0.24);
+  --qx-gel: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(255, 255, 255, 0.6) 48%, rgba(255, 255, 255, 0.05) 52%, rgba(255, 255, 255, 0.65) 100%);
+  --qx-gel-accent: linear-gradient(180deg, rgba(255, 255, 255, 0.62) 0%, rgba(255, 255, 255, 0.18) 15%, rgba(255, 255, 255, 0) 19%, rgba(0, 0, 0, 0) 48%, rgba(0, 0, 0, 0.16) 52%, rgba(0, 0, 0, 0.03) 100%);
+  --qx-gel-press: linear-gradient(180deg, rgba(0, 0, 0, 0.12) 0%, rgba(0, 0, 0, 0.05) 48%, rgba(0, 0, 0, 0.14) 52%, rgba(0, 0, 0, 0.04) 100%);
+  --qx-edge: inset 0 0 0 0.5px rgba(0, 0, 0, 0.3), inset 0 -2px 3px rgba(255, 255, 255, 0.75), 0 1px 2.5px rgba(0, 0, 20, 0.2);
+  --qx-edge-accent: inset 0 1px 0 rgba(255, 255, 255, 0.5), inset 0 -2px 3px rgba(255, 255, 255, 0.28), inset 0 0 0 0.5px rgba(0, 0, 0, 0.4), 0 1px 3px rgba(0, 0, 20, 0.3);
+  --qx-press-edge: inset 0 1px 3px rgba(0, 0, 0, 0.28), inset 0 0 0 0.5px rgba(0, 0, 0, 0.3);
+  --qx-tint: color-mix(in srgb, color-mix(in srgb, var(--accent) 34%, white) 62%, var(--surface));
+  --qx-you: color-mix(in srgb, color-mix(in srgb, var(--accent) 34%, white) 62%, var(--human-bubble));
+  --qx-bar-drop: 0 1px 4px rgba(0, 0, 20, 0.13);
+  --qx-cap: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0, rgba(255, 255, 255, 0.3) 15px, rgba(255, 255, 255, 0) 16px), linear-gradient(0deg, rgba(255, 255, 255, 0.5) 0, rgba(255, 255, 255, 0) 12px);
+  --qx-well: inset 0 1px 2.5px rgba(0, 0, 0, 0.26), inset 0 0 0 0.5px rgba(0, 0, 0, 0.2), 0 1px 0 rgba(255, 255, 255, 0.95);
+  --qx-lift: inset 0 1px 0 rgba(255, 255, 255, 1), 0 0 0 0.5px rgba(0, 0, 0, 0.07), 0 2px 8px rgba(0, 0, 30, 0.13);
+  --qx-bead: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0.4) 48%, rgba(255, 255, 255, 0) 52%, rgba(255, 255, 255, 0.4) 100%);
+  --qx-bead-edge: inset 0 0 0 0.5px rgba(0, 0, 0, 0.16), 0 1px 1.5px rgba(0, 0, 0, 0.1);
+  --qx-jewel-edge: inset 0 0 0 0.5px rgba(0, 0, 0, 0.32), inset 0 -1px 2px rgba(0, 0, 0, 0.14), 0 1px 2.5px rgba(0, 0, 20, 0.28);
+  --qx-drop: 0 1px 0 rgba(255, 255, 255, 0.9);
+  --qx-drop-on: 0 -1px 0 rgba(0, 0, 0, 0.35);
+  --qx-row: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+/*
+ * Over a gradient or a picture the theme's bars are see-through and its quiet words as dim as still reads on them, so
+ * the bars keep to the stripe and the shade that cost those words nothing.
+ */
+:root[data-texture="aqua"][data-backdrop],
+:root[data-backdrop] .xp-aqua {
+  --qx-pin: repeating-linear-gradient(180deg, rgba(0, 0, 0, 0) 0 2px, rgba(0, 0, 0, 0.2) 2px 4px);
+  --qx-bar: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.05) 50%, rgba(0, 0, 0, 0.16) 100%);
+}
+:root[data-scheme="light"][data-texture="aqua"][data-backdrop],
+:root[data-scheme="light"][data-backdrop] .xp-aqua {
+  --qx-pin: repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.6) 0 2px, rgba(255, 255, 255, 0.1) 2px 4px);
+  --qx-bar: linear-gradient(180deg, rgba(255, 255, 255, 0.6) 0%, rgba(255, 255, 255, 0.25) 50%, rgba(255, 255, 255, 0.05) 100%);
+}
+
+/* ------------------------------------------------------------ the window: pinstripes */
+
+/* A plain page is ruled like the window it is. (A theme's own gradient or picture stays as it is.) */
+:root[data-texture="aqua"]:not([data-backdrop]) .main {
+  background-image: var(--qx-pin-soft);
+}
+/* The top bar and Settings' tabs: stripes under a soft roundness, a line and a shadow beneath. */
+:root[data-texture="aqua"] .app .topbar,
+:root[data-texture="aqua"] .app.mobile .topbar,
+:root[data-texture="aqua"] .settings-tabs,
+:root[data-texture="aqua"] .tabbar {
+  background-image: var(--qx-pin), var(--qx-bar);
+  border-bottom-color: var(--qx-line);
+  box-shadow: inset 0 1px 0 var(--qx-hi), var(--qx-bar-drop);
+}
+/* A chat's bar keeps the glow of its agent's colour, under the stripes. */
+:root[data-texture="aqua"] .app .topbar.tinted,
+:root[data-texture="aqua"] .app.mobile .topbar.tinted {
+  background-image: var(--qx-pin), var(--qx-bar), radial-gradient(70% 220% at 0% 0%, color-mix(in srgb, var(--c) 16%, transparent), transparent 70%);
+  border-bottom-color: var(--qx-line);
+}
+:root[data-texture="aqua"][data-backdrop] .app .topbar.tinted,
+:root[data-texture="aqua"][data-backdrop] .app.mobile .topbar.tinted {
+  background-image: var(--qx-pin), var(--qx-bar), radial-gradient(70% 220% at 0% 0%, color-mix(in srgb, var(--c) 22%, transparent), transparent 70%);
+}
+/* The chats list, docked or as a drawer: a striped side panel; each line of it lets the stripes show through. */
+:root[data-texture="aqua"] .chat-sidebar,
+:root[data-texture="aqua"] .chat-sidebar.drawer {
+  --csb-bg: transparent;
+  background-image: var(--qx-pin-soft);
+  border-right-color: var(--qx-line);
+}
+:root[data-texture="aqua"] .csb-foot {
+  border-top-color: var(--qx-line);
+  box-shadow: inset 0 1px 0 var(--qx-hi);
+}
+/* The area around the message box: the window's lower bar. */
+:root[data-texture="aqua"] .composer-wrap {
+  background-image: var(--qx-pin), var(--qx-bar);
+  box-shadow: inset 0 1px 0 var(--qx-lo), inset 0 2px 0 var(--qx-hi);
+}
+/* A sheet's or a dialog's title: its own striped bar; the sheet under it is ruled too. */
+:root[data-texture="aqua"] .dialog-head {
+  background-image: var(--qx-pin), var(--qx-bar);
+  border-top-left-radius: inherit;
+  border-top-right-radius: inherit;
+  box-shadow: inset 0 1px 0 var(--qx-hi), inset 0 -1px 0 var(--qx-lo);
+}
+:root[data-texture="aqua"] :is(.dialog, .ctl-pop, .mention-pop, .csb-new-menu, .toast, .your-msg.in-reach > .msg-actions) {
+  background-image: var(--qx-pin-soft), var(--glass-shine, none);
+}
+:root[data-texture="aqua"] .conn-strip {
+  background-image: var(--qx-pin-soft);
+  border-bottom-color: var(--qx-line);
+}
+/* Titles float a little over their bar. */
+:root[data-texture="aqua"] :is(.topbar h1, .dialog-head h3, .csb-brand, .csb-heading, .theme-group-name, .card h2, .card h3) {
+  text-shadow: var(--qx-drop);
+}
+
+/* ------------------------------------------------------------ panels: ruled, with a soft shadow */
+
+:root[data-texture="aqua"] .card:not(.tinted) {
+  background-image: var(--qx-pin-soft), var(--glass-shine, none), linear-gradient(180deg, var(--card-top), var(--card-bottom));
+}
+:root[data-texture="aqua"] :is(.list-group, .cs-fold, .helpers, .working-panel, .limit-wait, .ask-card, .group-pick, .group-more, .group-add-list) {
+  background-image: var(--qx-pin-soft), var(--glass-shine, none);
+}
+:root[data-texture="aqua"] :is(.card, .list-group, .agent-hero, .agent-card, .cs-fold, .approval, .choice-card, .q-option, .helpers, .working-panel, .limit-wait, .not-answered, .ask-card, .group-pick, .group-more, .group-add-list, .cs-card, .cs-models .pop-item, .signin-prompt, .csb-storage, .csb-hint, .send-now, .read-now, .composer-file) {
+  box-shadow: var(--qx-lift);
+}
+@media (hover: hover) {
+  :root[data-texture="aqua"] .agent-card:hover {
+    box-shadow: var(--qx-lift), 0 0 0 1px color-mix(in srgb, var(--c) 12%, transparent), 0 18px 50px -20px color-mix(in srgb, var(--c) 45%, transparent);
+  }
+}
+/* Sheets and menus: the theme's own shadow, and the light along their upper edge. */
+:root[data-texture="aqua"] :is(.dialog, .ctl-pop, .mention-pop, .csb-new-menu, .toast) {
+  box-shadow: var(--shadow-pop), inset 0 1px 0 var(--qx-hi);
+}
+:root[data-texture="aqua"] .your-msg.in-reach > .msg-actions {
+  box-shadow: inset 0 1px 0 var(--qx-hi), 0 0 0 0.5px var(--sep-strong), var(--shadow-pop);
+}
+/* The sheet's own colour under it while it settles (motion.css), as themes.css keeps it. */
+:root[data-texture="aqua"] .app.mobile .dialog {
+  box-shadow: var(--shadow-pop), inset 0 1px 0 var(--qx-hi), 0 40px 0 var(--surface);
+}
+:root[data-texture="aqua"][data-backdrop] .app.mobile .dialog {
+  box-shadow: var(--shadow-pop), inset 0 1px 0 var(--qx-hi), 0 40px 0 var(--pop);
+}
+/* A list's rows take turns, every other one tinted, as in a list of files. */
+:root[data-texture="aqua"] :is(.list-group, .ctl-pop) > :is(.list-row, .settings-page-row):nth-child(even),
+:root[data-texture="aqua"] .act-row:nth-child(even) {
+  background-color: var(--qx-row);
+}
+/* The one that's chosen, of a set of cards: a gel of the accent, thinned so its words read as they did. */
+:root[data-texture="aqua"] :is(.choice-card.on, .q-option.on, .cs-card.on, .cs-models .pop-item.on) {
+  background-image: var(--qx-cap);
+  box-shadow: var(--qx-edge);
+}
+/* Notes and readouts inside a panel are sunk into it. */
+:root[data-texture="aqua"] :is(.cs-when, .cs-held, .working-thought, .code-big, .memory-row, .image-editor-problem, .local-problem, .local-started, .ask-error, .ask-check, .ask-machine-note, .search-problem, .csb-machine, .pair-first, .command-box, .as-text, .chat-folder-files, .tpl-blanks, .term-box, .approval pre) {
+  box-shadow: var(--qx-well);
+}
+
+/* ------------------------------------------------------------ buttons: lozenges of gel */
+
+/* Every button is a lozenge of clear gel: a bright band across its upper half, a glow at its foot, a soft shadow. */
+:root[data-texture="aqua"] :is(.btn:not(.ghost), .settings-tabs-row button, .jump-latest-btn, .cs-chip, .csb-new, .csb-tray-btn, .tpl-tray-btn, .machine-picker, .screen-windows .chip, .chat-controls .ctl, .msg-actions .link-action, .topbar .icon-btn, .codeblock-copy, .head-copy, .help-tip-btn, .csb-row .csb-row-more) {
+  background-image: var(--qx-gel);
+  border-color: transparent;
+  box-shadow: var(--qx-edge);
+}
+:root[data-texture="aqua"] :is(.btn, .csb-new, .csb-tray-btn, .tpl-tray-btn, .cs-chip, .chat-controls .ctl, .link-action, .icon-btn, .codeblock-copy, .head-copy, .seg, .seg button, .cs-steps, .cs-step, .csb-search, .settings-search, .composer-icon) {
+  border-radius: 999px;
+}
+:root[data-texture="aqua"] :is(.btn:not(.ghost), .settings-tabs-row button, .jump-latest-btn, .cs-chip, .csb-new, .csb-tray-btn, .tpl-tray-btn, .screen-windows .chip, .chat-controls .ctl, .msg-actions .link-action, .topbar .icon-btn, .codeblock-copy, .head-copy, .help-tip-btn, .csb-row .csb-row-more):active,
+:root[data-texture="aqua"] :is(.chat-controls .ctl, .help-tip-btn)[aria-expanded="true"],
+:root[data-texture="aqua"] .topbar .icon-btn.active {
+  background-image: var(--qx-gel-press);
+  box-shadow: var(--qx-press-edge);
+}
+/* The main button, the one that sends, and the tab or segment you're on: gel of the accent. (:not(.ghost) only so
+   these outweigh the clear button's rule above; a main button that's switched off keeps the theme's grey.) */
+:root[data-texture="aqua"] .btn.primary:not(.ghost):not(:disabled),
+:root[data-texture="aqua"] .composer .send:not(:disabled):not(.stop),
+:root[data-texture="aqua"] .settings-tabs-row button[aria-selected="true"] {
+  background-color: var(--accent);
+  background-image: var(--qx-gel-accent);
+  border-color: transparent;
+  box-shadow: var(--qx-edge-accent);
+}
+:root[data-texture="aqua"] .btn.danger.solid:not(.ghost) {
+  background-image: var(--qx-gel-solid);
+  box-shadow: var(--qx-edge-accent);
+}
+:root[data-texture="aqua"] .btn.primary:not(.ghost):not(:disabled):active,
+:root[data-texture="aqua"] .btn.danger.solid:not(.ghost):active,
+:root[data-texture="aqua"] .composer .send:not(:disabled):not(.stop):active {
+  background-image: var(--qx-gel-press);
+  box-shadow: var(--qx-press-edge);
+}
+/* The button that opens a waiting request keeps its orange rim. */
+:root[data-texture="aqua"] .btn.approval-review {
+  border-color: var(--orange);
+}
+:root[data-texture="aqua"] .composer .send.stop {
+  background-image: var(--qx-gel);
+  box-shadow: var(--qx-edge);
+}
+/* The segment you're on: the accent thinned into the panel, so its words read as they did, under a cap of gloss. */
+:root[data-texture="aqua"] :is(.seg button.on, .cs-step.on) {
+  background-color: var(--qx-tint);
+  background-image: var(--qx-gel);
+  box-shadow: var(--qx-edge);
+}
+/* Switched off, a button lies flat. */
+:root[data-texture="aqua"] :is(.btn, .btn.primary, .btn.danger.solid):is(:disabled, [aria-disabled="true"]) {
+  background-image: none;
+  box-shadow: inset 0 0 0 0.5px var(--qx-lo);
+}
+/* A quiet button and an icon button have no body until they're pressed. */
+:root[data-texture="aqua"] :is(.btn.ghost, .icon-btn, .composer-icon, .csb-tab, .link-action, .pop-item, .pop-back, .csb-hit, .cs-fold-head):active,
+:root[data-texture="aqua"] :is(.icon-btn.active, .csb-tab.active, .composer-icon.mic.on, .link-action.on, .mention-pop button.on) {
+  box-shadow: var(--qx-press-edge);
+}
+/* The words on a gel float over it. */
+:root[data-texture="aqua"] :is(.btn:not(.primary), .settings-tabs-row button, .seg button, .cs-step, .cs-chip, .csb-new, .csb-tab, .chat-controls .ctl) {
+  text-shadow: var(--qx-drop);
+}
+:root[data-texture="aqua"] :is(.btn.primary, .settings-tabs-row button[aria-selected="true"]) {
+  text-shadow: var(--qx-drop-on);
+}
+:root[data-texture="aqua"] .btn.danger.solid {
+  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.3);
+}
+
+/* A line of a menu gets a rim of gel under the pointer. */
+@media (hover: hover) {
+  :root[data-texture="aqua"] :is(.pop-item, .pop-back, .csb-new-menu button, .mention-pop button, .csb-hit):hover {
+    box-shadow: var(--qx-bead-edge);
+  }
+}
+
+/* ------------------------------------------------------------ fields: sunk, and a search box is a lozenge */
+
+:root[data-texture="aqua"] :is(.input, .select, .textarea, .composer, .seg, .cs-steps, .csb-search, .settings-search) {
+  box-shadow: var(--qx-well);
+}
+:root[data-texture="aqua"] :is(.input, .select, .textarea, .composer) {
+  border-color: var(--qx-lo);
+}
+/* The ring a field has while it's typed in stays, around the well: the glow of the accent. */
+:root[data-texture="aqua"] :is(.input, .select, .textarea):focus {
+  border-color: var(--accent);
+  box-shadow: var(--qx-well), 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+:root[data-texture="aqua"] .composer:focus-within {
+  border-color: var(--edge-focus);
+}
+:root[data-texture="aqua"] :is(.input, .textarea, .composer textarea, .csb-search input, .settings-search input) {
+  caret-color: var(--accent);
+}
+/* A box to tick and a dot to pick: a small well, a jewel of the accent once chosen. */
+:root[data-texture="aqua"] :is(.q-mark, .ask-box) {
+  box-shadow: var(--qx-well);
+}
+:root[data-texture="aqua"] :is(.q-option.on .q-mark, .ask-row.on .ask-box) {
+  background-image: var(--qx-jewel);
+  box-shadow: var(--qx-jewel-edge);
+}
+
+/* ------------------------------------------------------------ beads and jewels */
+
+:root[data-texture="aqua"] :is(.pill, .pop-badge, .ask-badge, .svc-chip, .as-state, .hchip, .machine-tag, .q-header, .ask-chip, .msg.system .sys, .kbd, .csb-key) {
+  background-image: var(--qx-bead);
+  box-shadow: var(--qx-bead-edge);
+}
+/* A count, a tick, a lamp: jewels. */
+:root[data-texture="aqua"] :is(.count, .sidebar-count, .theme-tile-check) {
+  background-image: var(--qx-jewel);
+  box-shadow: var(--qx-jewel-edge);
+}
+:root[data-texture="aqua"] :is(.csb-dot:not(.busy):not(.waiting), .status-dot, .avatar .state, .machine-dot, .svc-dot, .csb-live, .reply-dot, .chip-dot, .csb-fold-mark, .jump-dot) {
+  background-image: var(--qx-jewel);
+}
+/* The numbers of a list of steps, and the marks of the first-run list: beads; a step not yet done is an empty socket. */
+:root[data-texture="aqua"] .steps li::before,
+:root[data-texture="aqua"] .svc-steps > li::before,
+:root[data-texture="aqua"] .welcome-step[data-done="true"] .welcome-mark {
+  background-image: var(--qx-bead);
+  box-shadow: var(--qx-bead-edge);
+}
+:root[data-texture="aqua"] .welcome-step:not([data-done="true"]) .welcome-mark {
+  box-shadow: var(--qx-well);
+}
+/* An agent's mark sits in a round drop of its own colour. */
+:root[data-texture="aqua"] :is(.avatar, .room-agent-icon) {
+  background-image: var(--qx-dome);
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--c) 60%, transparent), 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+
+/* ------------------------------------------------------------ switches, sliders and meters */
+
+/* A switch: a sunk track that fills with the accent's gel, and a pearl of a knob. */
+:root[data-texture="aqua"] .switch span {
+  box-shadow: var(--qx-well);
+}
+:root[data-texture="aqua"] .switch span::before {
+  background-color: var(--accent);
+  background-image: var(--qx-tube);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45), inset 0 0 0 0.5px rgba(0, 0, 0, 0.35);
+}
+:root[data-texture="aqua"] .switch span::after {
+  background-image: radial-gradient(90% 60% at 50% 100%, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.16) 100%);
+  box-shadow: var(--qx-jewel-edge);
+}
+/* A slider: a sunk track and a drop of the accent to drag. */
+:root[data-texture="aqua"] :is(.theme-range input[type="range"], .effort-range)::-webkit-slider-runnable-track {
+  box-shadow: var(--qx-well);
+}
+:root[data-texture="aqua"] :is(.theme-range input[type="range"], .effort-range)::-moz-range-track {
+  box-shadow: var(--qx-well);
+}
+:root[data-texture="aqua"] :is(.theme-range input[type="range"], .effort-range)::-webkit-slider-thumb {
+  background-color: var(--accent);
+  background-image: var(--qx-jewel);
+  box-shadow: var(--qx-jewel-edge);
+}
+:root[data-texture="aqua"] :is(.theme-range input[type="range"], .effort-range)::-moz-range-thumb {
+  background-color: var(--accent);
+  background-image: var(--qx-jewel);
+  box-shadow: var(--qx-jewel-edge);
+}
+/* The ring a slider's knob has from the keyboard stays, around the knob. */
+:root[data-texture="aqua"] .theme-range input[type="range"]:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--accent);
+}
+:root[data-texture="aqua"] .theme-range input[type="range"]:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--accent);
+}
+/* A meter: a sunk tube, and candy-striped gel of the meter's colour running along it. */
+:root[data-texture="aqua"] :is(.meter, .storage-meter, .fill-bar, .helper-ctx-bar, .upload-bar) {
+  box-shadow: var(--qx-well);
+}
+:root[data-texture="aqua"] :is(.meter > i, .storage-meter > span, .fill-bar > span, .helper-ctx-bar > i, .upload-bar > span) {
+  background-image: var(--qx-tube);
+}
+/* The ring that shows how full a chat's memory is: round ends, and a glow of its own colour. */
+:root[data-texture="aqua"] .ring-fill {
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 1.5px color-mix(in srgb, var(--accent) 70%, transparent));
+}
+/* The page's scroll bars and the browser's own ticks take the accent. */
+:root[data-texture="aqua"] {
+  scrollbar-color: color-mix(in srgb, var(--accent) 70%, transparent) transparent;
+  accent-color: var(--accent);
+}
+
+/* ------------------------------------------------------------ a chat */
+
+/* Your message: a speech bubble of the accent's gel, thinned so its words read as they did, with a cap of gloss. */
+:root[data-texture="aqua"] .msg.human .bubble {
+  background-color: var(--qx-you);
+  background-image: var(--qx-cap);
+  box-shadow: var(--qx-edge);
+}
+/* Code in a line of words: a small sunk chip. A block of code: a little window, a striped title bar over a sunk page. */
+:root[data-texture="aqua"] .bubble :not(pre) > code {
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.22), inset 0 0 0 0.5px var(--sep);
+}
+:root[data-texture="aqua"] :is(.md .codeblock, .md pre) {
+  border-color: var(--qx-lo);
+  box-shadow: var(--qx-lift);
+}
+:root[data-texture="aqua"] .md .codeblock pre {
+  box-shadow: inset 0 2px 3px -1px rgba(0, 0, 0, 0.35);
+}
+:root[data-texture="aqua"] .codeblock-head {
+  background-image: var(--qx-pin-free);
+  border-bottom-color: var(--qx-lo);
+  box-shadow: inset 0 1px 0 var(--qx-hi);
+}
+:root[data-texture="aqua"] .codeblock-more {
+  border-top-color: var(--qx-lo);
+}
+/* The steps of a reply: a ruled list, its rows taking turns. */
+:root[data-texture="aqua"] .activity {
+  background-image: var(--qx-pin-soft);
+  box-shadow: var(--qx-lift);
+}
+/* A request waiting for a yes: a ruled sheet in its own colour. */
+:root[data-texture="aqua"] .approval {
+  background-image: var(--qx-pin-soft);
+}
+/* The status line and what unfolds under it: a readout sunk into the lower bar. */
+:root[data-texture="aqua"] .chat-status {
+  background-image: var(--qx-pin-soft), linear-gradient(180deg, var(--card-top), var(--card-bottom));
+  box-shadow: var(--qx-well);
+}
+:root[data-texture="aqua"] .chat-trace {
+  background-image: var(--qx-pin-soft);
+  box-shadow: var(--qx-well);
+}
+/* The open chat's row in the list: a gel of its agent's colour, keeping the line down its side. */
+:root[data-texture="aqua"] .csb-chat.active {
+  border-radius: 14px;
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--c) 70%, transparent), inset 0 1px 0 var(--qx-hi), 0 1px 2.5px rgba(0, 0, 0, 0.35);
+}
+
+/* ------------------------------------------------------------ over a see-through theme */
+
+/*
+ * Where a theme's panels are see-through, themes.css gives these few things the glass's own edge with a heavier
+ * selector than the rules above. They're Aqua's here too, so their shadows are said again, as heavily.
+ */
+:root[data-texture="aqua"][data-glass] :is(.btn:not(.ghost):not(.primary), .msg.human .bubble) {
+  box-shadow: var(--qx-edge);
+}
+:root[data-texture="aqua"][data-glass] .btn.danger.solid:not(.ghost) {
+  box-shadow: var(--qx-edge-accent);
+}
+:root[data-texture="aqua"][data-glass] .btn:not(.ghost):not(.primary):active {
+  box-shadow: var(--qx-press-edge);
+}
+:root[data-texture="aqua"][data-glass] :is(.btn:not(.ghost):not(.primary), .btn.primary, .btn.danger.solid):is(:disabled, [aria-disabled="true"]) {
+  box-shadow: inset 0 0 0 0.5px var(--qx-lo);
+}
+:root[data-texture="aqua"][data-glass] :is(.card.tinted:not(.on), .agent-card, .agent-hero, .choice-card, .q-option) {
+  box-shadow: var(--qx-lift);
+}
+:root[data-texture="aqua"][data-glass] :is(.choice-card.on:not(:disabled), .q-option.on) {
+  box-shadow: var(--qx-edge);
+}
+:root[data-texture="aqua"][data-glass] :is(.input, .select, .textarea):not(:focus):not([hidden]) {
+  box-shadow: var(--qx-well);
+}
+:root[data-texture="aqua"][data-glass] :is(.input, .select, .textarea):focus:not(:disabled):not([hidden]) {
+  box-shadow: var(--qx-well), 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+/* ------------------------------------------------------------ glyphs: candy */
+
+/* Every line icon gets a body of its own colour, like tinted gel, a slightly fuller line, and a small shadow to float
+   on. Arrows, chevrons and ticks stay lines: filled, they would turn into wedges. Icons the app fills itself (the stop
+   square) and the heavier ticks keep what they have. */
+:root[data-texture="aqua"] .lucide {
+  filter: drop-shadow(var(--qx-drop));
+}
+:root[data-texture="aqua"] .lucide[stroke-width="2"] {
+  stroke-width: 2.3;
+}
+:root[data-texture="aqua"] .lucide[fill="none"]:not([class*="chevron"]):not([class*="arrow"]):not(.lucide-check):not(.lucide-terminal):not(.lucide-square-terminal) {
+  fill: currentColor;
+  fill-opacity: 0.26;
+}
+/* On the bars the body is the accent's: the two-coloured glyphs of a toolbar. */
+:root[data-texture="aqua"] :is(.topbar .icon-btn, .csb-tab, .csb-new, .composer-icon) .lucide[fill="none"]:not([class*="chevron"]):not([class*="arrow"]) {
+  fill: var(--accent);
+  fill-opacity: 0.42;
+}
+:root[data-texture="aqua"] .btn.primary .lucide,
+:root[data-texture="aqua"] .composer .send:not(.stop) .lucide {
+  filter: drop-shadow(var(--qx-drop-on));
+}
+/* The tiles of Settings' index: round drops of the accent, each glyph in the colour words have on the accent. */
+:root[data-texture="aqua"] .settings-page-icon {
+  background-color: var(--accent);
+  background-image: var(--qx-jewel);
+  border-radius: 50%;
+  box-shadow: var(--qx-jewel-edge);
+}
+:root[data-texture="aqua"] .settings-page-icon .lucide {
+  stroke: var(--accent-text);
+  filter: drop-shadow(var(--qx-drop-on));
+}
+
+/* ------------------------------------------------------------ drawn small (Settings → Texture) */
+
+.xp-aqua .xp-bar {
+  background-color: var(--surface);
+  background-image: var(--qx-pin), var(--qx-bar);
+  border-bottom-color: var(--qx-line);
+  box-shadow: inset 0 1px 0 var(--qx-hi), var(--qx-bar-drop);
+}
+.xp-aqua .xp-btn {
+  background-color: var(--accent);
+  background-image: var(--qx-gel-accent);
+  border-radius: 999px;
+  box-shadow: var(--qx-edge-accent);
+}
+.xp-aqua .xp-key {
+  background-color: var(--surface-2);
+  background-image: var(--qx-gel);
+  border-radius: 999px;
+  box-shadow: var(--qx-edge);
+}
+.xp-aqua .xp-switch {
+  background-color: var(--accent);
+  background-image: var(--qx-tube);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45), inset 0 0 0 0.5px rgba(0, 0, 0, 0.35);
+}
+.xp-aqua .xp-switch::after {
+  background-image: radial-gradient(90% 60% at 50% 100%, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.16) 100%);
+  box-shadow: var(--qx-jewel-edge);
+}

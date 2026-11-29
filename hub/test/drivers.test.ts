@@ -401,6 +401,8 @@ Last 24h · 105 requests · 3 sessions
   test("Claude rate_limit_event", () => {
     expect(claudeRateWindow({ utilization: 0.9, resetsAt: 1_800_000_000, rateLimitType: "seven_day" })).toEqual({ label: "Weekly", usedPercent: 90, resetsAt: 1_800_000_000_000 });
     expect(claudeRateWindow({ status: "allowed" })).toBeNull();
+    // The weekly allowance of the models a plan includes beyond its own: Claude Code's "Fable limit".
+    expect(claudeRateWindow({ status: "rejected", resetsAt: 1_800_000_000, rateLimitType: "seven_day_overage_included" })).toEqual({ label: "Weekly (Fable)", usedPercent: 100, resetsAt: 1_800_000_000_000 });
   });
   test("Codex rate limits", () => {
     const u = codexUsage({ primary: { usedPercent: 22, windowDurationMins: 10080, resetsAt: 1791580419 }, secondary: { usedPercent: 3, windowDurationMins: 300, resetsAt: 1791050000 }, credits: { hasCredits: false, unlimited: false, balance: "0" }, planType: "prolite" });

@@ -107,7 +107,8 @@ test("from the top bar the sheet is an overview: a row per section that says wha
   await expect(s.getByRole("region", { name: "Answers with", exact: true }).locator(".cs-fold-sum")).toHaveText("Sonnet 5 · Low");
   await expect(s.getByRole("region", { name: "May do", exact: true }).locator(".cs-fold-sum")).toHaveText("Can edit");
   await expect(s.getByRole("region", { name: "Helpers", exact: true }).locator(".cs-fold-sum")).toHaveText("Claude Code's own, on the same model");
-  await expect(s.getByRole("region", { name: "This chat", exact: true }).locator(".cs-fold-sum")).toHaveText("Importer fix");
+  // Its row says what's in it (renaming first): the chat's name is in the sheet's title already.
+  await expect(s.getByRole("region", { name: "This chat", exact: true }).locator(".cs-fold-sum")).toHaveText("Rename, pin, duplicate, export or delete");
 
   // Answers with: the usual models as cards with a line each, the rest behind More models; effort as steps; the model's extras.
   const answers = await chatSettings(page, "Answers with");

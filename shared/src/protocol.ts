@@ -786,12 +786,57 @@ export function limitAgentWords(wait: Pick<LimitWait, "provider" | "account" | "
 const RESET_NOW_MS = 30_000;
 
 /**
+ * The family of models a limit is on, when it's on one ("Weekly (Fable)" → "Fable", "Weekly (Opus)" → "Opus"); null
+ * for a limit on the whole plan ("5-hour", "Weekly"). Under such a limit the agent's other models still answer, so
+ * the words say that, and not that the agent is out of messages.
+ */
+export function limitModelScope(label: string | null | undefined): string | null {
+  const m = /^(.*?)\s*\(([^)]+)\)\s*$/.exec(label ?? "");
+  const scope = m?.[2]?.trim();
+  return scope && !/^all\b/i.test(scope) ? scope : null;
+}
+
+/** "Claude Code's weekly Fable limit" for a limit on one family of models (limitModelScope). */
+function modelLimitWords(wait: Pick<LimitWait, "provider" | "account" | "accountLabel" | "label">, scope: string): string {
+  const span = (wait.label ?? "").replace(/\s*\([^)]*\)\s*$/, "").trim().toLowerCase();
+  return `${limitAgentWords(wait)}'s ${span ? `${span} ` : ""}${scope} limit`;
+}
+
+/**
+ * How full a plan's limit can get before Crosstalk says so, ahead of it running out (hub/src/limitWarnings.ts): a weekly
+ * limit at 80% and again at 95% (days of notice, then the last of it), any shorter one at 90%. Extra usage (money) is
+ * Settings → Usage & costs' business, not this.
+ */
+export function limitWarnAt(label: string): number[] {
+  if (/extra|overage|credit/i.test(label)) return [];
+  return /^weekly\b/i.test(label) ? [80, 95] : [90];
+}
+
+/**
+ * The warning, before the limit runs out: "Claude Code's weekly Fable limit is at 82%. It resets Tue 8:00 AM. When it
+ * runs out, chats on Fable stop: switch them to another model to keep going." A limit on the whole plan says the
+ * agent has used that much of it.
+ */
+export function limitNearWords(near: Pick<LimitWait, "provider" | "account" | "accountLabel" | "label" | "resetsAt">, usedPercent: number, now = Date.now()): string {
+  const pct = `${Math.min(99, Math.floor(usedPercent))}%`;
+  const when = near.resetsAt && near.resetsAt > now ? ` It resets ${limitResetTime(near.resetsAt, now)}.` : "";
+  const scope = limitModelScope(near.label);
+  if (scope) return `${modelLimitWords(near, scope)} is at ${pct}.${when} When it runs out, chats on ${scope} stop: switch them to another model to keep going.`;
+  const name = (near.label ?? "").toLowerCase();
+  return `${limitAgentWords(near)} has used ${pct} of its ${name ? `${name} ` : ""}limit.${when} When it runs out, its chats wait for it to reset.`;
+}
+
+/** Said under a reply stopped by a limit on one family of models; the app finds it to offer Change model. */
+export const OTHER_MODELS_WORK = "Other models still have usage: pick one in Answers with, then tap Try again.";
+
+/**
  * The one sentence a waiting reply gets, the same in the chat, the chat list, the agent's status line and the
  * notification: "Claude Code is out of messages until 3:20 PM. It'll carry on then." With no known reset time it says
  * "soon" rather than a wrong time.
  */
 export function limitWaitWords(wait: Omit<LimitWait, "runAt" | "tries" | "since" | "source">, now = Date.now()): string {
-  const out = `${limitAgentWords(wait)} ${wait.kind === "rate" ? "has hit a rate limit" : "is out of messages"}`;
+  const scope = wait.kind === "usage" ? limitModelScope(wait.label) : null;
+  const out = scope ? `${modelLimitWords(wait, scope)} is used up` : `${limitAgentWords(wait)} ${wait.kind === "rate" ? "has hit a rate limit" : "is out of messages"}`;
   if (wait.resetsAt && wait.resetsAt > now + RESET_NOW_MS) return `${out} until ${limitResetTime(wait.resetsAt, now)}. It'll carry on then.`;
   if (wait.resetsAt) return `${out}. It'll carry on any moment.`;
   return `${out} until its limit resets. It'll carry on soon.`;
@@ -805,6 +850,8 @@ export function limitCarriedOnWords(wait: Pick<LimitWait, "label">): string {
 /** "Don't wait": the reply becomes a plain failed one, saying what happened and the way on. */
 export function limitDontWaitWords(wait: Omit<LimitWait, "runAt" | "tries" | "since" | "source">, now = Date.now()): string {
   const when = wait.resetsAt && wait.resetsAt > now + RESET_NOW_MS ? ` It comes back at ${limitResetTime(wait.resetsAt, now)}.` : "";
+  const scope = wait.kind === "usage" ? limitModelScope(wait.label) : null;
+  if (scope) return `${modelLimitWords(wait, scope)} is used up.${when} ${OTHER_MODELS_WORK}`;
   return `${limitAgentWords(wait)} ${wait.kind === "rate" ? "has hit a rate limit" : "is out of messages"}.${when} Crosstalk isn't waiting for it. Tap Try again when you want it to carry on.`;
 }
 
@@ -814,6 +861,8 @@ export function limitDontWaitWords(wait: Omit<LimitWait, "runAt" | "tries" | "si
  */
 export function limitGaveUpWords(wait: Omit<LimitWait, "runAt" | "tries" | "since" | "source">, waited: number, now = Date.now()): string {
   const when = wait.resetsAt && wait.resetsAt > now + RESET_NOW_MS ? ` It comes back at ${limitResetTime(wait.resetsAt, now)}.` : "";
+  const scope = wait.kind === "usage" ? limitModelScope(wait.label) : null;
+  if (scope) return `${modelLimitWords(wait, scope)} is used up.${when} ${OTHER_MODELS_WORK}`;
   const tried = waited > 0 ? `Crosstalk waited ${waited === 1 ? "once" : `${waited} times`} and stopped trying.` : "Crosstalk doesn't wait more than a day, so it didn't wait.";
   return `${limitAgentWords(wait)} ${wait.kind === "rate" ? "keeps hitting a rate limit" : "is out of messages"}.${when} ${tried} Tap Try again when you want it to carry on.`;
 }

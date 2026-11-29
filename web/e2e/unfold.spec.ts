@@ -267,7 +267,7 @@ const STATES: State[] = [
     composer: true,
     go: async (page, c) => {
       await c.open();
-      await page.getByRole("button", { name: "Chat settings" }).click();
+      await page.getByRole("button", { name: "Chat settings", exact: true }).click();
       await expect(page.getByRole("dialog")).toBeVisible();
     },
   },
@@ -386,7 +386,7 @@ for (const touch of [false, true]) {
             await resize(page, inner);
             await check.at(`${tag}: unfolded`, inner, { docked: docks(inner, fitting(inner)), composer: true });
             expect(await page.evaluate(() => Number(getComputedStyle(document.documentElement).zoom)), `${tag}: the size in use unfolded`).toBe(fitting(inner) / 100);
-            await page.getByRole("button", { name: "Chat settings" }).click();
+            await page.getByRole("button", { name: "Chat settings", exact: true }).click();
             await expect(page.getByRole("dialog")).toBeVisible();
             await check.at(`${tag}: unfolded, Chat settings`, inner, { docked: docks(inner, fitting(inner)), composer: true });
             await resize(page, cover);

@@ -280,6 +280,58 @@ a {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* A chat's name, which a tap changes (ChatTitle.tsx): the name is a button drawn as the words it is, and the box it
+   turns into is the same size, so nothing in the bar moves when it opens. */
+.topbar h1.chat-title {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: visible;
+}
+.chat-title.editing .chat-title-btn {
+  visibility: hidden;
+}
+.chat-title-btn {
+  display: flex;
+  min-width: 0;
+  margin: -2px -6px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: text;
+}
+@media (hover: hover) {
+  .chat-title-btn:hover {
+    background: color-mix(in srgb, var(--text) 9%, transparent);
+  }
+}
+.chat-title-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.chat-title-box {
+  position: absolute;
+  top: -2px;
+  left: -6px;
+  width: calc(100% + 12px);
+  height: calc(100% + 4px);
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--surface-2);
+  box-shadow: 0 0 0 1.5px var(--accent);
+  color: var(--text);
+  font: inherit;
+  letter-spacing: inherit;
+  outline: none;
+}
+
 .topbar .sub {
   font-size: 12px;
   color: var(--text-2);

@@ -73,12 +73,17 @@ Stuck? **[The step-by-step guide](docs/GETTING-STARTED.md)** has pictures and a 
   carries on when the limit resets.
 - Templates for prompts you use often.
 - Themes: dark, light and colourful looks, or your own colours, gradient or picture. And a texture for any of
-  them: Flat, Skeuomorphic (brushed metal, raised buttons), Liquid glass or Aero (frosted frames, glossy buttons).
+  them, which draws the whole app in its material: Flat, Skeuomorphic (brushed metal), Aqua (pinstripes and gel),
+  Liquid glass or Aero (frosted frames, glossy buttons), each with themes made for it.
 
 <p align="center">
   <img src="docs/images/phone-chat-settings.png" width="250" alt="Chat settings: Answers with, May do, Helpers, Memory and usage, This chat">
-  <img src="docs/images/phone-theme-glass.webp" width="250" alt="A chat in the Liquid glass texture, over the Nebula theme">
-  <img src="docs/images/phone-theme-metal.png" width="250" alt="A chat in the Skeuomorphic texture: brushed metal bars and raised buttons">
+</p>
+<p align="center">
+  <img src="docs/images/phone-theme-metal.webp" width="200" alt="A chat in the Skeuomorphic texture, on its dark grey Metal theme: brushed metal, plates and raised buttons">
+  <img src="docs/images/phone-theme-aqua.webp" width="200" alt="A chat in the Aqua texture, on its white theme: pinstripes and gel">
+  <img src="docs/images/phone-theme-glass.webp" width="200" alt="A chat in the Liquid glass texture, on its dark grey Pools theme">
+  <img src="docs/images/phone-theme-aero.webp" width="200" alt="A chat in the Aero texture, on its true black Beams theme">
 </p>
 
 **More than Claude and ChatGPT**

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { ArrowLeftRight, Clock, Copy, FastForward, History, MonitorSmartphone, Pencil, RotateCcw, SlidersHorizontal, Square, Undo2, X } from "lucide-react";
-import { EFFORT_LABELS, PROVIDER_INFO, helperAtWork, isNoReadNowAgent, isNoRewindAgent, isServiceKeyRefusal, turnOrder, type Approval, type ChatProvider, type Member, type Message, type Room, type SignInNeed, type Turn } from "@crosstalk/shared";
+import { ArrowLeftRight, Clock, Copy, FastForward, History, MonitorSmartphone, Pencil, RotateCcw, Sparkles, SlidersHorizontal, Square, Undo2, X } from "lucide-react";
+import { EFFORT_LABELS, OTHER_MODELS_WORK, PROVIDER_INFO, helperAtWork, isNoReadNowAgent, isNoRewindAgent, isServiceKeyRefusal, turnOrder, type Approval, type ChatProvider, type Member, type Message, type Room, type SignInNeed, type Turn } from "@crosstalk/shared";
 import { olderThan } from "../version";
 import { ApiError, api } from "../api";
 import { memberAccount } from "../accounts";
@@ -25,6 +25,7 @@ import { DuplicateDialog } from "./DuplicateDialog";
 import { AskCards } from "./AskCards";
 import { AskOthersButton } from "./AskSheet";
 import { BookmarkButton } from "./BookmarkButton";
+import { ChatTitle } from "./ChatTitle";
 import { LeaveLatestContext, TopButton, useTopOfMessage } from "./TopOfMessage";
 import { useFindMessage } from "./useFindMessage";
 import { TwoStepDialog } from "./TwoStepDialog";
@@ -423,9 +424,8 @@ export function ChatScreen({ room }: { room: Room }) {
         <SidebarButton />
         {group ? <GroupAvatar members={members} state={groupState(members)} /> : <ChatAvatar identity={identity} state={member?.status} />}
         <div className="titles">
-          <h1 className="ellipsis">
-            {room.name} {api && <ApiBadge />}
-          </h1>
+          {/* The name is where it's changed: a tap on it (ChatTitle.tsx). */}
+          <ChatTitle room={room} badge={api ? <ApiBadge /> : undefined} />
           {/* With more than one machine on this device, the line ends with the one it's on (its short tag, as in the
               chat list), never cut off. */}
           <div className="sub chat-sub" title={machine ? `${sub} · on ${machine}` : sub}>
@@ -446,6 +446,7 @@ export function ChatScreen({ room }: { room: Room }) {
 
       <div className="messages" ref={scroller} onScroll={onScroll}>
         <RoomFilesContext.Provider value={room.id}>
+          <ChatSettingsOpener.Provider value={setSettings}>
           <LeaveLatestContext.Provider value={leaveLatest}>
           <EntranceScope since={quietSince}>
           <div className="inner" ref={inner}>
@@ -551,6 +552,7 @@ export function ChatScreen({ room }: { room: Room }) {
                       {canRetry && turn.id === newestTurn && <TryAgain room={room} memberId={group ? turn.memberId : undefined} />}
                       {canRetry && turn.id === newestTurn && <RaiseLimit room={room} error={turn.error} memberId={group ? turn.memberId : undefined} />}
                       {turn.id === newestTurn && <OpenAiServices error={turn.error} />}
+                      {turn.id === newestTurn && <ChangeModel error={turn.error} memberId={turn.memberId} />}
                       <button className="link-action" onClick={() => dismiss(turn.id)}>
                         <X size={12} /> Dismiss
                       </button>
@@ -582,6 +584,7 @@ export function ChatScreen({ room }: { room: Room }) {
           </div>
           </EntranceScope>
           </LeaveLatestContext.Provider>
+          </ChatSettingsOpener.Provider>
         </RoomFilesContext.Provider>
         {latest.away && <JumpToLatest unseen={latest.unseen} grew={latest.grew} onClick={jumpToLatest} />}
       </div>
@@ -1130,6 +1133,23 @@ function useDismissed(roomId: string): [Set<string>, (turnId: string) => void] {
   return [ids, dismiss];
 }
 
+/** Opens this chat's settings (at a section): a failed reply's way on can be there. */
+const ChatSettingsOpener = createContext<((at: SheetAt) => void) | null>(null);
+
+/**
+ * Under a reply stopped by a limit on one family of models (Claude Code's weekly Fable limit, say): the agent's other
+ * models still answer, and this opens Answers with to pick one. Then Try again.
+ */
+function ChangeModel({ error, memberId }: { error?: string | null; memberId?: string | null }) {
+  const open = useContext(ChatSettingsOpener);
+  if (!open || !error?.includes(OTHER_MODELS_WORK)) return null;
+  return (
+    <button className="link-action" onClick={() => open({ section: "answers", ...(memberId ? { memberId } : {}) })}>
+      <Sparkles size={12} /> Change model
+    </button>
+  );
+}
+
 /**
  * One of the agent's replies, with its actions under it (hover on a computer, tap on a phone): Copy copies the whole
  * reply as written (Markdown), "Rewind to here" takes the chat back to just after it, and a long one has Top, back up
@@ -1164,6 +1184,8 @@ export function AgentReply({ room, messages, index, turn, agentName, author, bus
   // An agent that runs on a service's key was refused it: the way out is the key, in Settings → AI services (never a
   // sign-in: it has none). Shown with the newest failure even while Try again can't be (the chat is busy elsewhere).
   const keyFix = failed && newest && !retried && isServiceKeyRefusal(turn?.error ?? m.text);
+  // Stopped by a limit on one family of models (the weekly Fable limit): the way on is another model.
+  const modelFix = failed && newest && !retried && (turn?.error ?? m.text).includes(OTHER_MODELS_WORK);
   // Once it's written (while it streams, the text is still changing). A failed reply has Copy in its header, beside the
   // time (MessageRow), and its row is for getting the request answered: Copy isn't said twice.
   const canCopy = !!m.text.trim() && m.status !== "streaming" && !(failed && !retried);
@@ -1172,9 +1194,9 @@ export function AgentReply({ room, messages, index, turn, agentName, author, bus
   // Bookmark: a reply that's written, failed ones too (what went wrong can be worth keeping).
   const bookmarks = useStore((s) => s.bookmarked !== null);
   const canBookmark = bookmarks && !!m.text.trim() && m.status !== "streaming";
-  const actions = canCopy || canRewind || canTakeBack || tryAgain || canAsk || keyFix || canBookmark;
+  const actions = canCopy || canRewind || canTakeBack || tryAgain || canAsk || keyFix || modelFix || canBookmark;
   // The newest failure keeps its way out showing; older ones (and one a later try answered) show it on a tap.
-  const pinned = failed && newest && !retried && (tryAgain || canTakeBack || keyFix);
+  const pinned = failed && newest && !retried && (tryAgain || canTakeBack || keyFix || modelFix);
   const toggle = (e: React.MouseEvent) => {
     if (!actions || (e.target as HTMLElement).closest(OWN_TAP)) return;
     top.look();
@@ -1193,6 +1215,7 @@ export function AgentReply({ room, messages, index, turn, agentName, author, bus
           {tryAgain && <TryAgain room={room} memberId={group ? turn?.memberId ?? m.memberId ?? undefined : undefined} />}
           {tryAgain && <RaiseLimit room={room} error={turn?.error ?? m.text} memberId={group ? turn?.memberId ?? m.memberId ?? undefined : undefined} />}
           {keyFix && <OpenAiServices error={turn?.error ?? m.text} />}
+          {modelFix && <ChangeModel error={turn?.error ?? m.text} memberId={turn?.memberId ?? m.memberId} />}
           {canTakeBack && (
             <button className="link-action" onClick={() => setDialog("takeBack")}>
               <Undo2 size={12} /> Take back your message

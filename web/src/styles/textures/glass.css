@@ -1,0 +1,498 @@
+/* Liquid glass: see ../textures.css for what a texture may and may not do. */
+
+/* ============================================================ Liquid glass */
+
+/*
+ * Everything is a piece of clear glass lying on the page: rounded all the way (a button is a capsule, an icon button a
+ * bead), with a bright rim where the light catches its upper edge, a fainter one along its lower edge, a short glow
+ * under the upper rim, and a soft shadow that lifts it. Glyphs are glass too: the closed ones are filled with a little
+ * of their own colour, and each casts a small shadow on what it lies on.
+ *
+ * theme.ts sets the layers (--chrome, --pop, --menu), the blur (--glass-filter) and the edge, shine and shadow
+ * (--glass-edge, --glass-shine, --glass-shadow) for every theme under this texture, and puts data-glass on the root;
+ * themes.css draws the bars, sheets, cards and fields with them. Here: what a plain page needs that a backdrop's rules
+ * give it, and everything else, which takes a rim and a shine and never a blur of its own.
+ *
+ * What keeps words readable (textures.css): on a dark page light is added only on edges and in the few pixels under a
+ * rim, above where a control's words start, and depth comes from darkening (which costs light words nothing); on a
+ * light page it's the other way round, the shine is white across the whole piece and the shadows stay outside it.
+ *
+ * Weight: themes.css gives its own glass edge to buttons, fields, your bubble and tinted cards with a rule that weighs
+ * more than it looks (an :is() counts as its heaviest part). So the rules here say `:not(#flat)` after the root, which
+ * always matches and outweighs it; among themselves they go by order.
+ */
+:root[data-texture="glass"],
+.xp-glass {
+  /* A small control's rim: the light on its upper edge, a hair of it round the rest, a trace along the lower edge. */
+  --gx-rim: inset 0 1px 0 rgba(255, 255, 255, 0.3), inset 0 0 0 0.5px rgba(255, 255, 255, 0.13), inset 0 -1px 0 rgba(255, 255, 255, 0.07);
+  /* A bead's (an icon button, a glyph's tile, a knob's track: nothing with words by its edge): light caught at the
+     upper left and let out at the lower right, and a glow just inside the edge. */
+  --gx-lens: inset 1px 1.5px 0 -0.5px rgba(255, 255, 255, 0.44), inset -1px -1.5px 0 -0.5px rgba(255, 255, 255, 0.18), inset 0 0 0 0.5px rgba(255, 255, 255, 0.14), inset 0 0 7px rgba(255, 255, 255, 0.07);
+  /* The faintest edge: a chip, a bit of code. */
+  --gx-hair: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 0.5px rgba(255, 255, 255, 0.1);
+  /* The short glow under the upper rim: it ends above a control's words. */
+  --gx-glow: linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0, rgba(255, 255, 255, 0) 4px);
+  /* A button is tall enough for a wider one, like the light in the top of a drop. */
+  --gx-drop: radial-gradient(90% 7px at 50% 0, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0));
+  /* The glass is thicker towards its lower edge. */
+  --gx-body: linear-gradient(180deg, rgba(0, 0, 0, 0) 30%, rgba(0, 0, 0, 0.2) 100%);
+  /* A bead drawn inside a button's own square, a little smaller than it, so two icon buttons side by side are two
+     beads with a gap between them: clear in the middle, brighter towards its rim, then the rim and a thin shadow. */
+  --gx-bead: radial-gradient(circle closest-side, rgba(255, 255, 255, 0.03) 0, rgba(255, 255, 255, 0.09) calc(100% - 4.5px), rgba(255, 255, 255, 0.36) calc(100% - 4px), rgba(255, 255, 255, 0.14) calc(100% - 3.2px), rgba(0, 0, 0, 0.24) calc(100% - 3px), rgba(0, 0, 0, 0) 100%);
+  /* A sheen across a piece whose words are the bright ones (your bubble). */
+  --gx-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0) 38%), linear-gradient(180deg, rgba(0, 0, 0, 0) 40%, rgba(0, 0, 0, 0.14) 100%);
+  /* What lies in a piece of glass (lines of code, a list of steps): a shade deeper. */
+  --gx-pane: linear-gradient(rgba(0, 0, 0, 0.2), rgba(0, 0, 0, 0.2));
+  /* A filled control's: brighter, it has the contrast to spare. */
+  --gx-rim-filled: inset 0 1px 0 rgba(255, 255, 255, 0.7), inset 0 0 0 0.5px rgba(255, 255, 255, 0.3), inset 0 -9px 10px -8px rgba(0, 0, 0, 0.26);
+  --gx-glow-filled: linear-gradient(135deg, rgba(255, 255, 255, 0.45) 0%, rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, 0) 72%, rgba(255, 255, 255, 0.18) 100%);
+  --gx-glow-accent: var(--gx-glow-filled);
+  /* A red button's words are white on any page: the drop of light in its top, and nothing across them. */
+  --gx-glow-red: radial-gradient(90% 9px at 50% 0, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0));
+  /* Shadows: a bar's, a small piece's, and the hollow a field or a track is. */
+  --gx-float: 0 4px 14px rgba(0, 0, 0, 0.3);
+  --gx-lift: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 14px -6px rgba(0, 0, 0, 0.5);
+  --gx-well: inset 0 1px 3px rgba(0, 0, 0, 0.45), inset 0 0 0 0.5px rgba(0, 0, 0, 0.3), 0 1px 0 rgba(255, 255, 255, 0.09);
+  /* A panel (a card, a group of rows): the theme's edge, a glow just inside it, the theme's shadow. */
+  --gx-panel: var(--glass-edge), inset 0 0 9px rgba(255, 255, 255, 0.035), var(--glass-shadow);
+  /* A knob: a bead of white glass, lit from the upper left. */
+  --gx-knob: radial-gradient(110% 90% at 30% 18%, #ffffff 0%, rgba(255, 255, 255, 0) 60%), linear-gradient(180deg, #ffffff, #d5dae4);
+  --gx-knob-edge: 0 1px 4px rgba(0, 0, 0, 0.4), 0 0 0 0.5px rgba(0, 0, 0, 0.14), inset 0 0 0 0.5px rgba(255, 255, 255, 0.9), inset 0 -2px 3px rgba(40, 50, 80, 0.2);
+  /* What fills a meter: a tube of the colour, lit along its top. */
+  --gx-fill: linear-gradient(180deg, rgba(255, 255, 255, 0.5) 0%, rgba(255, 255, 255, 0.08) 50%, rgba(0, 0, 0, 0.12) 100%);
+  /* A glyph's shadow on what it lies on (no blur: there are many glyphs). */
+  --gx-glyph: drop-shadow(0 1px 0 rgba(0, 0, 0, 0.42));
+  --gx-sweep: linear-gradient(118deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0) 32%, rgba(255, 255, 255, 0) 70%, rgba(255, 255, 255, 0.04) 100%);
+}
+:root[data-scheme="light"][data-texture="glass"],
+:root[data-scheme="light"] .xp-glass {
+  --gx-rim: inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 0 0 0.5px rgba(255, 255, 255, 0.6), 0 0 0 0.5px rgba(48, 48, 90, 0.1);
+  --gx-lens: inset 1px 1.5px 0 -0.5px #ffffff, inset -1px -1.5px 0 -0.5px rgba(255, 255, 255, 0.8), inset 0 0 7px rgba(255, 255, 255, 0.7), 0 0 0 0.5px rgba(48, 48, 90, 0.12);
+  --gx-hair: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 0 0 0.5px rgba(48, 48, 90, 0.1);
+  --gx-glow: linear-gradient(135deg, rgba(255, 255, 255, 0.75) 0%, rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, 0) 72%, rgba(255, 255, 255, 0.4) 100%);
+  --gx-drop: radial-gradient(90% 60% at 50% 0, rgba(255, 255, 255, 0.8), rgba(255, 255, 255, 0));
+  --gx-body: linear-gradient(180deg, rgba(255, 255, 255, 0.5) 0%, rgba(255, 255, 255, 0.1) 100%);
+  --gx-bead: radial-gradient(circle closest-side, rgba(255, 255, 255, 0.5) 0, rgba(255, 255, 255, 0.9) calc(100% - 4.5px), #ffffff calc(100% - 4px), #ffffff calc(100% - 3.4px), rgba(48, 48, 90, 0.2) calc(100% - 3px), rgba(48, 48, 90, 0) 100%);
+  --gx-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.8) 0%, rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, 0) 72%, rgba(255, 255, 255, 0.4) 100%);
+  --gx-pane: linear-gradient(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.5));
+  --gx-rim-filled: inset 0 1px 0 rgba(255, 255, 255, 0.4), inset 0 0 0 0.5px rgba(255, 255, 255, 0.2);
+  --gx-glow-filled: linear-gradient(135deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0) 40%);
+  /* The accent's white words are only just readable on it: a rim, and nothing across them. */
+  --gx-glow-accent: linear-gradient(180deg, rgba(255, 255, 255, 0.3) 0, rgba(255, 255, 255, 0) 4px);
+  --gx-float: 0 4px 14px rgba(48, 48, 90, 0.14);
+  --gx-lift: 0 1px 2px rgba(48, 48, 90, 0.1), 0 6px 14px -6px rgba(48, 48, 90, 0.24);
+  --gx-well: inset 0 1px 3px rgba(48, 48, 90, 0.18), inset 0 0 0 0.5px rgba(48, 48, 90, 0.14), 0 1px 0 rgba(255, 255, 255, 0.9);
+  --gx-panel: var(--glass-edge), inset 0 0 9px rgba(255, 255, 255, 0.6), var(--glass-shadow);
+  --gx-knob-edge: 0 1px 4px rgba(48, 48, 90, 0.35), 0 0 0 0.5px rgba(48, 48, 90, 0.16), inset 0 0 0 0.5px rgba(255, 255, 255, 0.9), inset 0 -2px 3px rgba(40, 50, 80, 0.16);
+  --gx-glyph: drop-shadow(0 1px 0 rgba(255, 255, 255, 0.9));
+}
+
+/* ------------------------------------------------------------ a plain page */
+
+/* The strip under the phone's status bar is the top bar's own glass, not a block of the page colour over it. */
+:root[data-texture="glass"] .app.mobile::before {
+  background: transparent;
+}
+/* On a light page sheets and menus are the page's own white (themes.css): here they're that white, see-through. */
+:root[data-texture="glass"]:not([data-backdrop]) :is(.dialog, .toast) {
+  background: var(--glass-shine), var(--pop);
+}
+:root[data-texture="glass"]:not([data-backdrop]) :is(.ctl-pop, .mention-pop, .csb-new-menu) {
+  background: var(--menu);
+}
+/* A dark bar on a plain page has the contrast to spare for a sweep of light across it (its words are the bright ones). */
+:root[data-texture="glass"]:not([data-backdrop]):not([data-scheme="light"]) .app .topbar,
+:root[data-texture="glass"]:not([data-backdrop]):not([data-scheme="light"]) .app.mobile .topbar,
+:root[data-texture="glass"]:not([data-backdrop]):not([data-scheme="light"]) .settings-tabs {
+  background-image: var(--gx-sweep), var(--glass-shine);
+}
+:root[data-texture="glass"]:not([data-backdrop]):not([data-scheme="light"]) .app .topbar.tinted,
+:root[data-texture="glass"]:not([data-backdrop]):not([data-scheme="light"]) .app.mobile .topbar.tinted {
+  background-image: var(--gx-sweep), var(--glass-shine), radial-gradient(70% 220% at 0% 0%, color-mix(in srgb, var(--c) 22%, transparent), transparent 70%);
+}
+/* A sheet over a gradient or a picture holds rows of small, quiet words: under this texture it keeps its rim of light
+   but not the sweep across it, and has a veil of the page's own colour in it, so those words read over the lighter
+   parts of a backdrop and over whatever of the chat shows through. */
+:root[data-texture="glass"][data-backdrop] .dialog {
+  background:
+    linear-gradient(color-mix(in srgb, var(--bg) 52%, transparent), color-mix(in srgb, var(--bg) 52%, transparent)),
+    var(--pop);
+}
+
+/* ------------------------------------------------------------ shapes: everything rounded all the way */
+
+/*
+ * Each is its own corner under Flat, times what makes a control of the usual height a capsule and a panel a pebble: so
+ * a theme with squarer or rounder corners (your own theme's Corners) still has them, and a square one stays square.
+ */
+:root[data-texture="glass"]:not(#flat) :is(.btn, .link-action, .icon-btn, .composer-icon, .codeblock-copy, .tpl-tray-btn, .chat-controls .ctl, .csb-search, .settings-search, .seg, .seg button) {
+  border-radius: calc(var(--r-ctl, 10px) * 2.3);
+}
+:root[data-texture="glass"]:not(#flat) :is(.input, .select, .textarea, .composer-file, .csb-chat, .csb-item, .csb-tab, .csb-new-menu button, .mention-pop button) {
+  border-radius: calc(var(--r-ctl, 10px) * 1.5);
+}
+:root[data-texture="glass"]:not(#flat) :is(.choice-card, .q-option, .ask-card, .cs-fold, .cs-fold-head) {
+  border-radius: calc(var(--r-ctl, 10px) * 1.9);
+}
+:root[data-texture="glass"]:not(#flat) :is(.card, .list-group, .agent-card) {
+  border-radius: calc(var(--radius-lg) * 1.375);
+}
+:root[data-texture="glass"]:not(#flat) :is(.composer, .agent-hero) {
+  border-radius: calc(var(--r-box, 16px) * 1.625);
+}
+:root[data-texture="glass"]:not(#flat) :is(.toast, .ctl-pop, .mention-pop, .csb-new-menu, .activity, .send-now, .read-now, .md .codeblock, .term-box, .approval, .your-msg.in-reach > .msg-actions) {
+  border-radius: calc(var(--r-chip, 12px) * 1.5);
+}
+/* The status line is a capsule until it opens: then its lower corners stay square, joined to what it opened. */
+:root[data-texture="glass"]:not(#flat) .chat-status:not(.open) {
+  border-radius: calc(var(--r-chip, 12px) * 1.84);
+}
+:root[data-texture="glass"]:not(#flat) .chat-status.open {
+  border-top-left-radius: calc(var(--r-chip, 12px) * 1.84);
+  border-top-right-radius: calc(var(--r-chip, 12px) * 1.84);
+}
+/* A sheet on a phone rises from the bottom edge: only its upper corners are rounded. */
+:root[data-texture="glass"]:not(#flat) .app:not(.mobile) .dialog {
+  border-radius: calc(var(--r-pop, 20px) * 1.3);
+}
+:root[data-texture="glass"]:not(#flat) .app.mobile .dialog {
+  border-top-left-radius: calc(var(--r-pop, 20px) * 1.3);
+  border-top-right-radius: calc(var(--r-pop, 20px) * 1.3);
+}
+:root[data-texture="glass"]:not(#flat) :is(.fill-bar, .upload-bar) {
+  border-radius: 99px;
+}
+:root[data-texture="glass"]:not(#flat) .md :not(pre) > code {
+  border-radius: 7px;
+  box-shadow: var(--gx-hair);
+}
+:root[data-texture="glass"]:not(#flat) .settings-page-icon {
+  border-radius: calc(var(--r-ctl, 10px) * 1.2);
+}
+
+/* ------------------------------------------------------------ the bars */
+
+/* The bars float: a bright upper edge, and the page under them falls away in shadow. */
+:root[data-texture="glass"] .app .topbar,
+:root[data-texture="glass"] .app.mobile .topbar,
+:root[data-texture="glass"] .settings-tabs {
+  box-shadow: var(--glass-edge), var(--gx-float);
+}
+:root[data-texture="glass"] .chat-sidebar:not(.drawer) {
+  box-shadow: var(--glass-edge);
+}
+/* The chat list's own bar at its foot: a line of light along its top. */
+:root[data-texture="glass"]:not(#flat) .csb-foot {
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 9%, transparent);
+}
+/* Small menus are nearly solid (they open inside a bar, where a blur can't reach), with the glass's edge. */
+:root[data-texture="glass"] :is(.ctl-pop, .mention-pop, .csb-new-menu) {
+  box-shadow: var(--shadow-pop), var(--glass-edge);
+}
+/* The message box: the theme's glass, with the glow just inside its edge and a deeper shadow under it. */
+:root[data-texture="glass"]:not(#flat) .composer {
+  box-shadow: var(--gx-panel), var(--gx-float);
+}
+
+/* ------------------------------------------------------------ panels: cards, groups of rows, what's picked from */
+
+:root[data-texture="glass"]:not(#flat) :is(.card, .list-group, .agent-card, .agent-hero, .choice-card, .q-option, .ask-card, .cs-fold) {
+  box-shadow: var(--gx-panel);
+}
+/* An agent's card lights up in its colour under a pointer. */
+@media (hover: hover) {
+  :root[data-texture="glass"]:not(#flat) .agent-card:hover {
+    box-shadow: var(--gx-panel), 0 0 0 1px color-mix(in srgb, var(--c) 14%, transparent), 0 16px 44px -20px color-mix(in srgb, var(--c) 50%, transparent);
+  }
+}
+/* What's picked is lit from inside in the accent. */
+:root[data-texture="glass"]:not(#flat) :is(.choice-card.on, .q-option.on) {
+  box-shadow: var(--gx-panel), inset 0 0 0 0.5px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+/* ------------------------------------------------------------ buttons */
+
+/* A plain button: a capsule of the theme's own panel colour, with its rim, the drop of light in its top, the glass
+   thickening towards its lower edge, and its shadow. */
+:root[data-texture="glass"]:not(#flat) :is(.btn:not(.ghost):not(.primary), .csb-new, .tpl-tray-btn) {
+  background-image: var(--gx-drop), var(--gx-body);
+  box-shadow: var(--gx-rim), var(--gx-lift);
+}
+/* A small one is low in a wide window, where its words start nearer its top: the short glow. */
+:root[data-texture="glass"]:not(#flat) .btn.small:not(.ghost):not(.primary):not(:active):not(:disabled) {
+  background-image: var(--gx-glow), var(--gx-body);
+}
+/* The tabs along the top of Settings, the chips under the message box, the status line, a fold of Chat settings: lower
+   pieces, with the short glow. */
+:root[data-texture="glass"]:not(#flat) :is(.settings-tabs-row button, .chat-controls .ctl, .pill, .ask-badge, .svc-chip, .machine-tag, .csb-key, .kbd, .help-tip-btn, .welcome-mark) {
+  box-shadow: var(--gx-hair);
+}
+:root[data-texture="glass"]:not(#flat) :is(.settings-tabs-row button, .chat-controls .ctl) {
+  background-image: var(--gx-glow);
+  box-shadow: var(--gx-rim);
+}
+/* The one that's picked in a row of choices is a bead lying in the row's hollow. */
+:root[data-texture="glass"]:not(#flat) .seg {
+  box-shadow: var(--gx-well);
+}
+:root[data-texture="glass"]:not(#flat) .seg button.on {
+  background-image: var(--gx-glow);
+  box-shadow: var(--gx-rim), var(--gx-lift);
+}
+/* The main button, a red one, Send: filled glass, lit across, with a little of the accent in its shadow.
+   (:not(.ghost) only so these outweigh the plain button's rule.) */
+:root[data-texture="glass"]:not(#flat) .btn.primary:not(.ghost),
+:root[data-texture="glass"]:not(#flat) .btn.danger.solid:not(.ghost),
+:root[data-texture="glass"]:not(#flat) .composer .send:not(:disabled):not(.stop) {
+  background-image: var(--gx-glow-filled);
+  box-shadow: var(--gx-rim-filled), var(--gx-lift), 0 2px 9px -3px color-mix(in srgb, var(--accent) 50%, transparent);
+}
+:root[data-texture="glass"]:not(#flat) .btn.danger.solid:not(.ghost):not(:active):not(:disabled) {
+  background-image: var(--gx-glow-red);
+}
+:root[data-texture="glass"]:not(#flat) .settings-tabs .settings-tabs-row button[aria-selected="true"] {
+  background-image: var(--gx-glow-accent);
+  box-shadow: var(--gx-rim-filled);
+}
+/* Stop: a ring of glass with the red lit inside it. */
+:root[data-texture="glass"]:not(#flat) .composer .send.stop:not(:disabled) {
+  box-shadow: var(--gx-hair), inset 0 0 9px color-mix(in srgb, var(--red) 34%, transparent);
+}
+/* The icon buttons of a bar and of a sheet's title, and Jump to latest: beads of clear glass. */
+:root[data-texture="glass"]:not(#flat) :is(.topbar, .dialog-head, .csb-head) .icon-btn {
+  background-image: var(--gx-bead);
+}
+:root[data-texture="glass"]:not(#flat) .jump-latest-btn {
+  background-image: var(--gx-glow);
+  box-shadow: var(--shadow-pop), var(--gx-lens);
+}
+/* An icon button that's on, the screen you're on in the chat list's bar: lit in the accent, with its rim. */
+:root[data-texture="glass"]:not(#flat) :is(.icon-btn.active, .csb-tab.active, .screen-bar .icon-btn.on) {
+  box-shadow: var(--gx-hair), inset 0 0 0 0.5px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+/* Pressed, a control dims: the light leaves its edge. */
+:root[data-texture="glass"]:not(#flat) :is(.btn:not(.ghost), .settings-tabs-row button, .jump-latest-btn, .chat-controls .ctl, .csb-new, .tpl-tray-btn):active {
+  background-image: linear-gradient(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.14));
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+/* A quiet button, an icon button and a row of the foot's bar have no body until they're pressed. */
+:root[data-texture="glass"]:not(#flat) :is(.btn.ghost, .icon-btn, .link-action, .csb-tab, .codeblock-copy):active {
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+/* Switched off, a button lies flat. */
+:root[data-texture="glass"]:not(#flat) :is(.btn, .btn.primary, .btn.danger.solid, .icon-btn):is(:disabled, [aria-disabled="true"]) {
+  background-image: none;
+  box-shadow: none;
+}
+
+/* ------------------------------------------------------------ fields, switches, sliders, meters */
+
+/* A field is a hollow in the glass: shaded under its upper edge, with a line of light along the lower one. */
+:root[data-texture="glass"]:not(#flat) :is(.input, .select, .textarea, .csb-search, .settings-search) {
+  box-shadow: var(--gx-well);
+}
+/* The ring a field has while it's typed in stays, round the hollow. */
+:root[data-texture="glass"]:not(#flat) :is(.input, .select, .textarea):focus {
+  box-shadow: var(--gx-well), 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+:root[data-texture="glass"]:not(#flat) :is(input, textarea) {
+  caret-color: var(--accent);
+}
+:root[data-texture="glass"]:not(#flat) :is(input[type="checkbox"], input[type="radio"]) {
+  accent-color: var(--accent);
+}
+/* A tick box or a round mark of a list of answers: a small hollow, and lit in the accent once it's picked. */
+:root[data-texture="glass"]:not(#flat) :is(.q-mark, .ask-box) {
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+:root[data-texture="glass"]:not(#flat) :is(.q-option.on .q-mark, .ask-row.on .ask-box) {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 0 7px -1px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+/* A switch: its track a hollow (green glass, lit along its top, when it's on) and its knob a bead of white glass. */
+:root[data-texture="glass"]:not(#flat) .switch span {
+  box-shadow: var(--gx-well);
+}
+:root[data-texture="glass"]:not(#flat) .switch span::before {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.3) 0%, rgba(255, 255, 255, 0) 55%);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+:root[data-texture="glass"]:not(#flat) .switch span::after {
+  background-image: var(--gx-knob);
+  box-shadow: var(--gx-knob-edge);
+}
+/* A slider: the same hollow and the same bead. */
+:root[data-texture="glass"]:not(#flat) :is(.theme-range input[type="range"], .effort-range)::-webkit-slider-runnable-track {
+  box-shadow: var(--gx-well);
+}
+:root[data-texture="glass"]:not(#flat) :is(.theme-range input[type="range"], .effort-range)::-moz-range-track {
+  box-shadow: var(--gx-well);
+}
+:root[data-texture="glass"]:not(#flat) :is(.theme-range input[type="range"], .effort-range)::-webkit-slider-thumb {
+  background-image: var(--gx-knob);
+  box-shadow: var(--gx-knob-edge);
+}
+:root[data-texture="glass"]:not(#flat) :is(.theme-range input[type="range"], .effort-range)::-moz-range-thumb {
+  background-image: var(--gx-knob);
+  box-shadow: var(--gx-knob-edge);
+}
+:root[data-texture="glass"]:not(#flat) .theme-range input[type="range"]:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--accent);
+}
+:root[data-texture="glass"]:not(#flat) .theme-range input[type="range"]:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--accent);
+}
+/* A meter is a tube: its track the hollow, and what fills it lit along its top. */
+:root[data-texture="glass"]:not(#flat) :is(.meter, .fill-bar, .upload-bar) {
+  box-shadow: var(--gx-well);
+}
+:root[data-texture="glass"]:not(#flat) :is(.meter > i, .fill-bar > span, .upload-bar > span) {
+  background-image: var(--gx-fill);
+}
+/* The ring that fills as a chat's memory does glows in its own colour (one small shadow: there's one ring a chat). */
+:root[data-texture="glass"]:not(#flat) .ring-fill {
+  filter: drop-shadow(0 0 2px var(--accent));
+}
+:root[data-texture="glass"]:not(#flat) .ring-fill.warn {
+  filter: drop-shadow(0 0 2px var(--orange));
+}
+:root[data-texture="glass"]:not(#flat) .ring-fill.full {
+  filter: drop-shadow(0 0 2px var(--red));
+}
+
+/* ------------------------------------------------------------ glyphs */
+
+/* Every line icon casts a small shadow on the glass it lies on. */
+:root[data-texture="glass"]:not(#flat) .lucide {
+  filter: var(--gx-glyph);
+}
+/*
+ * The ones that draw a closed shape (a bubble, a shield, a folder, a person: not an arrow, a tick or a cross, which
+ * would fill as a wedge; not Stop's square, which is filled already to say what it is) are glass themselves: a little
+ * of their own colour inside the outline.
+ */
+:root[data-texture="glass"]:not(#flat) :is(.lucide-bookmark, .lucide-message-square, .lucide-message-square-plus, .lucide-message-square-text, .lucide-messages-square, .lucide-folder, .lucide-folder-open, .lucide-shield, .lucide-shield-alert, .lucide-shield-check, .lucide-shield-x, .lucide-user-round, .lucide-users, .lucide-users-round, .lucide-smartphone, .lucide-tablet, .lucide-laptop, .lucide-monitor, .lucide-monitor-smartphone, .lucide-server, .lucide-hard-drive, .lucide-cpu, .lucide-bot, .lucide-copy, .lucide-pencil, .lucide-search, .lucide-mic, .lucide-image, .lucide-file-text, .lucide-trash2, .lucide-pin, .lucide-zap, .lucide-sparkles, .lucide-lightbulb, .lucide-clock, .lucide-info, .lucide-circle-alert, .lucide-circle-check, .lucide-circle-x, .lucide-key-round, .lucide-crown, .lucide-settings, .lucide-square-terminal, .lucide-panel-left, .lucide-gauge, .lucide-triangle-alert, .lucide-circle-dollar-sign, .lucide-flask-conical, .lucide-play, .lucide-wrench) {
+  fill: currentColor;
+  fill-opacity: 0.16;
+}
+/* A page of Settings has its glyph on a tile: a pebble of glass tinted with the accent, lit from the upper left, with
+   the accent in its shadow. (No words on it: it can take all the light.) */
+:root[data-texture="glass"]:not(#flat) .settings-page-icon {
+  background-image: radial-gradient(120% 80% at 22% 0%, rgba(255, 255, 255, 0.36), rgba(255, 255, 255, 0) 62%), linear-gradient(160deg, color-mix(in srgb, var(--accent) 30%, transparent), color-mix(in srgb, var(--accent) 4%, transparent));
+  box-shadow: var(--gx-lens), 0 3px 9px -3px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+:root[data-texture="glass"]:not(#flat) .settings-page-icon .lucide {
+  fill: currentColor;
+  fill-opacity: 0.22;
+}
+/* What's on glows a little in the accent. */
+:root[data-texture="glass"]:not(#flat) :is(.icon-btn.active, .csb-tab.active, .link-action.on) .lucide {
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--accent) 65%, transparent));
+}
+/* An agent's mark sits on a bead of its own colour, lit from the upper left. */
+:root[data-texture="glass"]:not(#flat) .avatar {
+  background-image: linear-gradient(140deg, rgba(255, 255, 255, 0.3) 0%, rgba(255, 255, 255, 0) 52%);
+}
+/* The small lights (a chat that needs you, a service that's up) glow in their own colour. */
+:root[data-texture="glass"]:not(#flat) :is(.svc-dot.bad, .machine-dot) {
+  box-shadow: 0 0 3px var(--red);
+}
+:root[data-texture="glass"]:not(#flat) :is(.csb-dot.needs, .svc-dot.warn, .machine-dot.wait) {
+  box-shadow: 0 0 3px var(--orange);
+}
+:root[data-texture="glass"]:not(#flat) :is(.svc-dot.ok, .machine-dot.on) {
+  box-shadow: 0 0 3px var(--green);
+}
+
+/* ------------------------------------------------------------ a chat */
+
+/* Your bubble: a piece of glass with a sheen across it (its words are the bright ones) and its own shadow. */
+:root[data-texture="glass"]:not(#flat) .msg.human .bubble {
+  background-image: var(--gx-sheen);
+  box-shadow: var(--gx-rim), var(--gx-lift);
+}
+/* A block of code: a slab with its rim, and the lines themselves a shade deeper in it. */
+:root[data-texture="glass"]:not(#flat) .md .codeblock {
+  box-shadow: var(--gx-rim), var(--gx-lift);
+}
+:root[data-texture="glass"]:not(#flat) .md .codeblock pre {
+  background-image: var(--gx-pane);
+}
+/* The steps of a reply: a pane of the same deeper glass, with the faintest edge. */
+:root[data-texture="glass"]:not(#flat) .activity {
+  background-image: var(--gx-pane);
+  box-shadow: var(--gx-hair);
+}
+/* A request waiting for you: glass lit in its own colour (orange for a yes or no, the accent for a question), which
+   also colours its shadow. Once answered it's a plain pane. */
+:root[data-texture="glass"]:not(#flat) .approval {
+  --gx-tone: var(--orange);
+  background-image: var(--gx-glow);
+  box-shadow: var(--gx-rim), 0 6px 16px -9px color-mix(in srgb, var(--gx-tone) 60%, transparent);
+}
+:root[data-texture="glass"]:not(#flat) .approval.question {
+  --gx-tone: var(--accent);
+}
+:root[data-texture="glass"]:not(#flat) .approval.done {
+  box-shadow: var(--gx-hair);
+}
+:root[data-texture="glass"]:not(#flat) .approval pre {
+  box-shadow: var(--gx-well);
+}
+/* The status line above the message box: a capsule with its rim; while it waits for you, orange in its shadow. */
+:root[data-texture="glass"]:not(#flat) .chat-status {
+  background-image: var(--gx-glow);
+  box-shadow: var(--gx-rim), var(--gx-lift);
+}
+:root[data-texture="glass"]:not(#flat) .chat-status.attention {
+  box-shadow: var(--gx-rim), 0 5px 14px -8px color-mix(in srgb, var(--orange) 65%, transparent);
+}
+/* What's waiting to be sent or read next, a file about to go: small panes. */
+:root[data-texture="glass"]:not(#flat) :is(.send-now, .read-now, .composer-file) {
+  box-shadow: var(--gx-hair);
+}
+/* The row of things to do with a message, once it's a bar of its own. */
+:root[data-texture="glass"]:not(#flat) .your-msg.in-reach > .msg-actions {
+  box-shadow: 0 0 0 0.5px var(--sep-strong), var(--shadow-pop), var(--gx-rim);
+}
+
+/* ------------------------------------------------------------ the chats list */
+
+/* The open chat's row: a piece of glass tinted in its agent's colour, the agent's line down its side. */
+:root[data-texture="glass"]:not(#flat) .csb-chat.active {
+  background-image: var(--gx-glow), linear-gradient(90deg, color-mix(in srgb, var(--c) 20%, var(--surface)) 0%, var(--surface) 85%);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--c) 70%, transparent), var(--gx-rim), var(--gx-lift);
+}
+
+/* ------------------------------------------------------------ drawn small (Settings → Texture) */
+
+/* Glass needs something behind it to be seen through: a soft pool of the accent under the bar. */
+.xp-glass {
+  background-image: radial-gradient(60% 80% at 22% 8%, color-mix(in srgb, var(--accent) 60%, transparent), transparent 100%), radial-gradient(50% 70% at 92% 96%, color-mix(in srgb, var(--accent) 30%, transparent), transparent 100%);
+}
+.xp-glass .xp-bar {
+  background-color: color-mix(in srgb, var(--surface) 45%, transparent);
+  background-image: linear-gradient(135deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0) 55%);
+  border-bottom-color: transparent;
+  box-shadow: var(--gx-rim), var(--gx-float);
+}
+.xp-glass .xp-btn {
+  background-color: var(--primary-bg);
+  background-image: var(--gx-glow-filled);
+  border-radius: 99px;
+  box-shadow: var(--gx-rim-filled), var(--gx-float);
+}
+.xp-glass .xp-key {
+  background-color: color-mix(in srgb, var(--surface-2) 55%, transparent);
+  background-image: linear-gradient(135deg, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0) 60%);
+  border-color: transparent;
+  border-radius: 99px;
+  box-shadow: var(--gx-rim);
+}
+.xp-glass .xp-switch {
+  background: color-mix(in srgb, var(--green) 80%, transparent);
+  box-shadow: var(--gx-well);
+}
+.xp-glass .xp-switch::after {
+  background-image: var(--gx-knob);
+  box-shadow: var(--gx-knob-edge);
+}
