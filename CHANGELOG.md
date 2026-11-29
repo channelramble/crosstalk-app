@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.1
+
+- **Navigation at the bottom sits lower on a phone with a home indicator.** The bar stood on an empty band about as
+  tall as itself (the phone's whole inset plus the bar's own padding). It now keeps just clear of the indicator.
+
 ## 0.12.0
 
 - **Navigation at the bottom** (Settings → This device → Navigation, off by default): each screen's bar, with the

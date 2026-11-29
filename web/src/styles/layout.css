@@ -54,18 +54,21 @@
 :root[data-nav="bottom"] .app.mobile .main {
   padding-top: var(--safe-top);
 }
+/* Under it, room for the home indicator and no more: the inset a phone reports (34 on an iPhone) is for whole pages,
+   and with the bar's own padding on top of it the bar stood on a band of nothing as tall as itself. The indicator
+   sits in the lowest 13 of it; the bar's words end clear of that. */
 :root[data-nav="bottom"] .app.mobile .main > .topbar {
   order: 10;
   top: auto;
   bottom: 0;
   padding-top: 10px;
-  padding-bottom: calc(10px + var(--safe-bottom));
+  padding-bottom: max(10px, calc(var(--safe-bottom) - 12px));
   border-bottom: 0;
   border-top: 0.5px solid var(--sep);
 }
 :root.short[data-nav="bottom"] .app.mobile .main > .topbar {
   padding-top: 4px;
-  padding-bottom: calc(4px + var(--safe-bottom));
+  padding-bottom: max(4px, calc(var(--safe-bottom) - 14px));
 }
 :root.keyboard-open[data-nav="bottom"] .app.mobile .main > .topbar {
   display: none;

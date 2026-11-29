@@ -121,3 +121,30 @@ test.describe("on a touch screen", () => {
     }
   });
 });
+
+test("Navigation at the bottom, on a phone with a home indicator: the bar keeps clear of it without standing on a band of nothing", async ({ page, request, token }) => {
+  const headers = { authorization: `Bearer ${token}` };
+  const room = await (await request.post(`${HUB}/api/chats`, { headers, data: { provider: "claude", name: "Bar and indicator" } })).json();
+  try {
+    await page.addInitScript(() => localStorage.setItem("crosstalk.nav.bottom.v1", "1"));
+    await page.goto(`/#/room/${room.id}`);
+    await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
+    const gaps = () =>
+      page.evaluate(() => {
+        const bar = document.querySelector(".main > .topbar")!.getBoundingClientRect();
+        const words = document.querySelector(".main > .topbar .titles")!.getBoundingClientRect();
+        return { above: Math.round(words.top - bar.top), below: Math.round(bar.bottom - words.bottom), under: Math.round(window.innerHeight - bar.bottom) };
+      });
+    // No inset (a computer, an Android phone with buttons): the same room over the bar's words as under them.
+    const plain = await gaps();
+    expect(Math.abs(plain.above - plain.below)).toBeLessThanOrEqual(3);
+    // An iPhone's: 34 over the home indicator, which itself sits in the lowest 13.
+    await page.addStyleTag({ content: ":root { --safe-bottom: 34px !important; }" });
+    const phone = await gaps();
+    expect(phone.under, "the bar still reaches the bottom of the screen").toBeLessThanOrEqual(1);
+    expect(phone.below, "its words end clear of the indicator").toBeGreaterThanOrEqual(18);
+    expect(phone.below, "and not on a band as tall as the bar").toBeLessThanOrEqual(plain.below + 14);
+  } finally {
+    await request.delete(`${HUB}/api/rooms/${room.id}`, { headers });
+  }
+});
