@@ -1,7 +1,8 @@
 import { teamworkLabel } from "../teamwork";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Check, ChevronLeft, Copy, Settings, Users } from "lucide-react";
+import { LeaveLatestContext, TopButton, useTopOfMessage } from "./TopOfMessage";
 import { PROVIDER_INFO, limitWaitWords, type Activity, type Approval, type Member, type Message, type Room, type SignInNeed, type Turn } from "@crosstalk/shared";
 import { pendingApprovals, selectRoomMembers, useMachines, useStore } from "../store";
 import { Dialog, MemberAvatar, Markdown, ProviderAvatar, RoomFilesContext, copyText, thisDevice, timeShort, useIsMobile } from "../ui";
@@ -73,6 +74,10 @@ export function RoomView({ room }: { room: Room }) {
     el.scrollTop = el.scrollHeight;
     latest.scrolled(false);
   };
+  // Top, under a long reply (TopOfMessage.tsx): the room goes up to its first line, and stops following first.
+  const leaveLatest = useCallback(() => {
+    stick.current = false;
+  }, []);
   const lastText = messages.length ? messages[messages.length - 1].text.length : 0;
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -152,6 +157,7 @@ export function RoomView({ room }: { room: Room }) {
 
       <div className="messages" ref={scroller} onScroll={onScroll}>
         <RoomFilesContext.Provider value={room.id}>
+        <LeaveLatestContext.Provider value={leaveLatest}>
         <EntranceScope since={quietSince}>
         <div className="inner" ref={inner}>
           {data?.hasMore && (
@@ -197,6 +203,7 @@ export function RoomView({ room }: { room: Room }) {
             ))}
         </div>
         </EntranceScope>
+        </LeaveLatestContext.Provider>
         </RoomFilesContext.Provider>
         {latest.away && <JumpToLatest unseen={latest.unseen} grew={latest.grew} onClick={jumpToLatest} />}
       </div>
@@ -208,20 +215,26 @@ export function RoomView({ room }: { room: Room }) {
   );
 }
 
-/** An agent's reply in a group room, with Copy under it once it's written (hover on a computer, tap on a phone). */
+/**
+ * An agent's reply in a group room, with Copy under it once it's written (hover on a computer, tap on a phone), and
+ * Top beside it on a long one.
+ */
 function GroupReply({ message: m, children }: { message: Message; children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  const top = useTopOfMessage();
   const canCopy = !!m.text.trim() && m.status !== "streaming";
   const toggle = (e: React.MouseEvent) => {
     if (!canCopy || (e.target as HTMLElement).closest("a, button, input, textarea, select, summary, [role=button]")) return;
+    top.look();
     setOpen((o) => !o);
   };
   return (
-    <div className={`your-msg agent-reply ${open ? "open" : ""}`} onClick={toggle}>
+    <div ref={top.box} className={`your-msg agent-reply ${open ? "open" : ""}`} onPointerEnter={top.look} onFocus={top.look} onClick={toggle}>
       {children}
       {canCopy && (
         <div className="msg-actions agent-actions" onClick={(e) => e.stopPropagation()}>
           <CopyReply text={m.text} />
+          {top.long && <TopButton onClick={top.jump} />}
         </div>
       )}
     </div>

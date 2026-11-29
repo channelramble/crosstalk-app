@@ -213,6 +213,8 @@ test("a running step's output streams in as deltas", async ({ page, request, tok
   s.history.activities.push(cmd);
   try {
     await s.open();
+    // A working reply's steps are folded until they're opened (ActivityBlock.tsx).
+    await page.locator(".messages .activity > summary").click();
     const row = page.locator(".act-row").filter({ hasText: "npm test" });
     await row.locator("summary").click();
     await expect(row.locator("pre")).toHaveText("ok 1");

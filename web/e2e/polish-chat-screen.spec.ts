@@ -83,38 +83,68 @@ async function drawer(page: Page) {
 // ---------------------------------------------------------------------------------------------------------------
 
 /**
- * EXPECTED TO FAIL — web/src/views/ActivityBlock.tsx:34.
- * `<details className="activity" open={live && activities.length <= 3 ? true : undefined}>`: when the fourth step
- * arrives the prop goes from `true` to `undefined`, and React 19 answers that by removing the attribute
- * (updateProperties' generic branch → setProp's `case "open"` → removeAttribute), so the list the chat opened by
- * itself slams shut under the person reading it. Nothing about a fourth step means "fold this away".
+ * A reply's steps are one folded line, while it works too: the line says the step it's on, and the chat stays the
+ * conversation instead of filling with commands. Opened by hand, the list stays open as more steps arrive (an earlier
+ * version set `open` from the number of steps, and React closed the list when that number passed three). Another chat
+ * and back: every list is folded again.
  */
-test("the live step list a reply opened by itself stays open when the next step arrives", async ({ page, request, token }) => {
+test("a working reply's steps stay folded as they arrive; opened by hand they stay open, and fold again when you come back from another chat", async ({ page, request, token }) => {
   onPhoneAndWide();
+  const other: Room = await (await request.post(`${HUB}/api/chats`, { headers: { authorization: `Bearer ${token}` }, data: { provider: "claude", name: "Another chat" } })).json();
   const s = await scenario(page, request, token);
   Object.assign(s.member as Member, { status: "working", statusDetail: "npm test" });
+  const before = s.message("human", "Check it first.");
+  const earlier = s.message("agent", "Checked.", "done-turn");
   const ask = s.message("human", "Run the checks.");
   const reply = s.message("agent", "Running them.", "live", "streaming");
-  s.history.messages.push(ask, reply);
-  s.history.turns.push(s.turn("live", { triggerMessageId: ask.id, replyMessageId: reply.id }));
-  s.history.activities.push(s.step("one", "live", { title: "npm run lint", status: "done" }), s.step("two", "live", { title: "npm test", detail: "ok 1\n" }));
+  s.history.messages.push(before, earlier, ask, reply);
+  s.history.turns.push(s.turn("done-turn", { triggerMessageId: before.id, replyMessageId: earlier.id, status: "done", endedAt: Date.now() - 200_000 }), s.turn("live", { triggerMessageId: ask.id, replyMessageId: reply.id }));
+  s.history.activities.push(
+    s.step("zero", "done-turn", { title: "git diff", status: "done" }),
+    s.step("one", "live", { title: "npm run lint", status: "done" }),
+    s.step("two", "live", { title: "npm test", detail: "ok 1\n" }),
+  );
   try {
     await s.open();
-    const block = page.locator(".messages .activity");
-    // Two steps while it works: the chat shows them without being asked.
-    await expect(block).toHaveJSProperty("open", true);
-    await expect(page.locator(".act-row")).toHaveCount(2);
-    s.send({ t: "activity", activity: s.step("three", "live", { title: "npm run build", createdAt: Date.now(), updatedAt: Date.now() }) });
-    await expect(page.locator(".act-row")).toHaveCount(3);
-    await expect(block).toHaveJSProperty("open", true);
-    // The fourth step is still the same reply working: the list must not close on its own.
-    s.send({ t: "activity", activity: s.step("four", "live", { title: "git status", createdAt: Date.now() + 1, updatedAt: Date.now() + 1 }) });
-    await expect(page.locator(".act-row")).toHaveCount(4);
-    await expect(block).toHaveJSProperty("open", true);
+    const blocks = page.locator(".messages .activity");
+    const live = blocks.last();
+    await expect(blocks).toHaveCount(2);
+    // Two steps while it works, and a finished reply's one: both lists are folded, each a line.
+    for (const block of await blocks.all()) await expect(block).toHaveJSProperty("open", false);
+    // The working one's line says the step it's on.
+    await expect(live.locator(":scope > summary")).toContainText("npm test");
     // A closed details still has a box in Chromium and WebKit (see scrollPlace.ts isDrawn): ask the browser instead.
-    expect(await page.locator(".act-row").filter({ hasText: "npm test" }).evaluate((el) => el.checkVisibility())).toBe(true);
+    const shown = (title: string) => page.locator(".act-row").filter({ hasText: title }).evaluate((el) => el.checkVisibility());
+    expect(await shown("npm run lint")).toBe(false);
+    // More steps arrive: still folded, the line moving on to the newest.
+    s.send({ t: "activity", activity: s.step("three", "live", { title: "npm run build", createdAt: Date.now(), updatedAt: Date.now() }) });
+    await expect(live.locator(":scope > summary")).toContainText("npm run build");
+    await expect(live).toHaveJSProperty("open", false);
+
+    // Opened by hand: the list shows, and the fourth and fifth steps don't close it.
+    await live.locator(":scope > summary").click();
+    await expect(live).toHaveJSProperty("open", true);
+    expect(await shown("npm run lint")).toBe(true);
+    s.send({ t: "activity", activity: s.step("four", "live", { title: "git status", createdAt: Date.now() + 1, updatedAt: Date.now() + 1 }) });
+    s.send({ t: "activity", activity: s.step("five", "live", { title: "git add -A", createdAt: Date.now() + 2, updatedAt: Date.now() + 2 }) });
+    await expect(live.locator(".act-row")).toHaveCount(5);
+    await expect(live).toHaveJSProperty("open", true);
+    expect(await shown("git add -A")).toBe(true);
+    // The finished reply's list, opened too.
+    await blocks.first().locator(":scope > summary").click();
+    await expect(blocks.first()).toHaveJSProperty("open", true);
+
+    // To another chat and back (in the app, no reload): every list is folded again.
+    await page.evaluate((id) => void (location.hash = `#/room/${id}`), other.id);
+    await expect(page.getByRole("heading", { name: "Another chat", exact: true })).toBeVisible();
+    await page.evaluate((id) => void (location.hash = `#/room/${id}`), s.room.id);
+    await expect(page.getByRole("heading", { name: "Chat screen polish", exact: true })).toBeVisible();
+    await expect(blocks).toHaveCount(2);
+    for (const block of await blocks.all()) await expect(block).toHaveJSProperty("open", false);
+    expect(await shown("npm run lint")).toBe(false);
   } finally {
     await s.cleanup();
+    await request.delete(`${HUB}/api/rooms/${other.id}`, { headers: { authorization: `Bearer ${token}` } });
   }
 });
 

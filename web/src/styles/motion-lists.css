@@ -46,6 +46,10 @@
 .csb-new-menu[data-ghost] {
   transform-origin: 50% 0;
 }
+/* With the navigation at the bottom (layout.css) the button is under it. */
+:root[data-nav="bottom"] .csb-new-menu[data-ghost] {
+  transform-origin: 50% 100%;
+}
 
 /* ------------------------------------------------------------ with motion */
 

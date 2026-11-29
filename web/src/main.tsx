@@ -31,6 +31,7 @@ import { initNative } from "./native";
 import { trackSegments, trackVisualViewport } from "./viewport";
 import { initZoom } from "./zoom";
 import { initTheme } from "./themeDevice";
+import { initNavPlace } from "./navPlace";
 import { loadMachines, machineKey } from "./machines";
 import { keepPushWorking } from "./push";
 import { showInSettings } from "./navigation";
@@ -45,6 +46,8 @@ import { initTooltips } from "./tooltips";
 // measured or drawn.
 initTheme();
 initZoom();
+// Where this device keeps the screens' bar: at the top, or at the bottom (Settings → This device).
+initNavPlace();
 trackVisualViewport();
 trackSegments();
 // Exact springs where they run smoothly, and no smooth scrolling under Reduce Motion.

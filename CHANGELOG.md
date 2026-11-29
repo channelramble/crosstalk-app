@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.12.0
+
+- **Navigation at the bottom** (Settings → This device → Navigation, off by default): each screen's bar, with the
+  chats button, the title and the screen's own buttons, goes to the bottom of the screen, where a thumb reaches it
+  with the phone in one hand, like Safari's address bar on an iPhone. In the chats list, Search, New chat and Close
+  go down with it, and New chat's menu opens upward. The bar steps aside while the keyboard is up, so the message box
+  sits on the keyboard. It's each device's own choice.
+- **Top**, in a long message's row of actions, beside Copy: back up to the message's first line. A long reply's
+  actions are under its last line, screens below where it starts. Short messages don't have it; your own long
+  messages do. It works while a newer reply is still being written.
+- **A reply's steps stay folded.** The commands and tool calls under a reply are one line that opens when you tap
+  it, while the agent works too: the line says the step it's on. A working reply used to open its list by itself and
+  keep it open however long it grew, which filled the chat with commands. A list you open stays open while you're
+  in the chat, and every list is folded again when you come back from another chat. The Working panel's "View steps"
+  shows its steps opened: that's what it was opened for.
+
 ## 0.11.0
 
 **Quiet devices are signed out**

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckCircle2, ChevronRight, CircleAlert, FilePen, Lightbulb, ListChecks, Loader2, Terminal, Wrench, Info } from "lucide-react";
 import type { Activity, ActivityKind } from "@crosstalk/shared";
 import { useStore } from "../store";
@@ -26,23 +26,26 @@ function summary(acts: Activity[]): string {
   return parts.join(" · ");
 }
 
-export function ActivityBlock({ activities, live, statusUnknown = false, thinking = false }: { activities: Activity[]; live: boolean; statusUnknown?: boolean; thinking?: boolean }) {
+/**
+ * A reply's steps: one line that says what was done (or, while it works, what it's doing now), which opens into the
+ * list. `startOpen`: for the place someone opened to see the steps (the Working panel's "View steps").
+ */
+export function ActivityBlock({ activities, live, statusUnknown = false, thinking = false, startOpen = false }: { activities: Activity[]; live: boolean; statusUnknown?: boolean; thinking?: boolean; startOpen?: boolean }) {
   const running = activities.filter((a) => a.status === "running" && (a.kind !== "thinking" || thinking));
   const unconfirmed = activities.some((a) => a.status === "running");
   const errors = activities.filter((a) => a.status === "error").length;
   const current = running[running.length - 1];
-  // A reply that is working opens a short list of its steps by itself, decided once, when the list first shows live: it
-  // stays open as more steps arrive (a fourth step is the same reply working, not a reason to fold it away under someone
-  // reading it), and folds into its summary when the reply ends. A list already long by then starts folded. Opening or
-  // closing it by hand is never undone: the attribute only changes when this does.
-  const opened = useRef<boolean | null>(null);
-  if (live && opened.current === null) opened.current = activities.length <= 3;
+  // Folded unless it's opened by hand, a working reply's too: its line says the step it's on, and the chat stays the
+  // conversation instead of filling with commands. (It used to open a short list by itself while the reply worked,
+  // which then stayed open however long it grew.) Opened or closed by hand it stays that way while the chat is on
+  // screen, since the attribute is never set from here again; a chat that's opened afresh (ChatScreen is drawn anew
+  // for each one) starts with every list folded.
   // Motion (motion-chat.css): a list that shows up on a chat that's up fades in, and so does a step that comes in while
   // it's on screen; opened by hand, its steps fade in as it opens; its chevron turns. Its words never move.
   const fresh = useEntrance() ? " m-fresh" : "";
   const [tapped, setTapped] = useState(false);
   return (
-    <details className={`activity${fresh}${tapped ? " m-tapped" : ""}`} open={live && opened.current ? true : undefined}>
+    <details className={`activity${fresh}${tapped ? " m-tapped" : ""}`} open={startOpen ? true : undefined}>
       <summary onClick={() => setTapped(true)}>
         {live && running.length ? <Loader2 size={13} className="spin" /> : errors ? <CircleAlert size={13} color="var(--red)" /> : unconfirmed ? <Info size={13} /> : <CheckCircle2 size={13} color="var(--green)" />}
         <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>

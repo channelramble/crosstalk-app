@@ -11,6 +11,10 @@
  * where Jump to latest sits, so neither covers the other), and sit in their own place once its end is reached.
  * Nothing scrolls and nothing above them moves. A bar of their own, so they read over the reply behind them.
  */
+/* Top (TopOfMessage.tsx) brings a message's first line to the top of the chat, with a little air over it. */
+.your-msg {
+  scroll-margin-top: 10px;
+}
 .your-msg.in-reach > .msg-actions {
   position: sticky;
   bottom: 60px;
@@ -36,6 +40,61 @@
     width: 44px;
     height: 44px;
   }
+}
+
+/* ------------------------------------------------------------ navigation at the bottom */
+
+/*
+ * Settings → This device → Navigation (navPlace.ts sets `data-nav="bottom"` on the root): each screen's bar is the
+ * last thing on the screen instead of the first, so a thumb reaches it with the phone in one hand. It takes the
+ * inset over the home indicator that the message box or the page had, and the screen keeps clear of the status bar
+ * itself. With the on-screen keyboard up it steps aside, as Safari's does: the message box sits on the keyboard, and
+ * the bar is back when the keyboard goes.
+ */
+:root[data-nav="bottom"] .app.mobile .main {
+  padding-top: var(--safe-top);
+}
+:root[data-nav="bottom"] .app.mobile .main > .topbar {
+  order: 10;
+  top: auto;
+  bottom: 0;
+  padding-top: 10px;
+  padding-bottom: calc(10px + var(--safe-bottom));
+  border-bottom: 0;
+  border-top: 0.5px solid var(--sep);
+}
+:root.short[data-nav="bottom"] .app.mobile .main > .topbar {
+  padding-top: 4px;
+  padding-bottom: calc(4px + var(--safe-bottom));
+}
+:root.keyboard-open[data-nav="bottom"] .app.mobile .main > .topbar {
+  display: none;
+}
+/* What used to be last on the screen has the bar under it now. */
+:root[data-nav="bottom"] .main :is(.composer-wrap, .page, .screen-hint) {
+  --safe-bottom: 0px;
+}
+/* Notices come in at the top, where nothing is under them to cover. */
+:root[data-nav="bottom"] .toasts {
+  top: calc(12px + var(--safe-top) + var(--app-top, 0px));
+}
+/* The chats list: its chats first, then Search and New chat, then its own bar, then the row of screens. New chat's
+   menu opens upward, over the chats. */
+:root[data-nav="bottom"] .chat-sidebar > .csb-scroll {
+  order: -2;
+}
+:root[data-nav="bottom"] .chat-sidebar > .csb-actions {
+  order: -1;
+  flex-direction: column-reverse;
+  padding: 8px 12px 4px;
+}
+:root[data-nav="bottom"] .chat-sidebar > .csb-head {
+  padding: 4px 8px 4px 14px;
+  min-height: 48px;
+}
+:root[data-nav="bottom"] .csb-new-menu {
+  top: auto;
+  bottom: 54px;
 }
 
 /* ------------------------------------------------------------ the docked chats, on a computer */

@@ -1,4 +1,5 @@
 import { foldKnown, foldParts, setFoldParts } from "../viewport";
+import { navAtBottom, setNavAtBottom } from "../navPlace";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Monitor, Plus, SquareTerminal } from "lucide-react";
 import { CHAT_PROVIDERS, EFFORT_LABELS, IDLE_SIGN_OUT_DAYS, PROVIDER_INFO, idleSignOutDays, permissionInfo, type ChatProvider, type Device, type HubSettings, type ModelOption, type RoomDefaults, type ScreenStatus } from "@crosstalk/shared";
@@ -264,7 +265,7 @@ function UsageCostsPage() {
   );
 }
 
-/** This device: its notifications, its theme, its text size, and the devices paired with the machine. */
+/** This device: its notifications, its theme, its text size, where its bar is, and the devices paired with the machine. */
 function DevicePage() {
   return (
     <>
@@ -284,11 +285,45 @@ function DevicePage() {
       <ZoomCard />
       <FoldCard />
 
+      <h2 className="settings-heading" id="navigation">
+        Navigation
+      </h2>
+      <NavPlaceCard />
+
       <h2 className="settings-heading" id="devices">
         Paired devices
       </h2>
       <DevicesSection />
     </>
+  );
+}
+
+/**
+ * Where this device keeps a screen's bar (navPlace.ts): at the top, or at the bottom where a thumb reaches it with the
+ * phone in one hand. Off by default.
+ */
+function NavPlaceCard() {
+  const [on, setOn] = useState(navAtBottom);
+  return (
+    <div className="card">
+      <div className="row" style={{ gap: 10, alignItems: "flex-start" }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="title">Navigation at the bottom</div>
+          <p className="help" id="nav-bottom-help" style={{ margin: "2px 0 0" }}>
+            Each screen's bar (the chats button, the title, the screen's buttons) goes to the bottom of the screen, where your thumb reaches it with the phone in one hand, like Safari's address bar. New chat and Search in the chats list go down with it. The bar steps aside while you type.
+          </p>
+        </div>
+        <Switch
+          checked={on}
+          onChange={(v) => {
+            setNavAtBottom(v);
+            setOn(v);
+          }}
+          label="Navigation at the bottom"
+          describedBy="nav-bottom-help"
+        />
+      </div>
+    </div>
   );
 }
 

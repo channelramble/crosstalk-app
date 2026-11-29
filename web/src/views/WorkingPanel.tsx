@@ -321,7 +321,7 @@ function GroupWorkingPanel({ room, members }: { room: Room; members: Member[] })
       </>}
       {viewing && (
         <Dialog title={selected ? `${statusKnown ? "Live" : "Last reported"} steps · @${selected.member.handle}` : "Agent steps"} onClose={() => setViewing(null)} footer={<button className="btn" onClick={() => setViewing(null)}>Done</button>}>
-          {selected?.activities.length ? <ActivityBlock activities={selected.activities} live={statusKnown} statusUnknown={!statusKnown} thinking={selected.member.status === "thinking"} /> : <p role="status">{statusKnown ? "This agent is no longer reporting live work. Its steps remain in the chat." : "Agent status is unknown until the machine reconnects and syncs."}</p>}
+          {selected?.activities.length ? <ActivityBlock activities={selected.activities} live={statusKnown} statusUnknown={!statusKnown} thinking={selected.member.status === "thinking"} startOpen /> : <p role="status">{statusKnown ? "This agent is no longer reporting live work. Its steps remain in the chat." : "Agent status is unknown until the machine reconnects and syncs."}</p>}
         </Dialog>
       )}
     </section>

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { ArrowLeftRight, Clock, Copy, FastForward, History, MonitorSmartphone, Pencil, RotateCcw, SlidersHorizontal, Square, Undo2, X } from "lucide-react";
 import { EFFORT_LABELS, PROVIDER_INFO, helperAtWork, isNoReadNowAgent, isNoRewindAgent, isServiceKeyRefusal, turnOrder, type Approval, type ChatProvider, type Member, type Message, type Room, type SignInNeed, type Turn } from "@crosstalk/shared";
@@ -25,6 +25,7 @@ import { DuplicateDialog } from "./DuplicateDialog";
 import { AskCards } from "./AskCards";
 import { AskOthersButton } from "./AskSheet";
 import { BookmarkButton } from "./BookmarkButton";
+import { LeaveLatestContext, TopButton, useTopOfMessage } from "./TopOfMessage";
 import { useFindMessage } from "./useFindMessage";
 import { TwoStepDialog } from "./TwoStepDialog";
 import { GroupAvatar, groupState } from "./GroupAvatar";
@@ -197,6 +198,10 @@ export function ChatScreen({ room }: { room: Room }) {
     toBottom(el);
     latest.scrolled(false);
   };
+  // Top, under a long message (TopOfMessage.tsx): the chat goes up to its first line, and stops following first.
+  const leaveLatest = useCallback(() => {
+    stick.current = false;
+  }, []);
   // Opened by a search hit: back to that message (the chat stops following the newest one), flashed once.
   useFindMessage(room.id, scroller, () => {
     stick.current = false;
@@ -441,6 +446,7 @@ export function ChatScreen({ room }: { room: Room }) {
 
       <div className="messages" ref={scroller} onScroll={onScroll}>
         <RoomFilesContext.Provider value={room.id}>
+          <LeaveLatestContext.Provider value={leaveLatest}>
           <EntranceScope since={quietSince}>
           <div className="inner" ref={inner}>
             {data?.hasMore && (
@@ -575,6 +581,7 @@ export function ChatScreen({ room }: { room: Room }) {
               ))}
           </div>
           </EntranceScope>
+          </LeaveLatestContext.Provider>
         </RoomFilesContext.Provider>
         {latest.away && <JumpToLatest unseen={latest.unseen} grew={latest.grew} onClick={jumpToLatest} />}
       </div>
@@ -883,6 +890,7 @@ export function YourMessage({ message: m, prev, handles, room, agentName, group 
   const [draft, setDraft] = useState(m.text);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const top = useTopOfMessage();
   // It read this while it was being edited, and has no way back to before it: nothing here can be saved.
   const tooLate = !canGoBack && !unread;
   const rewindNote = tooLate
@@ -927,7 +935,7 @@ export function YourMessage({ message: m, prev, handles, room, agentName, group 
     );
   }
   return (
-    <div className={`your-msg ${open ? "open in-reach" : ""}`} onClick={(e) => !(e.target as HTMLElement).closest(OWN_TAP) && setOpen((o) => !o)}>
+    <div ref={top.box} className={`your-msg ${open ? "open in-reach" : ""}`} onPointerEnter={top.look} onFocus={top.look} onClick={(e) => !(e.target as HTMLElement).closest(OWN_TAP) && (top.look(), setOpen((o) => !o))}>
       <MessageRow message={m} prev={prev} handles={handles} statusKnown arrive={arrive} />
       {note}
       {room.chat && <AskCards room={room} messageId={m.id} />}
@@ -959,6 +967,7 @@ export function YourMessage({ message: m, prev, handles, room, agentName, group 
         <CopyReply text={shownText(m.text)} label="Copy message" />
         <BookmarkButton messageId={m.id} />
         {room.chat && <AskOthersButton room={room} messageId={m.id} />}
+        {top.long && <TopButton onClick={top.jump} />}
       </div>
       {rewinding && (
         <RewindDialog
@@ -1123,7 +1132,8 @@ function useDismissed(roomId: string): [Set<string>, (turnId: string) => void] {
 
 /**
  * One of the agent's replies, with its actions under it (hover on a computer, tap on a phone): Copy copies the whole
- * reply as written (Markdown), and "Rewind to here" takes the chat back to just after it. A failed reply offers to take
+ * reply as written (Markdown), "Rewind to here" takes the chat back to just after it, and a long one has Top, back up
+ * to its first line (TopOfMessage.tsx). A failed reply offers to take
  * back the message it answered, so the agent stops reading that request; the newest one also offers Try again, with
  * both always showing (older failures show theirs on a tap). Rewind and Take back work while the agent is working too:
  * their dialog offers to stop it. `canGoBack`: false for an agent that can't go back, which offers them only for what it hasn't read.
@@ -1133,6 +1143,7 @@ export function AgentReply({ room, messages, index, turn, agentName, author, bus
   const group = author !== undefined;
   const [open, setOpen] = useState(false);
   const [dialog, setDialog] = useState<"rewind" | "takeBack" | null>(null);
+  const top = useTopOfMessage();
   const m = messages[index];
   const failed = (turn?.status ?? m.status) === "error";
   // Rewinding to here takes back the next message you sent, and everything after it.
@@ -1166,6 +1177,7 @@ export function AgentReply({ room, messages, index, turn, agentName, author, bus
   const pinned = failed && newest && !retried && (tryAgain || canTakeBack || keyFix);
   const toggle = (e: React.MouseEvent) => {
     if (!actions || (e.target as HTMLElement).closest(OWN_TAP)) return;
+    top.look();
     setOpen((o) => !o);
   };
   const removed = (from: number) => messages.length - from;
@@ -1173,7 +1185,7 @@ export function AgentReply({ room, messages, index, turn, agentName, author, bus
   return (
     // Always the same wrapper, so a reply that finishes streaming isn't drawn again from scratch when Copy appears.
     // `in-reach`: opened by a tap, the actions stay in view while the reply does (layout.css).
-    <div className={`your-msg agent-reply ${open || pinned ? "open" : ""}${open ? " in-reach" : ""}`} onClick={toggle}>
+    <div ref={top.box} className={`your-msg agent-reply ${open || pinned ? "open" : ""}${open ? " in-reach" : ""}`} onPointerEnter={top.look} onFocus={top.look} onClick={toggle}>
       {children}
       {room.chat && <AskCards room={room} messageId={m.id} />}
       {actions && (
@@ -1194,6 +1206,7 @@ export function AgentReply({ room, messages, index, turn, agentName, author, bus
             </button>
           )}
           {canAsk && <AskOthersButton room={room} messageId={m.id} />}
+          {top.long && <TopButton onClick={top.jump} />}
         </div>
       )}
       {dialog === "rewind" && (
