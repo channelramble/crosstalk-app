@@ -52,11 +52,17 @@ export function ScreenPage() {
   const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState(false);
 
+  // Only the newest look counts: a machine that's offline answers when its request gives up, by when another machine
+  // may have been picked, and its answer (or error) isn't that one's.
+  const looks = useRef(0);
   const load = useCallback(async (check = false) => {
+    const look = ++looks.current;
     try {
       setLoadError("");
-      setStatus(await api<ScreenStatus>(check ? "POST" : "GET", check ? "/api/screen/check" : "/api/screen"));
+      const next = await api<ScreenStatus>(check ? "POST" : "GET", check ? "/api/screen/check" : "/api/screen");
+      if (look === looks.current) setStatus(next);
     } catch (e) {
+      if (look !== looks.current) return;
       const msg = e instanceof Error ? e.message : String(e);
       setLoadError(/404|not found/i.test(msg) ? `${machine} runs an older Crosstalk that can't show its screen yet. Update it, then come back.` : msg);
     }
@@ -74,8 +80,10 @@ export function ScreenPage() {
 
   const save = async (body: { password?: string | null; username?: string; agents?: boolean }) => {
     setBusy(true);
+    const look = ++looks.current;
     try {
-      setStatus(await api<ScreenStatus>("PUT", "/api/screen", body));
+      const next = await api<ScreenStatus>("PUT", "/api/screen", body);
+      if (look === looks.current) setStatus(next);
     } catch (e) {
       toast("error", e instanceof Error ? e.message : String(e));
     } finally {

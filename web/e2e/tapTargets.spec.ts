@@ -1,4 +1,5 @@
 import { test, expect } from "./fixtures";
+import { given } from "./tourChats";
 
 // On a phone, the small controls around the message box take a finger: each answers a tap anywhere in a 44 px area,
 // though it's drawn smaller (styles.css, "Phones: the small controls around the message box").
@@ -41,5 +42,36 @@ test("the + and the mic, and the row of chat settings, take a tap 44 px tall on 
     }
   } finally {
     await request.delete(`${HUB}/api/rooms/${chat.id}`, { headers });
+  }
+});
+
+test("in a group chat, the +N chip for the other agents takes a tap as wide as a finger on a phone", async ({ page }) => {
+  test.skip(!/-(320|390)$/.test(test.info().project.name), "phone widths");
+  await page.goto("/#/");
+  const t = await given(page);
+  await page.waitForLoadState("networkidle");
+  await page.reload();
+  // The cover screen of a phone that folds, as well as the project's own width.
+  for (const size of [page.viewportSize()!, { width: 352, height: 400 }]) {
+    await page.setViewportSize(size);
+    await page.goto(`/#/room/${t.ids.group}`);
+    const chip = page.locator(".chat-controls .cs-others");
+    await expect(chip).toBeVisible();
+    const area = () =>
+      chip.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const hits = (x: number, y: number) => {
+          const at = document.elementFromPoint(x, y);
+          return !!at && (at === el || el.contains(at));
+        };
+        const cy = r.top + r.height / 2;
+        let left = r.left + r.width / 2, right = left;
+        while (left > 0 && hits(left - 1, cy)) left--;
+        while (right < innerWidth && hits(right + 1, cy)) right++;
+        return Math.round(right - left + 1);
+      });
+    // 44 px of its own, less what the ring beside it takes round itself (as for the other controls in the row).
+    // (Polled: the screen settles into its new size first.)
+    await expect.poll(area, { message: `at ${size.width} px, the chip takes a tap as wide as a finger` }).toBeGreaterThanOrEqual(40);
   }
 });

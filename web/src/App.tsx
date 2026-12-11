@@ -173,6 +173,22 @@ function Drawer({ onClose }: { onClose: () => void }) {
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
   }, [onClose]);
+  // A sheet over the screen, for a keyboard and a screen reader as for a finger: the screen under the dim can't be
+  // reached while it's open, the focus goes into it (unless something in it already took it: the search, asked for
+  // from the keyboard), and back to what opened it once it's gone, unless something else has taken it since.
+  // What had the focus, read as it first renders (before its own effects, which run twice in development).
+  const [opener] = useState(() => document.activeElement as HTMLElement | null);
+  useEffect(() => {
+    const shell = scrim.current?.parentElement?.querySelector<HTMLElement>(":scope > .shell");
+    const list = scrim.current?.nextElementSibling as HTMLElement | null;
+    if (shell) shell.inert = true;
+    if (list && !list.contains(document.activeElement)) list.focus({ preventScroll: true });
+    return () => {
+      if (shell) shell.inert = false;
+      const now = document.activeElement;
+      if (opener?.isConnected && (!now || now === document.body)) opener.focus({ preventScroll: true });
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
       <div ref={scrim} className="drawer-scrim" onClick={onClose} aria-hidden="true" />

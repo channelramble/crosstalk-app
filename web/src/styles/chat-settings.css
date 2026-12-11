@@ -31,8 +31,8 @@
   font-variant-numeric: tabular-nums;
 }
 /* The chips keep the row's look and its finger-sized tap area (styles.css grows it to 44 px upward and downward); a chip
-   that is only an icon is still wide enough for a thumb. */
-.cs-row .ctl-may {
+   that is only an icon, or a group's "+2", is still wide enough for a thumb. */
+.cs-row :is(.ctl-may, .cs-others) {
   min-width: 44px;
   justify-content: center;
 }

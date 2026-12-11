@@ -33,3 +33,21 @@ test("a pairing link fills the code in; on an iPhone in Safari it says to make i
     await other.close();
   }
 });
+
+test("a pairing link pasted into the code box gives its code, not letters of the address", async ({ browser }) => {
+  const fresh = await browser.newContext({ storageState: { cookies: [], origins: [] }, viewport: { width: 390, height: 844 } });
+  try {
+    const page = await fresh.newPage();
+    await page.goto(`${APP}/`);
+    const code = page.getByRole("textbox", { name: "Pairing code" });
+    await expect(code).toBeVisible();
+    // What Copy link under Pair a device copies.
+    await code.fill("https://box.example.ts.net/#pair=WXYZ-2345");
+    await expect(code).toHaveValue("WXYZ-2345");
+    // A code typed by hand is still kept as it's typed.
+    await code.fill("abcd efgh");
+    await expect(code).toHaveValue("ABCD-EFGH");
+  } finally {
+    await fresh.close();
+  }
+});

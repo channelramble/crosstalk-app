@@ -66,6 +66,11 @@ export class AttachmentDesk {
   readonly jobs: UploadJobs;
   /** The message box on screen for this chat, while there is one: what to repaint as an upload moves. */
   notify: ((force: boolean) => void) | null = null;
+  /**
+   * A message this chat's box is sending (its uploads finishing, then the hub asked), which outlives the box as its
+   * uploads do: `text` is what it sends, and `done` says whether it went. A box drawn again meanwhile waits for it.
+   */
+  sending: { text: string; done: Promise<boolean> } | null = null;
 
   constructor() {
     this.jobs = new UploadJobs((force) => this.notify?.(force));

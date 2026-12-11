@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ServerEvent } from "@crosstalk/shared";
+import { MESSAGE_MAX, messageTooLongWords, type ServerEvent } from "@crosstalk/shared";
 import type { AgentDriver, DriverContext, TurnInput, TurnResult, TurnSink } from "../src/agents/driver";
 import { ClaudeDriver } from "../src/agents/claude";
 import { registerDriver } from "../src/agents";
@@ -363,6 +363,26 @@ test("an agent that can't go back (its conversation was summarized since) says h
     Agent.summarized = false;
     await t.say("carry on");
     expect(t.messages().slice(-1)[0]).toStartWith("agent:done:Answer to:");
+  } finally {
+    await t.done();
+  }
+});
+
+test("an edit longer than one message holds is refused in the same words as sending it, before anything is taken back", async () => {
+  const t = setup();
+  try {
+    const route = buildRoutes(t.app).find((r) => r.method === "PATCH" && r.pattern.test("/api/messages/m_x"))!;
+    const call = (id: string, body: unknown) => {
+      const url = new URL(`http://hub/api/messages/${id}`);
+      return route.handler({ req: new Request(url.href, { method: "PATCH" }), url, params: { id }, device: { id: "dev", name: "Phone" } as never, body: async () => body });
+    };
+    const read = await t.say("hello");
+    const long = "x".repeat(MESSAGE_MAX + 5);
+    const refused = await Promise.resolve(call(read.id, { text: long })).then(() => null, (e) => e);
+    expect(refused).toMatchObject({ status: 413, message: messageTooLongWords(MESSAGE_MAX + 5) });
+    // Nothing was rewound or changed: the message and its reply are as they were.
+    expect(Agent.rewound).toEqual([]);
+    expect(t.messages()).toEqual(["human:done:hello", "agent:done:Answer to: hello"]);
   } finally {
     await t.done();
   }

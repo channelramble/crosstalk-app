@@ -528,7 +528,7 @@ export function ChatSidebar({ drawer = false }: { drawer?: boolean }) {
   const settings = ["settings", "setup", "devices"].includes(view);
 
   return (
-    <aside className={`chat-sidebar ${drawer ? "drawer" : ""}`} aria-label="Chats" style={drawer || width === SIDEBAR_WIDTH ? undefined : { ["--csb-w" as string]: `${width}px` }}>
+    <aside className={`chat-sidebar ${drawer ? "drawer" : ""}`} aria-label="Chats" tabIndex={drawer ? -1 : undefined} style={drawer || width === SIDEBAR_WIDTH ? undefined : { ["--csb-w" as string]: `${width}px` }}>
       <div className="csb-head">
         <button className="csb-brand" onClick={() => go(() => setView("rooms"))} aria-label="Home">
           <Logo className="logo" />

@@ -79,13 +79,16 @@ export function StorageSection() {
   }, [report]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const put = async (next: StorageSettings) => {
+    const was = settings;
     setSettings(next);
     try {
       const s = await api<HubSettings>("PUT", "/api/settings/hub", { storage: next });
       setSettings(s.storage);
       void load();
     } catch (e) {
-      toast("error", message(e));
+      // Not saved: the line goes back to what the machine does, or it would say caches clear on their own when they don't.
+      setSettings(was);
+      toast("error", `Couldn't save: ${message(e)}`);
     }
   };
   const clean = async () => {

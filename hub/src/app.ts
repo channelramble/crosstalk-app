@@ -405,7 +405,9 @@ export class App {
     this.helpers.restore();
     // Tidy uploads that were never sent, now and every 6 hours.
     this.cleanupUploads();
-    setInterval(() => this.cleanupUploads(), 6 * 60 * 60_000).unref?.();
+    // Stopped by shutdown: after it, the database is closed and a tidy would throw.
+    this.uploadsTimer = setInterval(() => this.cleanupUploads(), 6 * 60 * 60_000);
+    this.uploadsTimer.unref?.();
     // A person's device that has sent no message for a month (Settings → This device → Paired devices) is signed out:
     // looked at a minute after the start, then every hour.
     const quiet = () => {
@@ -863,6 +865,7 @@ export class App {
 
   /** The timers that look for quiet devices (start), ended at shutdown. */
   private quietTimers: ReturnType<typeof setTimeout>[] = [];
+  private uploadsTimer: ReturnType<typeof setInterval> | null = null;
 
   /** Signs out the people's devices that have said nothing for as long as the settings allow; returns how many. */
   signOutIdleDevices(now = Date.now()): number {
@@ -1038,10 +1041,14 @@ export class App {
   }
 
   createRoom(input: { name?: string; cwd?: string; mode?: RoomMode; cloneUrl?: string }): Room {
-    const name = cutText((input.name ?? "").trim(), 80) || "New room";
+    // What a device sends is read as text whatever it is: a number for a name is a name, not a 500.
+    const name = cutText(String(input.name ?? "").trim(), 80) || "New room";
+    if (input.cwd != null && typeof input.cwd !== "string") throw new HttpError(400, "Folder must be an absolute path");
+    const asked = (input.cwd ?? "").trim();
+    if (input.cloneUrl !== undefined && typeof input.cloneUrl !== "string") throw new HttpError(400, "The address to clone should be text");
     let cwd: string;
-    if (input.cwd?.trim()) {
-      cwd = expandHome(input.cwd.trim());
+    if (asked) {
+      cwd = expandHome(asked);
       if (!isAbsolute(cwd)) throw new HttpError(400, "Folder must be an absolute path");
     } else {
       const base = slugHandle(name) || "room";
@@ -1515,6 +1522,8 @@ export class App {
   async shutdown() {
     // Nothing looks at the devices after this: the database is about to close.
     for (const t of this.quietTimers.splice(0)) clearTimeout(t);
+    if (this.uploadsTimer) clearInterval(this.uploadsTimer);
+    this.uploadsTimer = null;
     log.info("shutting down");
     // First, so a shutdown that macOS cuts short (it's restarting) still counts as stopping on purpose (see mac.ts).
     this.mac.stop();

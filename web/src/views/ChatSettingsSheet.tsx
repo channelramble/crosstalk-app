@@ -162,7 +162,7 @@ function NewChatsToo({ member, s, too: { offered, defaults, setDefaults } }: { m
   const toast = useStore((st) => st.toast);
   const [busy, setBusy] = useState(false);
   if (!offered || !defaults) return null;
-  const same = startsLikeThis(member, defaults.agent[member.provider]);
+  const same = startsLikeThis(member, defaults.agent[member.provider], s.models);
   const words = [s.words.answers, s.words.may].join(" · ");
   const save = async () => {
     setBusy(true);
@@ -512,6 +512,16 @@ function NameAndRole({ room, member, lead }: { room: Room; member: Member; lead:
   const toast = useStore((s) => s.toast);
   const [handle, setHandle] = useState(member.handle);
   const [role, setRole] = useState(member.role ?? "");
+  // Another device renamed it or changed its role while this is open: a box nothing was typed in follows, as the chat's
+  // own name does, so there's no Save here that would quietly put the old name back.
+  const synced = useRef({ handle: member.handle, role: member.role ?? "" });
+  useEffect(() => {
+    const live = { handle: member.handle, role: member.role ?? "" };
+    const was = synced.current;
+    synced.current = live;
+    setHandle((h) => (h === was.handle ? live.handle : h));
+    setRole((r) => (r === was.role ? live.role : r));
+  }, [member.handle, member.role]);
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState(false);
   const handleNow = handle.trim() ? slugHandle(handle.trim()) : member.handle;

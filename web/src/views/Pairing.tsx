@@ -118,7 +118,8 @@ export function Pairing() {
             className="input code-input"
             placeholder="XXXX-XXXX"
             value={code}
-            onChange={(e) => setCode(formatCode(e.target.value))}
+            // A pairing link pasted here (what Copy link copies) gives its code: kept as typed, it would be letters of the address.
+            onChange={(e) => setCode(formatCode(parseLink(e.target.value).code ?? e.target.value))}
             autoCapitalize="characters"
             autoCorrect="off"
             spellCheck={false}

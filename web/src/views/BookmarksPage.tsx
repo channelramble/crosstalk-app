@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Bookmark as BookmarkIcon, BookmarkX, MessageSquareText, Search } from "lucide-react";
 import type { Bookmark } from "@crosstalk/shared";
 import { PROVIDER_INFO } from "@crosstalk/shared";
+import { ApiError } from "../api";
 import { allBookmarks, bookmarkWho, bookmarksProblem, listBookmarks, saveBookmark, withBookmark, type FoundBookmark } from "../bookmarks";
 import { hitTime } from "../search";
 import { hubStore, useMachines, useStore } from "../store";
@@ -45,7 +46,9 @@ export function BookmarksPage() {
   }, [machines]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const multi = machines.length > 1;
-  const all = useMemo(() => allBookmarks(machines.map((m) => ({ key: m.key, name: m.name, bookmarks: slots[m.key]?.bookmarks ?? null }))), [machines, slots]);
+  // A chat deleted since its machine was asked took its bookmarks with it (no bookmark event says so).
+  const kept = (m: (typeof machines)[number]) => slots[m.key]?.bookmarks?.filter((b) => m.loadedAt === null || !!m.rooms[b.roomId]) ?? null;
+  const all = useMemo(() => allBookmarks(machines.map((m) => ({ key: m.key, name: m.name, bookmarks: kept(m) }))), [machines, slots]); // eslint-disable-line react-hooks/exhaustive-deps
   const q = filter.trim().toLowerCase();
   const shown = q ? all.filter((b) => `${b.text}\n${b.roomName}\n${b.agent ?? ""}`.toLowerCase().includes(q)) : all;
   const loading = machines.some((m) => m.status === "open" && !slots[m.key]?.bookmarks && !slots[m.key]?.problem);
@@ -58,7 +61,11 @@ export function BookmarksPage() {
     const m = useMachines.getState().list.find((x) => x.key === b.machineKey);
     if (!m) return;
     try {
-      const r = await saveBookmark(b.messageId, false, m.conn);
+      // Gone already (unsent, or its chat deleted, where this list didn't hear of it): its bookmark went with it.
+      const r = await saveBookmark(b.messageId, false, m.conn).catch((e) => {
+        if (e instanceof ApiError && e.code === "no_message") return { at: null };
+        throw e;
+      });
       setSlots((s) => ({ ...s, [b.machineKey]: { ...s[b.machineKey]!, bookmarks: (s[b.machineKey]?.bookmarks ?? []).filter((x) => x.messageId !== b.messageId) } }));
       hubStore(b.machineKey)?.setState((s) => ({ bookmarked: withBookmark(s.bookmarked, b.messageId, r.at) }));
       asked.current.set(b.machineKey, hubStore(b.machineKey)?.getState().bookmarked);

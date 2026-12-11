@@ -197,7 +197,8 @@ export function AgentSetupSection() {
       <h3 className="settings-subheading" id="agent-setup">
         Set up with an AI agent
       </h3>
-      <div className="card agent-setup" ref={card}>
+      {/* Not a card: it's drawn as part of the Advanced card it's in, so no theme or texture puts a panel's edge round it. */}
+      <div className="agent-setup" ref={card}>
         {older ? (
           <p className="help" tabIndex={-1} data-focus-here>
             Update Crosstalk on {machine} to see what's left to set up there.

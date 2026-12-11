@@ -251,6 +251,32 @@ test("a group chat's sheet: how they work together, then a block per agent with 
   await expect(s.getByRole("region", { name: "@claude", exact: true }).getByRole("region", { name: "Answers with", exact: true }).locator("> .cs-fold-head")).toHaveAttribute("aria-expanded", "true");
 });
 
+test("a group chat agent renamed on another device keeps that name: nothing to save here, and a role saved here doesn't undo it", async ({ page, request, token }) => {
+  const headers = { authorization: `Bearer ${token}` };
+  const room = await (await request.post(`${hub}/api/chats/group`, { headers, data: { name: "Build and check", members: [{ provider: "claude" }, { provider: "codex", handle: "checker" }], answers: "lead" } })).json();
+  const members = (await (await request.get(`${hub}/api/state`, { headers })).json()).members as { id: string; roomId: string; handle: string }[];
+  const checker = members.find((m) => m.roomId === room.id && m.handle === "checker")!;
+  await page.goto(`/#/room/${room.id}`);
+  await expect(page.getByRole("textbox", { name: /^Message/ })).toBeVisible();
+  await row(page).getByRole("button", { name: "1 more agent. Open this chat's settings", exact: true }).click();
+  const block = await openFold(sheet(page), "@checker");
+  let name = await openFold(block, "Name and role");
+  await expect(name.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("checker");
+  // Another device renames it and gives it a role while this sheet is open.
+  await request.patch(`${hub}/api/members/${checker.id}`, { headers, data: { handle: "reviewer", role: "Checks the work." } });
+  // Its block goes by its new name: the section is found there.
+  name = sheet(page).getByRole("region", { name: "@reviewer", exact: true }).getByRole("region", { name: "Name and role", exact: true });
+  await expect(name.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("reviewer");
+  await expect(name.getByRole("textbox", { name: "Role instructions", exact: true })).toHaveValue("Checks the work.");
+  await expect(name.getByRole("button", { name: "Save name and role", exact: true })).toHaveCount(0);
+  // A role typed here is saved without putting the old name back.
+  await name.getByRole("textbox", { name: "Role instructions", exact: true }).fill("Checks the work, then the tests.");
+  const saved = page.waitForRequest((r) => r.method() === "PATCH" && r.url().endsWith(`/api/members/${checker.id}`));
+  await name.getByRole("button", { name: "Save name and role", exact: true }).click();
+  expect((await saved).postDataJSON()).toEqual({ handle: "reviewer", role: "Checks the work, then the tests." });
+  await expect(name.getByRole("button", { name: "Save name and role", exact: true })).toHaveCount(0);
+});
+
 test("on the smallest phone the row is one line and the sheet fits the screen", async ({ page, request, token }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await chat(page, request, token, { member: { permissionMode: "auto", model: "claude-sonnet-5", config: { effort: "high", fast: true } } });

@@ -11,6 +11,12 @@ test("a window's reset counts down in minutes, hours and days", () => {
   expect(usageResetLine(NOW + 125 * MIN, NOW)).toBe("Resets in 2 h 5 min");
   expect(usageResetLine(NOW + 180 * MIN, NOW)).toBe("Resets in 3 h");
   expect(usageResetLine(NOW + (3 * 24 + 4) * 60 * MIN, NOW)).toBe("Resets in 3 d 4 h");
+  // Just short of a whole hour or day rounds up to it, never to "60 min" or "24 h" beside a smaller one.
+  expect(usageResetLine(NOW + 2 * 60 * MIN - 1000, NOW)).toBe("Resets in 2 h");
+  expect(usageResetLine(NOW + 60 * MIN - 10_000, NOW)).toBe("Resets in 1 h");
+  expect(usageResetLine(NOW + 24 * 60 * MIN - 1000, NOW)).toBe("Resets in 1 d");
+  expect(usageResetLine(NOW + (3 * 24 * 60 - 20) * MIN, NOW)).toBe("Resets in 3 d");
+  expect(usageResetLine(NOW + (2 * 24 * 60 + 5 * 60 - 20) * MIN, NOW)).toBe("Resets in 2 d 5 h");
 });
 
 test("a reset that has gone by says when it was and how to see the share now, never \"Resets in now\"", () => {

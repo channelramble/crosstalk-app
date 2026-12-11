@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.13.2
+
+A round of bug fixes, each with a test that failed before it.
+
+**Chats**
+- A message still sending (photos uploading) when you left the chat and came back could be sent twice: the box now
+  says Sending… until it's gone.
+- A reply waiting for a usage limit to reset was cancelled when an unsend was refused; it keeps waiting now.
+- A message unsent on another device could come back after this one reconnected.
+- Renaming a chat and quickly back left the wrong name.
+- An edited message can't be longer than a new one is allowed to be.
+- With little room above the keyboard (a folded phone's outer screen, a phone held sideways, a big text size), the
+  message box could end up under the keyboard. The bar steps aside then, and the box stays in sight.
+- A group chat's "+2" chip under the message box is a finger's size.
+
+**Settings**
+- A spending limit typed with a decimal comma ("12,50") was saved 100 times too big.
+- Pasting a pairing link into the code box filled in a wrong code.
+- Search found nothing for several switches ("Sign out devices that go quiet", "Reduce see-through effects" and more).
+- In a group chat, a rename made on another device could be undone from Name and role.
+- Storage said caches clear by themselves when switching that on had failed.
+- Countdowns read "1 h 60 min"; a nearly full disk read "0 GB free".
+- "Use these for new chats too" showed a model by its raw name, and offered itself when nothing differed.
+- A stray panel was drawn round "Set up with an AI agent" under see-through themes and textures.
+
+**Machines, terminal, bookmarks, screen**
+- After the machine restarted, the terminal kept showing shells that were gone (typing into them did nothing); it now
+  lists the shells the machine has, from other devices too.
+- A bookmark of a deleted chat or an unsent message stayed on an open Bookmarks screen.
+- The Screen page could show a slow machine's late answer under the machine picked after it.
+- The chats drawer holds the focus while it's open, for a keyboard or a screen reader, and gives it back when it closes.
+
+**The machine itself**
+- A malformed address could show the machine's own code and folders to whoever asked; it gets a plain error now.
+- Requests with the wrong kind of data gave errors instead of a plain "can't read that".
+- A chat's history could be asked for whole, all at once.
+- `crosstalk-hub pair` failed with "database is locked" while a reply was being written.
+- A cleanup timer kept running after shutdown, and memory grew with every reply handed between agents.
+- Crosstalk always ends when it's told to stop, even if shutting down hangs, so it's started again.
+
 ## 0.13.1
 
 - **Interrupt takes the tap.** On a small touch screen (a folded phone's outer screen), a tap on Interrupt sometimes

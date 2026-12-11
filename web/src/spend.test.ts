@@ -183,6 +183,12 @@ test("the limit field takes dollars the way people type them", () => {
   expect(parseLimit("10.456")).toBe(10.46);
   for (const bad of ["", "   ", "0", "0.00", "0.004", "-5", "abc", "1e3", "12 dollars", "1.2.3", "$"]) expect(parseLimit(bad)).toBeNull();
   expect(parseLimit("9".repeat(400))).toBeNull();
+  // A phone set to a language that writes cents after a comma: "12,50" is twelve dollars fifty, not $1,250.
+  expect(parseLimit("12,50")).toBe(12.5);
+  expect(parseLimit("12,5")).toBe(12.5);
+  expect(parseLimit("1.200,50")).toBe(1200.5);
+  expect(parseLimit("1,200")).toBe(1200);
+  expect(parseLimit("1,000,000")).toBe(1_000_000);
   expect(limitText(50)).toBe("50");
   expect(limitText(12.5)).toBe("12.50");
 });

@@ -59,7 +59,8 @@ function hub() {
   const snapshot = { hub: { id: "h", name: "Mac", messagesFlow: true }, device: { id: "d", name: "Phone" }, rooms: [room()], members: [], approvals: [], usage: [], providers: [], accounts: [], storage: null, roomActivity: {} };
   const history = { room: room(), messages: [], turns: [], activities: [], approvals: [], totals: null, hasMore: false, tasks: {} };
   // `stateLands`: when an answer to /api/state, made as it's asked for, gets here (a slow link).
-  const control = { unauthorized: false, stateLands: Promise.resolve() };
+  // `ptys`: the terminals the hub has (GET /api/pty). `historyLands`: when a chat's history answer goes out.
+  const control = { unauthorized: false, stateLands: Promise.resolve(), historyLands: Promise.resolve(), ptys: [] as unknown[] };
   Socket.instances = [];
   replace("WebSocket", Socket);
   replace("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
@@ -76,13 +77,16 @@ function hub() {
       await control.stateLands;
       return new Response(made);
     }
+    if (new URL(u).pathname === "/api/pty") return new Response(JSON.stringify(control.ptys));
     if (u.includes("/history")) {
       counts.history++;
-      return new Response(JSON.stringify(history));
+      const made = JSON.stringify(history);
+      await control.historyLands;
+      return new Response(made);
     }
     return new Response("{}");
   });
-  return { counts, paths, control };
+  return { counts, paths, control, history };
 }
 
 const hooks = (signedOut: () => void) => ({ toast() {}, openRoomId: () => "r1", roomGone() {}, signedOut, approval() {}, ptyData() {} });
@@ -288,6 +292,79 @@ test("back after ten seconds in the background: what's on screen counts as out o
     expect(store.getState().status).toBe("open");
   } finally {
     Date.now = now;
+    store.getState().stop();
+  }
+});
+
+test("after the hub restarts, the shells it had are no longer shown as open, and the ones it has are", async () => {
+  // The Terminal screen lists the shells it has heard of that are alive. A hub that restarts ends every shell without a
+  // word to this device (its socket is closing too), so the old tab stayed, and what was typed into it went nowhere. And
+  // a shell opened from another device before this one connected was never listed here at all.
+  const { control } = hub();
+  const { createHubStore } = await import("./hubStore");
+  const store = createHubStore({ baseUrl: "http://hub", token: "t", deviceName: "Phone" }, hooks(() => {}));
+  const shell = (id: string) => ({ id, title: "Shell", command: "/bin/zsh -l", purpose: "shell", provider: null, alive: true, exitCode: null, createdAt: AT });
+  try {
+    control.ptys = [shell("p_old")];
+    const started = store.getState().start();
+    Socket.instances[0].open();
+    await started;
+    expect(store.getState().ptys.p_old?.alive).toBe(true);
+    // The hub restarts: the socket drops, and the hub that answers again has another shell, opened from another device.
+    Socket.instances[0].close();
+    control.ptys = [shell("p_new")];
+    window.dispatchEvent(new Event("online"));
+    Socket.instances[1].open();
+    for (let i = 0; i < 100 && !store.getState().ptys.p_new; i++) await Bun.sleep(5);
+    expect(store.getState().ptys.p_new?.alive).toBe(true);
+    expect(store.getState().ptys.p_old?.alive).toBe(false);
+  } finally {
+    store.getState().stop();
+  }
+});
+
+test("a bookmarked message unsent or rewound away on any device is no longer counted as bookmarked", async () => {
+  // The hub's bookmark goes with its message, and only messages.removed says so: an open Bookmarks screen asks the hub
+  // again when a machine's bookmarks change, so they must change here too.
+  hub();
+  const { createHubStore } = await import("./hubStore");
+  const store = createHubStore({ baseUrl: "http://hub", token: "t", deviceName: "Phone" }, hooks(() => {}));
+  try {
+    const started = store.getState().start();
+    Socket.instances[0].open();
+    await started;
+    store.setState({ bookmarked: { m_kept: AT, m_other: AT } });
+    const before = store.getState().bookmarked;
+    Socket.instances[0].onmessage?.({ data: JSON.stringify({ t: "messages.removed", roomId: "r1", ids: ["m_unrelated"] }) });
+    expect(store.getState().bookmarked).toBe(before);
+    Socket.instances[0].onmessage?.({ data: JSON.stringify({ t: "messages.removed", roomId: "r1", ids: ["m_kept", "m_later"] }) });
+    expect(store.getState().bookmarked).toEqual({ m_other: AT });
+  } finally {
+    store.getState().stop();
+  }
+});
+
+test("a message taken back while the chat's history is on its way doesn't come back with it", async () => {
+  // Unsent or rewound on another device just after the hub answered this one's history (a phone catching up as it
+  // wakes): the live word that it's gone comes first, and the older history mustn't bring it back.
+  const { control, history } = hub();
+  const msg = (id: string, seq: number) => ({ id, seq, roomId: "r1", authorKind: "human", authorName: "Phone", memberId: null, text: id, mentions: [], turnId: null, status: "done", createdAt: AT + seq, updatedAt: AT + seq });
+  (history.messages as unknown[]).push(msg("m1", 1), msg("m2", 2));
+  let land!: () => void;
+  control.historyLands = new Promise<void>((done) => (land = done));
+  const { createHubStore } = await import("./hubStore");
+  const store = createHubStore({ baseUrl: "http://hub", token: "t", deviceName: "Phone" }, hooks(() => {}));
+  try {
+    const started = store.getState().start();
+    Socket.instances[0].open();
+    for (let i = 0; i < 60 && !store.getState().roomData.r1?.loading; i++) await Bun.sleep(5);
+    expect(store.getState().roomData.r1?.loading).toBe(true);
+    Socket.instances[0].onmessage?.({ data: JSON.stringify({ t: "messages.removed", roomId: "r1", ids: ["m2"] }) });
+    land();
+    await started;
+    for (let i = 0; i < 60 && !store.getState().roomData.r1?.loaded; i++) await Bun.sleep(5);
+    expect(store.getState().roomData.r1?.messages.map((m) => m.id)).toEqual(["m1"]);
+  } finally {
     store.getState().stop();
   }
 });

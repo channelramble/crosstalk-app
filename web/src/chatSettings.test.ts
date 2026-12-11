@@ -62,6 +62,9 @@ test("new chats can start like this one, unless they already do", () => {
   expect(startsLikeThis(m, { permissionMode: "ask", model: null, effort: null })).toBe(false);
   // Nothing saved yet is the agent's own defaults, which a chat nobody changed already runs on.
   expect(startsLikeThis(member(), undefined)).toBe(true);
+  // The same model by its id in Settings and by the concrete name a chat saves when it's picked there.
+  expect(startsLikeThis(member({ model: "claude-opus-5-5" }), { permissionMode: "ask", model: "opus", effort: null }, [OPUS, HAIKU])).toBe(true);
+  expect(startsLikeThis(member({ model: "claude-haiku-4-5" }), { permissionMode: "ask", model: "opus", effort: null }, [OPUS, HAIKU])).toBe(false);
   expect(hasDefaults("claude", false)).toBe(true);
   expect(hasDefaults("claude", true)).toBe(false);
   expect(hasDefaults("opencode", false)).toBe(false);

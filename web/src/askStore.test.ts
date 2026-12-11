@@ -108,6 +108,8 @@ test("what live events said while the list was on its way wins over the list", a
     // `a` is removed and `c` is asked while the hub's list (from before both) is still coming.
     socket.message({ t: "ask.removed", id: "a", roomId: "r1" });
     socket.message({ t: "ask", ask: ask("c") });
+    // The catch-up the socket's opening started (its history loads again, while the list is still on its way) is done.
+    await until(() => !store.getState().syncing);
     release();
     await until(() => (store.getState().asks.r1?.length ?? 0) === 2);
     expect(ids(store.getState().asks.r1)).toEqual(["b", "c"]);

@@ -72,7 +72,7 @@ export const SETTINGS_PAGES: SettingsPage[] = [
     about: "Plan limits, what each account cost, spending limits",
     sections: [
       { id: "usage", title: "Plan limits", top: true, keywords: ["usage", "meter", "limit", "resets", "weekly", "5-hour", "carry on when the limit resets"] },
-      { id: "costs", title: "Costs", keywords: ["spending limit", "budget", "money", "price", "month", "bill"] },
+      { id: "costs", title: "Costs", keywords: ["spending limit", "budget", "money", "price", "prices", "look up prices online", "month", "bill"] },
     ],
   },
   {
@@ -81,10 +81,10 @@ export const SETTINGS_PAGES: SettingsPage[] = [
     about: "Notifications, theme, text size, navigation, paired devices",
     sections: [
       { id: "notifications", title: "Notifications", keywords: ["push", "alerts", "add to home screen"] },
-      { id: "appearance", title: "Theme", keywords: ["appearance", "look", "colour", "color", "dark", "light", "oled", "background", "picture", "wallpaper", "gradient", "glass", "see-through", "blur", "accent", "your own", "texture", "flat", "metal", "brushed", "skeuomorphic", "aqua", "pinstripes", "gel", "liquid glass", "aero", "frosted"] },
+      { id: "appearance", title: "Theme", keywords: ["appearance", "look", "colour", "color", "dark", "light", "oled", "background", "picture", "wallpaper", "gradient", "glass", "see-through", "blur", "accent", "your own", "reduce see-through effects", "texture", "flat", "metal", "brushed", "skeuomorphic", "aqua", "pinstripes", "gel", "liquid glass", "aero", "frosted"] },
       { id: "display", title: "Text size", keywords: ["zoom", "bigger", "smaller", "font", "page size", "display"] },
       { id: "navigation", title: "Navigation", keywords: ["bottom", "bar at the bottom", "one hand", "one-handed", "thumb", "reach", "top bar", "safari", "layout"] },
-      { id: "devices", title: "Paired devices", keywords: ["pair a new device", "phone", "qr", "code", "sign out"] },
+      { id: "devices", title: "Paired devices", keywords: ["pair a new device", "phone", "qr", "code", "sign out", "sign out devices that go quiet", "idle"] },
     ],
   },
   {
@@ -95,10 +95,10 @@ export const SETTINGS_PAGES: SettingsPage[] = [
       { id: "machines", title: "Machines", top: true, keywords: ["name", "rename", "link", "linux", "add a machine", "address"] },
       { id: "updates", title: "Updates", keywords: ["update", "new version", "upgrade", "what's new", "check now", "release", "download"] },
       { id: "this-mac", title: "This Mac", keywords: ["automatic login", "keep it on", "sleep", "permissions", "restart", "privacy"] },
-      { id: "storage", title: "Storage", keywords: ["disk", "space", "free", "clean up", "caches", "full"] },
+      { id: "storage", title: "Storage", keywords: ["disk", "space", "free", "clean up", "caches", "clear caches now", "full"] },
       { id: "more", title: "GitHub", keywords: ["git", "push", "private repos", "gh"] },
       { id: "computers", title: "Remote computers", keywords: ["ssh", "computers agents can use", "server"] },
-      { id: "screen", title: "Screen", keywords: ["see the screen", "control", "screen sharing", "remote desktop"] },
+      { id: "screen", title: "Screen", keywords: ["see the screen", "control", "screen sharing", "remote desktop", "let agents use this screen"] },
       { id: "advanced", title: "Advanced", keywords: ["terminal", "shell", "version", "data folder", "update"] },
       { id: "agent-setup", title: "Set up with an AI agent", under: "Advanced", keywords: ["setup", "checklist", "what's left", "do it by hand", "let claude code finish setup", "tailscale", "https"] },
     ],
@@ -108,9 +108,9 @@ export const SETTINGS_PAGES: SettingsPage[] = [
     label: "Your own models",
     about: "Models that run on your machines, and the image editor",
     sections: [
-      { id: "memory", title: "Memory guard", keywords: ["ram", "memory", "full", "tight"] },
+      { id: "memory", title: "Memory guard", keywords: ["ram", "memory", "full", "tight", "free memory by itself"] },
       { id: "local-models", title: "Local models", keywords: ["download", "get a model", "gguf", "ollama", "lm studio", "llama.cpp", "hugging face"] },
-      { id: "image-editor", title: "Image editor", keywords: ["comfyui", "qwen", "pictures", "images"] },
+      { id: "image-editor", title: "Image editor", keywords: ["comfyui", "qwen", "pictures", "images", "ai image editor"] },
       { id: "model-pool", title: "Model pool", gone: true },
     ],
   },

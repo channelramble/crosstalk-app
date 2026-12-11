@@ -23,6 +23,8 @@ export interface IndexFacts {
 
 const GB = 1024 ** 3;
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+/** Free space in a few characters: whole GB, but a nearly full disk (when it matters) isn't rounded down to "0 GB". */
+const freeWords = (bytes: number) => (bytes >= 9.95 * GB ? `${Math.round(bytes / GB)} GB` : bytes >= GB ? `${(bytes / GB).toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`);
 
 /** The accounts Settings → Accounts lists: Claude Code's and Codex's, and the services the other agents run on. */
 const listed = (accounts: Record<string, AgentAccount>) => Object.values(accounts).filter((a) => (CHAT_PROVIDERS as readonly string[]).includes(a.provider) || (isServiceOnlyAgent(a.provider) && a.kind === "endpoint"));
@@ -56,7 +58,7 @@ export function pageLine(page: SettingsPageId, f: IndexFacts): string {
     }
     case "machines": {
       const names = f.machines.length > 2 ? `${f.machines.length} machines` : f.machines.join(" and ");
-      const free = f.storage ? `${Math.round(f.storage.free / GB)} GB free` : "";
+      const free = f.storage ? `${freeWords(f.storage.free)} free` : "";
       return [names, free].filter(Boolean).join(" · ") || about;
     }
     case "models": {

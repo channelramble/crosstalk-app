@@ -1,5 +1,5 @@
-import { CHAT_PROVIDERS, EFFORT_LABELS, PROVIDER_INFO, heldWords, permissionInfo, type AgentDefaults, type Member, type ModelOption, type PermissionMode, type Provider } from "@crosstalk/shared";
-import { sameModelId } from "./models";
+import { CHAT_PROVIDERS, EFFORT_LABELS, PROVIDER_INFO, heldWords, permissionInfo, type AgentDefaults, type ChatProvider, type Member, type ModelOption, type PermissionMode, type Provider } from "@crosstalk/shared";
+import { listedModel, sameModelId } from "./models";
 
 // A chat's settings sheet (views/ChatSettingsSheet.tsx) and the summary row under the message box (views/ChatControls.tsx):
 // the words they say and which sections a chat has, kept here so they can be tested without a screen.
@@ -119,11 +119,16 @@ export function asDefaults(member: Pick<Member, "model" | "config" | "permission
   return { permissionMode: member.permissionMode, model: member.model || null, effort: text(member.config?.effort), helperModel: text(member.config?.helperModel), ...(account && account !== "default" ? { account } : {}) };
 }
 
-/** Whether new chats with this agent already start the way this chat runs (so there's nothing to offer). */
-export function startsLikeThis(member: Pick<Member, "model" | "config" | "permissionMode">, defaults: AgentDefaults | undefined): boolean {
+/**
+ * Whether new chats with this agent already start the way this chat runs (so there's nothing to offer). `models`: the
+ * agent's list, so a model saved by its id ("opus") and by the concrete name a chat runs it as count as the same one.
+ */
+export function startsLikeThis(member: Pick<Member, "model" | "config" | "permissionMode">, defaults: AgentDefaults | undefined, models: readonly ModelOption[] = []): boolean {
   const mine = asDefaults(member);
   const theirs = defaults ?? { permissionMode: "ask" as PermissionMode, model: null, effort: null };
-  return mine.permissionMode === theirs.permissionMode && (mine.model ?? null) === (theirs.model ?? null) && (mine.effort ?? null) === (theirs.effort ?? null) && (mine.helperModel ?? null) === (theirs.helperModel ?? null) && (mine.account ?? "default") === (theirs.account ?? "default");
+  const [a, b] = [mine.model ?? null, theirs.model ?? null];
+  const sameModel = a === b || (!!a && !!b && !!listedModel(models, a) && listedModel(models, a) === listedModel(models, b));
+  return mine.permissionMode === theirs.permissionMode && sameModel && (mine.effort ?? null) === (theirs.effort ?? null) && (mine.helperModel ?? null) === (theirs.helperModel ?? null) && (mine.account ?? "default") === (theirs.account ?? "default");
 }
 
 /** New chats' defaults are kept per agent a chat can start with on its own; a service's chat keeps its own. */
@@ -140,4 +145,17 @@ export function memoryWords(tokens: number | null, window: number | null): { pct
 export function agentLine(member: Member, models: readonly ModelOption[], accountLabel?: string | null): string {
   const picked = typeof member.config?.effort === "string" && member.config.effort ? effortWord(member.config.effort) : null;
   return [PROVIDER_INFO[member.provider]?.name ?? member.provider, accountLabel, modelWord(member, models), picked, permissionInfo(member.provider, member.permissionMode).short].filter(Boolean).join(" · ");
+}
+
+/**
+ * A choice of model and effort in words, as a closed row says it ("Opus 5.5 · High · Asks first", with the account
+ * first when it isn't the main sign-in): Settings → New chats and New chat's own line.
+ */
+export function choiceWords(provider: ChatProvider, c: { model: string; effort: string; permissionMode: PermissionMode }, models: readonly ModelOption[], opts: { account?: string | null; permissions?: boolean; effortWord?: boolean } = {}): string {
+  const name = PROVIDER_INFO[provider].name;
+  const def = models.find((m) => m.isDefault);
+  // Found by the concrete name behind a model's id too: "Use these for new chats too" saves the one a chat runs.
+  const model = c.model ? listedModel(models, c.model)?.label ?? c.model : `${name}'s default model${def ? ` (${def.label})` : ""}`;
+  const effort = c.effort ? `${EFFORT_LABELS[c.effort] ?? c.effort}${opts.effortWord ? " effort" : ""}` : null;
+  return [opts.account, model, effort, opts.permissions ? permissionInfo(provider, c.permissionMode).short : null].filter(Boolean).join(" · ");
 }

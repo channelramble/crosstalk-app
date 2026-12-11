@@ -949,6 +949,26 @@ test("a texture changes no size and no place: every box on screen is where it is
   }
 });
 
+test("a texture draws no panel where Flat draws none: the setup checklist in Settings → Machines → Advanced stays open to its page", async ({ page }) => {
+  test.skip(test.info().project.name !== "chromium-390", "one width is enough");
+  await saved(page, preset("nebula"));
+  await page.goto("/#/settings/agent-setup");
+  const checklist = page.locator(".agent-setup");
+  await expect(checklist).toBeVisible();
+  // What its box draws of its own: under Flat, nothing (its words line up with the rest of the page, no edge round them).
+  const drawn = () => checklist.evaluate((el) => {
+    const c = getComputedStyle(el);
+    return { background: c.backgroundColor === "rgba(0, 0, 0, 0)" && c.backgroundImage === "none" ? "none" : `${c.backgroundColor} ${c.backgroundImage.slice(0, 40)}`, shadow: c.boxShadow, border: c.borderStyle === "none" || parseFloat(c.borderWidth) === 0 ? "none" : c.border };
+  });
+  const flat = await drawn();
+  expect(flat).toEqual({ background: "none", shadow: "none", border: "none" });
+  for (const texture of TEXTURES.map((t) => t.id).filter((t) => t !== "flat")) {
+    await page.evaluate(async (next) => (await import("/src/themeDevice.ts" as string)).setTheme(next), textured(preset("nebula"), texture));
+    expect((await root(page)).texture).toBe(texture);
+    expect(await drawn(), `under ${texture}`).toEqual(flat);
+  }
+});
+
 test("Reduce see-through effects makes everything solid under Liquid glass, and the glass keeps its edges", async ({ page }) => {
   for (const theme of [preset("light"), DEFAULT_SETTINGS, preset("aurora")]) {
     await page.goto("/");

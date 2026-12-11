@@ -188,3 +188,27 @@ test("a teamwork change that couldn't be saved goes back, and says so", async ({
   await expect.poll(() => hub.teamwork.enabled).toBe(false);
   await expect(toggle).not.toBeChecked();
 });
+
+test("turning Storage's clearing on that couldn't be saved says so, and the line still says caches aren't cleared", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  let failSave = true;
+  let hub = { ...hubSettings(), storage: { autoClean: false, lowSpaceGb: 15 } };
+  await page.route("**/api/settings/hub", (route) => {
+    if (route.request().method() !== "PUT") return route.fulfill({ json: hub });
+    if (failSave) return route.fulfill({ status: 503, json: { error: "Crosstalk is restarting." } });
+    hub = { ...hub, ...route.request().postDataJSON() };
+    return route.fulfill({ json: hub });
+  });
+  await page.goto("/#/settings/storage");
+  const line = page.locator(".storage-fixed");
+  await expect(line).toContainText("Caches aren't cleared on their own");
+  await line.getByRole("button", { name: "Clear them on its own", exact: true }).click();
+  await expect(page.getByText(/Crosstalk is restarting\./).first()).toBeVisible();
+  // Not saved, so not said: the machine still doesn't clear them.
+  await expect(line).toContainText("Caches aren't cleared on their own");
+  await expect(line).not.toContainText("clears tool caches");
+  failSave = false;
+  await line.getByRole("button", { name: "Clear them on its own", exact: true }).click();
+  await expect(line).toContainText("clears tool caches and unused installed dependencies on its own");
+  expect(hub.storage.autoClean).toBe(true);
+});

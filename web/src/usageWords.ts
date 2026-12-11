@@ -38,14 +38,15 @@ export function usageCards(
 export function usageResetLine(resetsAt: number, now = Date.now()): string {
   const s = Math.round((resetsAt - now) / 1000);
   if (s <= 0) return `Reset at ${limitResetTime(resetsAt, now)}. Tap Refresh to see what's used now.`;
-  if (s < 3600) return `Resets in ${Math.max(1, Math.round(s / 60))} min`;
-  if (s < 86400) {
-    const h = Math.floor(s / 3600);
-    const m = Math.round((s % 3600) / 60);
+  // Rounded once, to what's said, then split: rounding the remainder alone said "1 h 60 min" and "2 d 24 h".
+  const mins = Math.max(1, Math.round(s / 60));
+  if (mins < 60) return `Resets in ${mins} min`;
+  if (mins < 24 * 60) {
+    const [h, m] = [Math.floor(mins / 60), mins % 60];
     return `Resets in ${m ? `${h} h ${m} min` : `${h} h`}`;
   }
-  const d = Math.floor(s / 86400);
-  const h = Math.round((s % 86400) / 3600);
+  const hours = Math.round(s / 3600);
+  const [d, h] = [Math.floor(hours / 24), hours % 24];
   return `Resets in ${h ? `${d} d ${h} h` : `${d} d`}`;
 }
 

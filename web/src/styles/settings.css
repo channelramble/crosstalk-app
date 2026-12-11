@@ -234,11 +234,6 @@
 .settings-advanced[open] > summary {
   margin-bottom: 14px;
 }
-.settings-advanced .agent-setup {
-  padding: 0;
-  border: 0;
-  background: none;
-}
 .settings-facts {
   margin: 0;
   display: grid;

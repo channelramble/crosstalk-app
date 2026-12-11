@@ -256,3 +256,32 @@ test("a Mac's own Screen Sharing: signed in to as the Mac's account, and a login
     await request.put(`${HUB}/api/screen`, { headers, data: { password: null, agents: false, username: "" } });
   }
 });
+
+test("a slow machine's answer that comes after another machine was picked isn't shown for that one", async ({ page, token }) => {
+  onPhones();
+  // The Screen page asks the machine picked for its screen. One that is offline answers only when the request gives up,
+  // and that answer used to land on the page of whichever machine was picked by then: its error in place of that
+  // machine's own screen, with a Try again that asked the wrong one.
+  const { otherMachine, pong } = await import("./otherMachine");
+  await page.routeWebSocket("ws://127.0.0.1:5198/api/ws?**", pong);
+  await otherMachine(page, token, { port: 8493 });
+  let answer = () => {};
+  const late = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("http://127.0.0.1:8493/api/screen**", async (route) => {
+    await late;
+    await route.fulfill({ status: 502, headers: { "access-control-allow-origin": "http://127.0.0.1:5198" }, contentType: "application/json", body: JSON.stringify({ error: "Linux box can't be reached right now." }) });
+  });
+  await page.goto("/#/screen");
+  const looking = page.getByText("Looking for the screen…", { exact: true });
+  await expect(page.getByRole("heading", { name: "Screen", exact: true })).toBeVisible();
+  await expect(looking).toHaveCount(0);
+  const picker = page.getByRole("combobox", { name: "Machine", exact: true });
+  await picker.selectOption({ label: "Linux box" });
+  await expect(looking).toBeVisible();
+  // Back to the machine the app came from, which answers at once; then the offline one's answer comes.
+  await picker.selectOption({ index: 0 });
+  await expect(looking).toHaveCount(0);
+  answer();
+  await page.waitForTimeout(500);
+  await expect(page.getByText("Linux box can't be reached right now.")).toHaveCount(0);
+});

@@ -363,6 +363,8 @@ export class Engine {
   private idleCheck: ReturnType<typeof setInterval>;
   /** Replies waiting for a usage limit to reset, by turn id (the turns table holds them too: see checkWaits). */
   private waits = new Map<string, LimitWait>();
+  /** Agents going back to an earlier message (reviseMessage): their waits hold still until it's known whether they could. */
+  private rewinding = new Set<string>();
   /**
    * Turns carrying on after a limit, by turn id, until each ends: `why` "now" when the user asked (so the wait's budget
    * is untouched, limitWaitFor), `told` once the phone has heard it carried on (carriedThrough).
@@ -1412,11 +1414,11 @@ export class Engine {
     const member = room.chat.group ? null : this.store.listMembers(room.id)[0];
     // A rewind this agent can't do is refused before anything changes, so it doesn't end a limit wait.
     if (member && seq <= this.store.getLastSeen(member.id).seq && !this.getDriver(room, member).rewind) throw new HttpError(400, "This agent can't go back to an earlier message");
-    // Only the waits this takes back end here: one whose reply was answering this message (or a later one), or whose
-    // agent goes back past it. In a group chat, another agent's wait carries on — a typo fixed in a message to @bob
-    // mustn't drop @alice's.
-    this.cancelWaits(room.id, this.waitsRewoundBy(room.id, seq), "rewind");
-    if (room.chat.group) return this.reviseGroupMessage(room, m, text, by);
+    // Only the waits this takes back end, once it's sure to happen: one whose reply was answering this message (or a
+    // later one), or whose agent goes back past it. In a group chat, another agent's wait carries on — a typo fixed in a
+    // message to @bob mustn't drop @alice's. One that's refused (the agent is working, or can't go back) ends none.
+    const waits = this.waitsRewoundBy(room.id, seq);
+    if (room.chat.group) return this.reviseGroupMessage(room, m, text, by, waits);
     if (!member) throw new HttpError(400, "This chat has no agent");
     const clean = text === null ? null : text.trim();
     if (clean === "") throw new HttpError(400, "Write something, or unsend the message instead");
@@ -1424,6 +1426,7 @@ export class Engine {
     const running = [...this.running.values()].find((x) => x.turn.roomId === room.id);
 
     if (seq > seen.seq) {
+      this.cancelWaits(room.id, waits, "rewind");
       // Not read yet: it's still waiting for the agent's next turn, or its reply failed before the agent got it.
       if (clean !== null) {
         this.store.updateMessage(messageId, { text: clean });
@@ -1456,6 +1459,7 @@ export class Engine {
 
     if (running) throw new HttpError(409, "The agent is working. Stop it first, then edit or unsend this message.");
     let forgotten: string[] = [];
+    this.rewinding.add(member.id);
     try {
       forgotten = await this.getDriver(room, member).rewind!(messageId);
     } catch (e) {
@@ -1464,7 +1468,10 @@ export class Engine {
       if (Object.keys(this.store.getMemberSession(member.id)).length > 0) {
         throw new HttpError(409, `${e instanceof Error ? e.message : String(e)} Start fresh to unsend it: the agent starts over without what it remembers, and the messages here stay.`, "rewind_failed");
       }
+    } finally {
+      this.rewinding.delete(member.id);
     }
+    this.cancelWaits(room.id, waits, "rewind");
     // The turn that brought a duplicated chat's agent the copied conversation was taken back: the next one brings it.
     const s = this.store.getMemberSession(member.id);
     if (Array.isArray(s.handoffWith) && [messageId, ...forgotten].some((id) => (s.handoffWith as string[]).includes(id))) {
@@ -1489,7 +1496,7 @@ export class Engine {
    * agent, never further (the turn that brought it to one agent often brought messages for the others too). What an
    * agent forgot from before the message it reads again on its next turn.
    */
-  private async reviseGroupMessage(room: Room, m: Message, text: string | null, by: string): Promise<{ removed: string[]; sent: Message | null }> {
+  private async reviseGroupMessage(room: Room, m: Message, text: string | null, by: string, waits: string[]): Promise<{ removed: string[]; sent: Message | null }> {
     const members = this.store.listMembers(room.id);
     if (!members.length) throw new HttpError(400, "This chat has no agents");
     const clean = text === null ? null : text.trim();
@@ -1498,6 +1505,7 @@ export class Engine {
     const readers = members.filter((x) => this.store.getLastSeen(x.id).seq >= seq);
 
     if (!readers.length) {
+      this.cancelWaits(room.id, waits, "rewind");
       // Nobody has read it: it's still waiting for its agents, or their replies failed before they got it.
       if (clean !== null) {
         const mentions = this.resolveMentions(clean, members, null, true, room.leadMemberId);
@@ -1540,25 +1548,32 @@ export class Engine {
       if (typeof refsOf(x)?.[m.id] !== "string") throw new HttpError(409, `@${x.handle} can't go back to before this message: it read it before this chat could go back. Start @${x.handle} fresh in the chat's settings, then try again.`);
     }
     const rewound = new Set<string>();
-    for (const x of going) {
-      let forgotten: string[];
-      try {
-        forgotten = await this.getDriver(room, x).rewind!(m.id);
-      } catch (e) {
-        // Agents that went back already did: the chat goes back with them, and says which one couldn't.
-        // The way out is a fresh session: then it has nothing to forget, and the message can go (the app offers it).
-        if (!rewound.size) throw new HttpError(409, `@${x.handle} couldn't go back: ${e instanceof Error ? e.message : String(e)} Start fresh to unsend it: the agent starts over without what it remembers, and the messages here stay.`, "rewind_failed");
-        this.systemMessage(room.id, `@${x.handle} couldn't go back to before your message, so it still remembers it.`);
-        continue;
+    // The waits it takes back hold still while the agents go back: if the first can't, nothing changes, and they carry on.
+    for (const id of waits) this.rewinding.add(id);
+    try {
+      for (const x of going) {
+        let forgotten: string[];
+        try {
+          forgotten = await this.getDriver(room, x).rewind!(m.id);
+        } catch (e) {
+          // Agents that went back already did: the chat goes back with them, and says which one couldn't.
+          // The way out is a fresh session: then it has nothing to forget, and the message can go (the app offers it).
+          if (!rewound.size) throw new HttpError(409, `@${x.handle} couldn't go back: ${e instanceof Error ? e.message : String(e)} Start fresh to unsend it: the agent starts over without what it remembers, and the messages here stay.`, "rewind_failed");
+          this.systemMessage(room.id, `@${x.handle} couldn't go back to before your message, so it still remembers it.`);
+          continue;
+        }
+        rewound.add(x.id);
+        // The turn that brought a duplicated chat's agent the copied conversation was taken back: the next one brings it.
+        const s = this.store.getMemberSession(x.id);
+        if (Array.isArray(s.handoffWith) && [m.id, ...forgotten].some((id) => (s.handoffWith as string[]).includes(id))) {
+          const { handoffWith: _sent, ...rest } = s;
+          this.store.setMemberSession(x.id, rest);
+        }
       }
-      rewound.add(x.id);
-      // The turn that brought a duplicated chat's agent the copied conversation was taken back: the next one brings it.
-      const s = this.store.getMemberSession(x.id);
-      if (Array.isArray(s.handoffWith) && [m.id, ...forgotten].some((id) => (s.handoffWith as string[]).includes(id))) {
-        const { handoffWith: _sent, ...rest } = s;
-        this.store.setMemberSession(x.id, rest);
-      }
+    } finally {
+      for (const id of waits) this.rewinding.delete(id);
     }
+    this.cancelWaits(room.id, waits, "rewind");
     // The chat goes back to just before the message. What an agent forgot from before it (the rest of what its turn
     // brought: other agents' replies, messages for them) stays: it reads that again on its next turn.
     const removed = this.store.deleteMessagesFrom(room.id, seq);
@@ -3201,11 +3216,16 @@ export class Engine {
     let ok: boolean | undefined;
     return () => {
       if (ok !== undefined) return ok;
-      const norm = `${from.id}:${text.toLowerCase().replace(/\s+/g, " ").trim()}`;
+      // A hash of the reply, not the reply: every chain's replies would otherwise stay in memory for as long as the hub runs.
+      const norm = `${from.id}:${Bun.hash(text.toLowerCase().replace(/\s+/g, " ").trim()).toString(36)}`;
       const seen = this.chainReplies.get(turn.chainId) ?? new Set<string>();
       ok = !seen.has(norm);
-      if (ok) this.chainReplies.set(turn.chainId, seen.add(norm));
-      else this.systemMessage(roomId, `Stopped a loop: @${from.handle} repeated the same reply. Reply to continue.`);
+      if (ok) {
+        // The chains handing off lately only: a loop repeats within minutes, not after hundreds of other chains.
+        this.chainReplies.delete(turn.chainId);
+        this.chainReplies.set(turn.chainId, seen.add(norm));
+        if (this.chainReplies.size > 500) this.chainReplies.delete(this.chainReplies.keys().next().value!);
+      } else this.systemMessage(roomId, `Stopped a loop: @${from.handle} repeated the same reply. Reply to continue.`);
       return ok;
     };
   }
@@ -3441,7 +3461,7 @@ export class Engine {
         this.waits.delete(id);
         continue;
       }
-      if (wait.runAt <= now) due.push({ turn, wait });
+      if (wait.runAt <= now && !this.rewinding.has(turn.memberId)) due.push({ turn, wait });
     }
     due.sort((a, b) => a.wait.since - b.wait.since || a.turn.createdAt - b.turn.createdAt);
     const started = new Map<string, number>();

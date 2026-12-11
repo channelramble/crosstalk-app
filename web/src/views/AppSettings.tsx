@@ -2,7 +2,7 @@ import { foldKnown, foldParts, setFoldParts } from "../viewport";
 import { navAtBottom, setNavAtBottom } from "../navPlace";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Monitor, Plus, SquareTerminal } from "lucide-react";
-import { CHAT_PROVIDERS, EFFORT_LABELS, IDLE_SIGN_OUT_DAYS, PROVIDER_INFO, idleSignOutDays, permissionInfo, type ChatProvider, type Device, type HubSettings, type ModelOption, type RoomDefaults, type ScreenStatus } from "@crosstalk/shared";
+import { CHAT_PROVIDERS, IDLE_SIGN_OUT_DAYS, PROVIDER_INFO, idleSignOutDays, type ChatProvider, type Device, type HubSettings, type RoomDefaults, type ScreenStatus } from "@crosstalk/shared";
 import { api, ApiError } from "../api";
 import { accountKey } from "../accounts";
 import { canNavigate, keepSettingsPage, settingsStartPage, takeSettingsTarget, useNavigationGuard, watchSettingsTarget } from "../navigation";
@@ -38,6 +38,7 @@ import { TemplatesSection } from "./TemplatesSection";
 import { ThemeSection } from "./ThemeSection";
 import { SettingsIndex } from "./SettingsIndex";
 import { NameDialog } from "./SmallDialogs";
+import { choiceWords } from "../chatSettings";
 import { UsageMeters } from "./UsagePage";
 
 /** The addresses that draw Settings. */
@@ -874,13 +875,8 @@ function useChoiceWords(provider: ChatProvider, c: AgentChoice | null, opts: { p
   return c ? choiceWords(provider, c, catalog?.models ?? [], { ...opts, account }) : null;
 }
 
-export function choiceWords(provider: ChatProvider, c: Pick<AgentChoice, "model" | "effort" | "permissionMode">, models: ModelOption[], opts: { account?: string | null; permissions?: boolean; effortWord?: boolean } = {}): string {
-  const name = PROVIDER_INFO[provider].name;
-  const def = models.find((m) => m.isDefault);
-  const model = c.model ? models.find((m) => m.id === c.model)?.label ?? c.model : `${name}'s default model${def ? ` (${def.label})` : ""}`;
-  const effort = c.effort ? `${EFFORT_LABELS[c.effort] ?? c.effort}${opts.effortWord ? " effort" : ""}` : null;
-  return [opts.account, model, effort, opts.permissions ? permissionInfo(provider, c.permissionMode).short : null].filter(Boolean).join(" · ");
-}
+// Where it was before it moved to chatSettings.ts, for what imports it from here.
+export { choiceWords };
 
 /** Agents reaching the user's other chats, here and on linked machines (the machine's setting agentsAcrossChats). */
 function CrossChatCard() {

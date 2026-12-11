@@ -322,6 +322,8 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
   const textRefresh = new Map<string, ReturnType<typeof setTimeout>>();
   /** Step changes that came while their room's history loaded (applied on top once it's in), by step id. */
   const pendingSteps = new Map<string, StepDelta[]>();
+  /** Messages taken back while their room's history loaded, by room: a history answered before that doesn't bring them back. */
+  const goneWhileLoading = new Map<string, Set<string>>();
   /** Steps being fetched whole, with the changes that came meanwhile. */
   const stepFetches = new Map<string, { meanwhile: StepDelta[]; done: Promise<void> }>();
   const clearTextRecovery = () => {
@@ -488,12 +490,15 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
           });
           break;
         case "messages.removed":
+          for (const id of e.ids) goneWhileLoading.get(e.roomId)?.add(id);
           set((s) => {
             const rd = s.roomData[e.roomId];
             if (!rd) return s;
             const gone = new Set(e.ids);
             return { roomData: { ...s.roomData, [e.roomId]: { ...rd, messages: rd.messages.filter((m) => !gone.has(m.id)) } } };
           });
+          // A message unsent or rewound away took its bookmark with it (no bookmark event says so).
+          if (e.ids.some((id) => get().bookmarked?.[id] !== undefined)) set((s) => ({ bookmarked: e.ids.reduce<Record<string, number> | null>((b, id) => withBookmark(b, id, null), s.bookmarked) }));
           break;
         case "turns.removed":
           set((s) => {
@@ -746,7 +751,10 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
         clearTimeout(slowSync);
         slowSync = setTimeout(() => { if (current()) set({ syncing: true, syncSlow: true }); }, SLOW_SYNC_MS);
         try {
-          const snap = await call<StateSnapshot>("GET", "/api/state");
+          // The hub's shells come apart from its state. A hub that restarted ended every shell without a word (its
+          // socket was closing too), and one opened from another device before this one connected was never heard of.
+          // Not having them keeps what's known: they're only for the terminal screens.
+          const [snap, ptys] = await Promise.all([call<StateSnapshot>("GET", "/api/state"), call<PtyInfo[]>("GET", "/api/pty").catch(() => null)]);
           if (!current()) return;
           accountsRequest++;
           historyRequests.clear();
@@ -762,6 +770,8 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
             signIns: snap.signIns ? signInsShown(snap.signIns) : null,
             signInSessions: Object.fromEntries((snap.signInSessions ?? []).map((x) => [x.id, x])),
             bookmarked: snap.bookmarked ?? null,
+            // A shell this device knew of that the hub no longer has has ended.
+            ptys: Array.isArray(ptys) ? { ...Object.fromEntries(Object.entries(s.ptys).map(([id, p]) => [id, p.alive ? { ...p, alive: false } : p])), ...byId(ptys) } : s.ptys,
             // For the chat list (chatList.ts): an older hub says neither, and what events have told stays. A hub that
             // does lists every agent with a helper at work, so a list of running ones it leaves out is out of date
             // (that chat's own history brings its finished ones back when it's next opened).
@@ -785,7 +795,7 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
             syncError: null,
           }));
           // Snapshot fetches must not undo newer live state or resurrect a deleted member/room.
-          for (const e of events) if (["hub", "room", "room.deleted", "member", "member.deleted", "approval", "usage", "provider", "account", "account.deleted", "roomActivity", "macDialogs", "templates", "signin.needs", "signin.session", "bookmark", "tasks"].includes(e.t)) apply(e, true);
+          for (const e of events) if (["hub", "room", "room.deleted", "member", "member.deleted", "approval", "usage", "provider", "account", "account.deleted", "roomActivity", "macDialogs", "templates", "signin.needs", "signin.session", "bookmark", "tasks", "pty"].includes(e.t)) apply(e, true);
           // Replies that started or ended meanwhile (only since when they run: the open chat's turns load again below).
           set((s) => ({ replyStarts: events.reduce((starts, e) => (e.t === "turn" ? replyStartsAfter(starts, e.turn) : starts), s.replyStarts) }));
           snapshotEvents = null;
@@ -831,6 +841,8 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
         // A chat that couldn't load keeps saying so while it's tried again (`error` goes once it loads): its Retry stays
         // where it is, and so does the keyboard's place on it (WorkingPanel ChatStatus).
         set((s) => ({ roomData: { ...s.roomData, [roomId]: { ...cur, loading: true } } }));
+        const gone = new Set<string>();
+        goneWhileLoading.set(roomId, gone);
         try {
           const before = older ? (cur.messages[0] as Message & { seq?: number })?.seq : undefined;
           const res = await call<{
@@ -867,7 +879,7 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
             const latest = s.roomData[roomId] ?? emptyRoom();
             const liveMessages = byId(latest.messages);
             const originalMessages = byId(cur.messages);
-            const messages = new Map(res.messages.map((m) => [m.id, withPendingText(newerMessage(m, liveMessages[m.id]))]));
+            const messages = new Map(res.messages.filter((m) => !gone.has(m.id)).map((m) => [m.id, withPendingText(newerMessage(m, liveMessages[m.id]))]));
             for (const m of latest.messages) if (older || originalMessages[m.id] !== m) {
               if (!messages.has(m.id)) messages.set(m.id, m);
             }
@@ -908,6 +920,7 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
           const error = e instanceof Error ? e.message : String(e);
           set((s) => ({ roomData: { ...s.roomData, [roomId]: { ...(s.roomData[roomId] ?? cur), loading: false, error } } }));
         } finally {
+          if (goneWhileLoading.get(roomId) === gone) goneWhileLoading.delete(roomId);
           if (valid()) historyRequests.delete(roomId);
         }
       },

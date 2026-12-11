@@ -78,3 +78,29 @@ test("a message bookmarked in its chat is on the Bookmarks screen, opens its cha
     rmSync(folder, { recursive: true, force: true });
   }
 });
+
+test("a bookmark whose chat is deleted on another device leaves the open Bookmarks screen", async ({ page, request, token }) => {
+  onPhones();
+  // The screen lists what each machine said when it was asked, and asks again only when that machine's bookmarks change.
+  // A chat deleted elsewhere takes its bookmarks with it on the hub, but no bookmark event says so: the card stayed,
+  // opened a chat that isn't there, and its Remove only said the message was gone.
+  const headers = { authorization: `Bearer ${token}` };
+  const tag = Math.random().toString(36).slice(2, 6);
+  const folder = mkdtempSync(join(tmpdir(), "ct-bookmarks-"));
+  const room: Room = await (await request.post(`${HUB}/api/chats`, { headers, data: { provider: "codex", name: `Short-lived ${tag}`, cwd: folder } })).json();
+  try {
+    rmSync(folder, { recursive: true, force: true });
+    const words = `Kept from a chat about to go ${tag}`;
+    const sent = (await (await request.post(`${HUB}/api/rooms/${room.id}/messages`, { headers, data: { text: words } })).json()) as { id: string };
+    expect((await request.put(`${HUB}/api/messages/${sent.id}/bookmark`, { headers, data: { bookmarked: true } })).ok()).toBe(true);
+
+    await page.goto("/#/bookmarks");
+    const card = page.getByRole("list", { name: "Bookmarks", exact: true }).getByRole("listitem").filter({ hasText: words });
+    await expect(card).toBeVisible();
+    expect((await request.delete(`${HUB}/api/rooms/${room.id}`, { headers })).ok()).toBe(true);
+    await expect(card).toHaveCount(0);
+  } finally {
+    await request.delete(`${HUB}/api/rooms/${room.id}`, { headers });
+    rmSync(folder, { recursive: true, force: true });
+  }
+});

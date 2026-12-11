@@ -201,7 +201,11 @@ export function limitRefusal(text: string | null | undefined): boolean {
 
 /** The dollars typed for a limit ("50", "$1,200.50", " 75 "), as a positive amount in whole cents; null when it isn't one. */
 export function parseLimit(text: string): number | null {
-  const t = text.replace(/[\s$,]/g, "");
+  const typed = text.replace(/[\s$]/g, "");
+  // A comma with only one or two digits after it, at the end, is a decimal comma ("12,50" on a phone set to German,
+  // whose number keys offer a comma): read as thousands it would make the limit a hundred times what was meant. Any
+  // other comma groups thousands ("1,200").
+  const t = /^[\d.]*,\d{1,2}$/.test(typed) ? typed.replace(/\./g, "").replace(",", ".") : typed.replace(/,/g, "");
   if (!/^(\d+\.?\d*|\.\d+)$/.test(t)) return null;
   const cents = Math.round(Number(t) * 100);
   return Number.isFinite(cents) && cents > 0 ? cents / 100 : null;

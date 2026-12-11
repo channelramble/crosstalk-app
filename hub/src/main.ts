@@ -58,8 +58,21 @@ async function serve() {
     clearInterval(sweep);
     stopModelWatch();
     server.stop(true);
-    await app.shutdown();
-    process.exit(0);
+    // Whatever happens while shutting down, the process ends: a shutdown that threw or hung would leave a hub that no
+    // longer answers and never exits, so launchd or systemd would never start it again (after an update's restart,
+    // nothing else would). 20 seconds is far more than stopping the agents takes.
+    const deadline = setTimeout(() => {
+      log.warn("shutting down took more than 20 seconds: exiting anyway");
+      process.exit(0);
+    }, 20_000);
+    try {
+      await app.shutdown();
+    } catch (e) {
+      log.warn(`shutting down: ${e instanceof Error ? e.message : e}`);
+    } finally {
+      clearTimeout(deadline);
+      process.exit(0);
+    }
   };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);

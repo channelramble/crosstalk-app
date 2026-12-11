@@ -27,7 +27,8 @@ export function ChatTitle({ room, badge }: { room: Room; badge?: ReactNode }) {
   useEffect(() => setSent(null), [room.name]);
   const close = (save: boolean, refocus = false) => {
     if (atOpen === null) return;
-    const said = nameEdit(typed, atOpen, room.name);
+    // Against the name it's about to have: renamed back before the machine has said so, the old name is a change again.
+    const said = nameEdit(typed, atOpen, sent ?? room.name);
     setAtOpen(null);
     // Back on the name, for a keyboard: the box it was in is gone.
     if (refocus) requestAnimationFrame(() => button.current?.focus());

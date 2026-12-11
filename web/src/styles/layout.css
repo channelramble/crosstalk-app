@@ -199,6 +199,37 @@
 .chat-controls.narrow .ctl-member {
   max-width: none;
 }
+/*
+ * The keyboard up and little room above it (viewport.ts `cramped`: a folded phone's cover screen, a phone held sideways,
+ * a big text size): what's above the message box (a status line, who will answer, a request waiting) and the screen's
+ * bar left the box itself under the keyboard. So the chat's bar steps aside while the box is typed in, as it does with
+ * Navigation at the bottom (not while it's the bar being typed in: a chat's name is changed there), who will answer
+ * takes one line, and what's above the box stands closer to it. All of it is back when the keyboard goes.
+ */
+:root.cramped .app.mobile .main:has(.composer-wrap) > .topbar:not(:focus-within) {
+  display: none;
+}
+:root.cramped .app.mobile .main:has(.composer-wrap):not(:has(> .topbar:focus-within)) {
+  padding-top: var(--safe-top);
+}
+:root.cramped .group-answers > span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:root.cramped .composer-wrap {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+:root.cramped .main:has(.composer-wrap) .messages {
+  padding-top: 6px;
+  padding-bottom: 4px;
+}
+:root.cramped .composer-wrap :is(.composer-approvals, .chat-status) {
+  margin-bottom: 4px;
+}
+
 /* ------------------------------------------------------------ words that must wrap */
 
 /* A long path or address in a help line wraps inside its sheet instead of running out of it. */

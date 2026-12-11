@@ -74,7 +74,8 @@ export function buildRoutes(app: App): Route[] {
       // A chat that continues a conversation from the agent's own app brings in what was said there since. Not waited
       // for (reading a Codex thread can take seconds): what it brings in goes out as live messages.
       if (room.chat && !before) void app.chats.sync(room.id).catch((e) => log.debug(`sync ${room.name}: ${e instanceof Error ? e.message : e}`));
-      const limit = Number(url.searchParams.get("limit") || 80);
+      // Nothing readable (or 0) is the usual 80; listMessages keeps any other number between 1 and 500.
+      const limit = Math.max(1, Math.min(500, Math.floor(Number(url.searchParams.get("limit")) || 80)));
       const messages = app.store.listMessages(params.id, { beforeSeq: before, limit });
       const turnIds = [...new Set(messages.map((m) => m.turnId).filter(Boolean) as string[])];
       const turns = app.store.listTurns(params.id, 400).filter((t) => turnIds.includes(t.id) || t.status === "queued" || t.status === "running");
@@ -276,6 +277,9 @@ export function buildRoutes(app: App): Route[] {
       const b = await body();
       if (typeof b.text !== "string") throw new HttpError(400, "Send the new text");
       if (app.store.getMessage(params.id)?.via) throw new HttpError(400, "Messages from other chats can't be edited");
+      // An edit holds no more than a message sent: refused before anything is changed or taken back.
+      const edited = b.text.trim().length;
+      if (edited > MESSAGE_MAX) throw new HttpError(413, messageTooLongWords(edited));
       if (b.ifUnread === true) stillUnread(app, params.id);
       return app.reviseMessage(params.id, b.text, device.name);
     }),
@@ -628,6 +632,9 @@ export function startServer(app: App) {
     hostname: app.config.host,
     idleTimeout: 120,
     maxRequestBodySize: Number.MAX_SAFE_INTEGER, // no upload size limit; uploads.ts guards free disk space instead
+    // Bun's development mode answers an error that gets past the handler with a page of the hub's own source, stack and
+    // folders; this hub's port is reachable by others, so such an error gets the plain 500 instead.
+    development: false,
     async fetch(req, srv) {
       const url = new URL(req.url);
       const ip = srv.requestIP(req)?.address ?? null;
@@ -794,14 +801,14 @@ export function startServer(app: App) {
             if (device.scope === "peer" && !r.peer) return json({ error: "This came from a linked machine's agents, which can't use this.", code: "peer_scope" }, 403, cors);
             trusted = device.scope !== "peer";
             const params: Record<string, string> = {};
-            r.keys.forEach((k, i) => (params[k] = decodeURIComponent(m[i + 1])));
+            r.keys.forEach((k, i) => (params[k] = decodeAddress(m[i + 1])));
             const out = await r.handler({
               req,
               url,
               params,
               device,
               // Uploads stream to disk from `req` themselves; everything else is JSON of a bounded size.
-              body: () => readJson(req, url.pathname === "/api/chats/duplicate" ? COPY_BODY : JSON_BODY),
+              body: () => readJson(req, url.pathname === "/api/chats/duplicate" ? COPY_BODY : JSON_BODY).then(objectBody),
             });
             if (out instanceof Response) {
               for (const [key, value] of Object.entries(cors)) out.headers.set(key, value);
@@ -816,7 +823,9 @@ export function startServer(app: App) {
           return json({ error: "not found" }, 404, cors);
         }
 
-        return serveStatic(webDir, url.pathname, req.headers.get("accept-encoding"));
+        // Awaited here, so anything it throws is answered by the catch below and not by the runtime's own error page
+        // (which shows the hub's code and folders to whoever asked).
+        return await serveStatic(webDir, url.pathname, req.headers.get("accept-encoding"));
       } catch (e) {
         if (e instanceof HttpError) return json({ error: e.message, ...(e.code ? { code: e.code } : {}) }, e.status, cors);
         // Words this hub's own code wrote for the person ("Stop the agent first."), to the person's own device.
@@ -1083,6 +1092,24 @@ const JSON_BODY = Math.max(4 * 1024 * 1024, MESSAGE_MAX * 8);
 const COPY_BODY = 32 * 1024 * 1024;
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
+/**
+ * A signed-in device's JSON body: an object, or nothing (`{}`). Anything else (null, a number, a list) is refused here,
+ * so no route reads a field of it and fails with a 500.
+ */
+function objectBody(v: unknown): Record<string, unknown> {
+  if (v && typeof v === "object" && !Array.isArray(v)) return v as Record<string, unknown>;
+  throw new HttpError(400, "That request wasn't readable (it should be a JSON object).", "bad_json");
+}
+
+/** A part of an address with its %-escapes undone; one that can't be ("%E0%A4%A") is the caller's mistake: a 400. */
+function decodeAddress(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    throw new HttpError(400, "That address isn't a valid one.", "bad_address");
+  }
+}
+
 /** Words this hub's own code wrote for the person (a plain Error thrown on purpose), not an error from underneath it. */
 function ownWords(e: unknown): e is Error {
   return e instanceof Error && e.constructor === Error && !!e.message && !("code" in e) && !("errno" in e) && !("syscall" in e);
@@ -1121,7 +1148,7 @@ const SECURITY_HEADERS = {
 };
 
 async function serveStatic(webDir: string | null, pathname: string, acceptEncoding: string | null = null): Promise<Response> {
-  const clean = normalize(decodeURIComponent(pathname)).replace(/^(\.\.[/\\])+/, "");
+  const clean = normalize(decodeAddress(pathname)).replace(/^(\.\.[/\\])+/, "");
   const rel = clean === "/" ? "/index.html" : clean;
   const type = (p: string) => MIME[extname(p)] ?? "application/octet-stream";
   const cache = (p: string) => (p.includes("/assets/") ? "public, max-age=31536000, immutable" : "no-cache");

@@ -124,6 +124,17 @@ test("search finds pages and sections by title and keyword, titles first", () =>
   const hits = searchSettings("model");
   expect(hits.find((h) => h.section === "local-models")?.where).toBe("Your own models");
   expect(new Set(hits.map((h) => `${h.page}/${h.section}`)).size).toBe(hits.length);
+  // A switch or a button is found by the words on it: what someone remembers of a setting is its name.
+  const named: Record<string, string> = {
+    "Free memory by itself": "memory",
+    "Sign out devices that go quiet": "devices",
+    "Reduce see-through effects": "appearance",
+    "Let agents use this screen": "screen",
+    "Look up prices online": "costs",
+    "AI image editor": "image-editor",
+    "Clear caches now": "storage",
+  };
+  for (const [words, section] of Object.entries(named)) expect(found(words), words).toContain(section);
   // A switch that's gone isn't offered, nor a section that was taken out.
   expect(found("keep going")).toEqual([]);
   expect(found("model pool")).toEqual([]);

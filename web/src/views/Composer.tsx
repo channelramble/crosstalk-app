@@ -94,6 +94,28 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
     pendingFolders.current = d.folders;
     if (d.files !== files) setFiles(d.files);
     if (d.folders !== folders) setFolders(d.folders);
+    // A message this chat's box began sending is still on its way (the chat was left and opened again meanwhile): this
+    // box says so and Send waits, so the same words and files can't go twice. Once it's over, the box shows what's left:
+    // nothing if it went, the words and attachments to try again with if it didn't.
+    const inFlight = d.sending;
+    if (inFlight) {
+      sendingNow.current = true;
+      setSending(true);
+      void inFlight.done.then((went) => {
+        if (!mounted.current) return;
+        sendingNow.current = false;
+        setSending(false);
+        pending.current = d.files;
+        pendingFolders.current = d.folders;
+        setFiles(d.files);
+        setFolders(d.folders);
+        if (!went) return;
+        if (textNow.current.trim() === inFlight.text) {
+          setText("");
+          textNow.current = "";
+        } else saveDraft(textNow.current); // typed here meanwhile: the send cleared the saved draft
+      });
+    }
     return () => {
       mounted.current = false;
       // Nothing is cancelled here: an upload outlives a look at another chat. Only an empty desk is let go.
@@ -383,6 +405,11 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
     // Keep the saved draft until delivery succeeds, including when navigating away mid-upload.
     setPop(null);
     let sent = false;
+    // On the chat's desk, so a box drawn again before this is over (the chat left and opened again) knows it's going.
+    const desk = deskRef.current;
+    let over!: (went: boolean) => void;
+    const flight = { text: t, done: new Promise<boolean>((done) => (over = done)) };
+    if (desk) desk.sending = flight;
     try {
       const items = [...pending.current.map((f) => f.id), ...pendingFolders.current.map((f) => f.id)];
       const failed = items.filter((id) => jobs.get(id)?.phase === "error");
@@ -429,6 +456,14 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
       sendingNow.current = false;
       setSending(false);
       setSendStatus("");
+      if (desk?.sending === flight) desk.sending = null;
+      over(sent);
+      // Sent after its box was gone: the update banner stops counting what went, and with no box for this chat on
+      // screen, its empty desk is let go.
+      if (!mounted.current) {
+        if (desk && !desk.notify) dropEmptyDesk(room.id);
+        useStore.setState({ pendingAttachments: waitingAttachments() });
+      }
       if (!enterAddsLine) ta.current?.focus();
       if (sent) {
         // If the browser re-inserted exactly what was just sent (a late autocorrect commit), clear it again.

@@ -314,6 +314,9 @@ export class Store {
 
   constructor(path: string) {
     this.db = new Database(path, { create: true, strict: true });
+    // Another program may be writing to this file at the same moment (`crosstalk-hub pair` beside the running hub):
+    // a write waits up to a few seconds for the other one's to end, instead of failing at once with "database is locked".
+    this.db.exec("PRAGMA busy_timeout = 5000");
     this.db.exec(SCHEMA);
     this.migrate();
   }
@@ -721,7 +724,9 @@ export class Store {
     return r?.s ?? 0;
   }
   listMessages(roomId: string, opts: { beforeSeq?: number; limit?: number } = {}): (Message & { seq: number })[] {
-    const limit = Math.min(opts.limit ?? 100, 500);
+    // Whole, and between 1 and 500: SQLite reads a negative LIMIT as none at all (the whole chat), and refuses NaN.
+    const asked = opts.limit ?? 100;
+    const limit = Number.isNaN(asked) ? 100 : Math.max(1, Math.min(Math.floor(asked), 500));
     const rows = opts.beforeSeq
       ? this.db
           .query("SELECT * FROM messages WHERE room_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?")

@@ -89,6 +89,11 @@ test("each page's line says its state when the app knows it, else what's in it",
   expect(pageLine("device", facts())).toBe("Text size 100%");
   expect(pageLine("machines", facts({ machines: ["Mac mini", "Linux box"], storage: { total: 500 * 1024 ** 3, free: 212.4 * 1024 ** 3, reserve: 0, low: false } }))).toBe("Mac mini and Linux box · 212 GB free");
   expect(pageLine("machines", facts({ machines: ["A", "B", "C"] }))).toBe("3 machines");
+  // A nearly full disk is when this line matters: never "0 GB free" while some is left.
+  const left = (free: number) => pageLine("machines", facts({ storage: { total: 500 * 1024 ** 3, free, reserve: 2 * 1024 ** 3, low: true } }));
+  expect(left(400 * 1024 ** 2)).toBe("Mac mini · 400 MB free");
+  expect(left(1.44 * 1024 ** 3)).toBe("Mac mini · 1.4 GB free");
+  expect(left(12.6 * 1024 ** 3)).toBe("Mac mini · 13 GB free");
   expect(pageLine("models", facts())).toBe("Models that run on your machines, and the image editor");
   expect(pageLine("models", facts({ imageEditor: { installed: true, state: "off" } }))).toBe("Image editor off");
   expect(pageLine("models", facts({ imageEditor: { installed: false, state: "off" } }))).toBe("Models that run on your machines, and the image editor");

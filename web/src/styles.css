@@ -2761,6 +2761,10 @@ a {
   padding-bottom: var(--safe-bottom);
   box-shadow: 8px 0 40px rgba(0, 0, 0, 0.6);
 }
+/* It takes the focus as it opens (App.tsx), so a keyboard and a reader start in it; no ring around the whole list. */
+.chat-sidebar.drawer:focus {
+  outline: none;
+}
 .drawer-scrim {
   position: fixed;
   inset: 0;

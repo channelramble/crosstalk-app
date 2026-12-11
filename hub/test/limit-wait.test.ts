@@ -21,7 +21,7 @@ import { join } from "node:path";
 const START = Date.UTC(2026, 9, 28, 12, 0, 0);
 const MIN = 60_000;
 
-function setup(opts: { carryOn?: boolean } = {}) {
+function setup(opts: { carryOn?: boolean; rewind?: (messageId: string) => Promise<string[]>; contexts?: DriverContext[] } = {}) {
   const store = new Store(":memory:");
   const bus = new Bus();
   const events: ServerEvent[] = [];
@@ -35,6 +35,7 @@ function setup(opts: { carryOn?: boolean } = {}) {
     store,
     bus,
     createDriver: (ctx: DriverContext): AgentDriver => {
+      opts.contexts?.push(ctx);
       const inner = new MockDriver(ctx);
       return {
         provider: ctx.member.provider,
@@ -44,7 +45,7 @@ function setup(opts: { carryOn?: boolean } = {}) {
           if (input.messageIds?.length) sink.saveSession({ msgRefs: Object.fromEntries(input.messageIds.map((id) => [id, input.turnId])) });
           return inner.runTurn(input, sink);
         },
-        rewind: async (messageId: string) => [messageId],
+        rewind: opts.rewind ?? (async (messageId: string) => [messageId]),
         interrupt: () => inner.interrupt(),
         dispose: () => inner.dispose(),
       };
@@ -659,6 +660,35 @@ describe("a rewind only ends the waits it takes back", () => {
       expect(h.engine.limitWaiting(room.id)).toBe(null);
       expect(h.store.getMember(member.id)!.wait ?? null).toBe(null);
       await h.idle();
+    } finally {
+      await h.done();
+    }
+  });
+});
+
+describe("a rewind that can't be done leaves the wait as it was", () => {
+  test("taking back a message from before the one it waits on, when the agent can't go back past it, keeps the wait", async () => {
+    // Its conversation was summarized since, as Claude Code's can be: it can't go back to before the message.
+    const contexts: DriverContext[] = [];
+    const h = setup({ rewind: async () => Promise.reject(new Error("It can't go back to before that message.")), contexts });
+    try {
+      const room = h.chat();
+      const member = h.add(room, "tester");
+      const first = await h.say(room, "set up the project");
+      // Then the account runs out: the next reply waits for the reset.
+      contexts[0].member.config = { ...contexts[0].member.config, limit: { label: "5-hour", resetsAt: START + 60 * MIN, times: 2 } };
+      await h.say(room, "now build it");
+      const waiting = h.engine.limitWaiting(room.id)!;
+      expect(waiting).not.toBe(null);
+      const refused = await h.engine.reviseMessage(first.id, null, "Phone").then(() => null, (e) => e);
+      expect(refused).toMatchObject({ status: 409, code: "rewind_failed" });
+      // Nothing changed, so the reply still carries on by itself once the limit resets.
+      expect(h.engine.limitWaiting(room.id)?.id).toBe(waiting.id);
+      expect(h.store.getMember(member.id)!.status).toBe("waiting");
+      h.clock.now = waiting.wait.runAt;
+      h.engine.checkWaits();
+      await h.idle();
+      expect(h.turns(room).filter((t) => t.status === "done")).toHaveLength(2);
     } finally {
       await h.done();
     }
