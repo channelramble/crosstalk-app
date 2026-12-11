@@ -12,6 +12,8 @@ for (const key of Object.keys(process.env)) if (key.startsWith("CROSSTALK_")) de
 // listens on port 9, so a request fails at once).
 // Some tests stand this hub in for another machine: the dev server's page then calls it directly, on its own port.
 process.env.CROSSTALK_DEV_ORIGINS = "http://127.0.0.1:5198";
+// Plenty of free space, whatever this machine has: a "storage is low" line would change what every screen draws.
+process.env.CROSSTALK_TEST_FREE_GB = "200";
 process.env.CROSSTALK_TAILSCALE_BIN = join(dir, "no-tailscale");
 process.env.CROSSTALK_TAILSCALE_APP_DIR = join(dir, "no-tailscale-app");
 process.env.CROSSTALK_GITHUB_API = "http://127.0.0.1:9";

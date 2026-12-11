@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.13.1
+
+- **Interrupt takes the tap.** On a small touch screen (a folded phone's outer screen), a tap on Interrupt sometimes
+  ended in something else: a press held a moment selected the button's word and brought up the phone's Copy / Select
+  all bar instead, or the tap focused the button, which opened the message's own row of actions and moved the chat
+  under the finger. The small buttons under and in a message can't be selected as words now, and a tap inside a
+  message no longer opens its row (a keyboard's Tab still does).
+- **The chats list's storage line reads on every theme.** "This machine's storage is low" was orange words on an
+  orange wash, under 4.5:1 on the colourful themes and see-through textures. Its words are the theme's own colour now,
+  with the warning in its icon and frame.
+
 ## 0.13.0
 
 - **A chat's name is changed where it's shown.** Tap (or click) the name in the chat's bar: it becomes a box with

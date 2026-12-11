@@ -3009,7 +3009,9 @@ a {
   border: 0.5px solid color-mix(in srgb, var(--orange) 40%, transparent);
   border-radius: 10px;
   background: var(--orange-2);
-  color: var(--orange);
+  /* Its words in the theme's own colour: orange words on an orange wash over a colourful page or glass read at
+     about 4.3:1. The warning is in its icon and its frame. */
+  color: var(--text);
   font-size: 13px;
   text-align: left;
   cursor: pointer;
@@ -3017,10 +3019,13 @@ a {
 .csb-storage.full {
   border-color: color-mix(in srgb, var(--red) 40%, transparent);
   background: var(--red-2);
-  color: var(--red);
 }
 .csb-storage svg {
   flex: none;
+  color: var(--orange);
+}
+.csb-storage.full svg {
+  color: var(--red);
 }
 /* Fingers need bigger fields than pointers. */
 @media (max-width: 760px), (pointer: coarse) {
@@ -3801,8 +3806,11 @@ h1 .api-badge {
   justify-content: flex-start;
   padding-left: 44px;
 }
+/* Focus inside a message opens its actions only when it came from a keyboard (Tab to them): a finger's tap on a
+   button inside it (Interrupt under it, a question's options) also focuses that button, and the row opening then moved
+   the chat under the finger. */
 .your-msg.open .msg-actions,
-.your-msg:focus-within .msg-actions {
+.your-msg:has(:focus-visible) .msg-actions {
   height: auto;
   opacity: 1;
   overflow: visible;
@@ -3814,6 +3822,17 @@ h1 .api-badge {
     opacity: 1;
     overflow: visible;
   }
+}
+/* A press held a moment on one of these (a finger that rests, on a small screen) mustn't select its word and bring up
+   the phone's Copy / Select all bar instead of the tap: they're buttons, not text. */
+.link-action,
+.msg-quiet {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.link-action {
+  touch-action: manipulation;
 }
 .link-action {
   display: inline-flex;

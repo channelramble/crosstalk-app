@@ -1,4 +1,4 @@
-import { afterAll, afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, test, setDefaultTimeout } from "bun:test";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,6 +8,10 @@ import { ImageEditor, editorModels, footprintMB, lastProblem, listeningInodes, q
 import { App } from "../src/app";
 import { startServer } from "../src/server";
 import { endStarted } from "./standins";
+
+// These find servers the way the hub does on a Mac: lsof, a few times a step. On a machine with many processes open,
+// one lsof can take half a second, and a test that starts, finds and ends two servers takes over five.
+setDefaultTimeout(20_000);
 
 const FAKE = join(import.meta.dir, "fixtures", "fake-comfy");
 const dirs: string[] = [];

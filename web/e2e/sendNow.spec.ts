@@ -702,3 +702,33 @@ test("a hub from before the one rule keeps its own ways: the bar with Send now, 
     await s.cleanup();
   }
 });
+
+test.describe("on a folded phone's outer screen (a touch screen, small and square)", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 352, height: 400 } });
+
+  test("a tap on Interrupt interrupts: it never opens the message's own actions instead, however the chat moves under the finger", async ({ page, request, token }) => {
+    const chat = await openChat(page, request, token, "Outer screen", { delays: [60_000, 10] });
+    try {
+      // A chat long enough to follow its newest line, as a real one is.
+      await chat.send("Build the setup step");
+      await expect(page.locator(".chat-status")).toBeVisible();
+      await chat.send("Also add tests");
+      const line = page.locator(".msg-quiet");
+      await expect(line.locator(".msg-quiet-text")).toHaveText("Goes when @tester's reply ends.");
+      const mine = page.locator(".your-msg", { has: line });
+      const interrupt = line.getByRole("button", { name: "Interrupt", exact: true });
+      await expect(interrupt).toBeVisible();
+      // A finger on it: down, a moment, up, where it was when the finger went down.
+      const box = (await interrupt.boundingBox())!;
+      const asked = page.waitForRequest((r) => r.url().endsWith(`/api/rooms/${chat.room.id}/stop`) && r.method() === "POST", { timeout: 5_000 });
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+      expect((await asked).postDataJSON()).toMatchObject({ keepWaiting: true });
+      // The message's own row (Edit, Unsend, Copy) didn't open, and nothing was edited or unsent.
+      await expect(mine.locator(".msg-actions")).not.toBeVisible();
+      await expect(page.getByRole("textbox", { name: "Edit message" })).toHaveCount(0);
+      await expect(page.locator(".msg.agent").last()).toContainText("Also add tests", { timeout: 15_000 });
+    } finally {
+      await chat.remove();
+    }
+  });
+});

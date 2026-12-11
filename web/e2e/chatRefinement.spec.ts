@@ -321,6 +321,67 @@ test("with a second machine saved on this device, the chat header names the mach
   } finally { await s.cleanup(); }
 });
 
+test.describe("on a touch screen", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 352, height: 400 } });
+
+  test("focus from a finger inside a message doesn't open the message's own actions; focus from the keyboard does", async ({ page, request, token }) => {
+    const s = await scenario(page, request, token);
+    const ask = s.message("human", "Show me the hero");
+    const reply = s.message("agent", "Here it is.", "code-1");
+    s.history.messages.push(ask, reply);
+    s.history.turns.push(s.turn("code-1", { status: "done", triggerMessageId: ask.id, replyMessageId: reply.id, createdAt: 2000 }));
+    s.history.activities.push({ id: "step-1", roomId: s.room.id, turnId: "code-1", memberId: s.member.id, kind: "command", title: "ls src", detail: "", status: "done", createdAt: 1500, updatedAt: 1600 });
+    s.member.readSeq = 2;
+    try {
+      await s.open();
+      const msg = page.locator(".agent-reply").last();
+      // A finger on the reply's steps: they open, and the phone's browser gives them focus, as it does any button it
+      // taps (Interrupt under a message, a question's options).
+      const steps = msg.locator(".activity > summary");
+      const b = (await steps.boundingBox())!;
+      await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+      await expect(msg.locator(".activity")).toHaveJSProperty("open", true);
+      expect(await steps.evaluate((el) => el === document.activeElement)).toBe(true);
+      // The row of the message's own actions stays shut, so nothing moves under the finger.
+      await expect(msg.locator(".msg-actions")).not.toBeVisible();
+      // From a keyboard, Tab on from the steps reaches the row's own buttons, and the row opens. (WebKit doesn't tab
+      // into a row that's folded to nothing, with or without this: there the row opens under a pointer or a tap.)
+      if (test.info().project.name.startsWith("webkit")) return;
+      for (let i = 0; i < 6 && !(await page.evaluate(() => !!document.activeElement?.closest(".msg-actions"))); i++) await page.keyboard.press("Tab");
+      expect(await page.evaluate(() => !!document.activeElement?.closest(".msg-actions"))).toBe(true);
+      await expect(msg.locator(".msg-actions")).toBeVisible();
+    } finally {
+      await s.cleanup();
+    }
+  });
+
+  test("the small buttons under and in a message are buttons, not words: a press held on one doesn't select it", async ({ page, request, token }) => {
+    const s = await scenario(page, request, token);
+    s.history.messages.push(s.message("human", "Hello"));
+    s.member.readSeq = 1;
+    try {
+      await s.open();
+      const styles = await page.evaluate(() => {
+        const probe = (cls: string) => {
+          const el = document.createElement(cls === "link-action" ? "button" : "div");
+          el.className = cls;
+          el.textContent = "Interrupt";
+          document.querySelector(".messages")!.appendChild(el);
+          const css = getComputedStyle(el);
+          const out = { select: css.userSelect || css.webkitUserSelect, callout: (css as unknown as Record<string, string>).webkitTouchCallout ?? "none" };
+          el.remove();
+          return out;
+        };
+        return { action: probe("link-action"), note: probe("msg-quiet") };
+      });
+      expect(styles.action.select).toBe("none");
+      expect(styles.note.select).toBe("none");
+    } finally {
+      await s.cleanup();
+    }
+  });
+});
+
 test("a reply stopped by the weekly limit of one family of models says so, and Change model opens Answers with", async ({ page, request, token }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const s = await scenario(page, request, token);

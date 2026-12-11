@@ -289,6 +289,39 @@ for (const p of PRESETS) {
   });
 }
 
+test("the chats list's storage line (low, and full) reads on every theme and under every texture", async ({ page }) => {
+  test.setTimeout(120_000);
+  const GB = 1024 ** 3;
+  let storage = { total: 228 * GB, free: 13.7 * GB, reserve: 2 * GB, low: true };
+  await page.route("**/api/state", async (route) => {
+    const r = await route.fetch();
+    await route.fulfill({ response: r, json: { ...(await r.json()), storage } });
+  });
+  const looks = [...PRESETS.map((p) => [p.id, "flat"] as const), ["oled", "glass"] as const, ["aurora", "aero"] as const, ["light", "aqua"] as const, ["charcoal", "skeuo"] as const];
+  for (const [id, texture] of looks) {
+    for (const full of [false, true]) {
+      storage = { ...storage, free: (full ? 1.2 : 13.7) * GB };
+      // Each look saved on the device, then a fresh load: the theme is painted, and the machine's state (with the
+      // storage line) read, as the app starts.
+      const settings: ThemeSettings = { ...preset(id), texture };
+      if (page.url() === "about:blank") await page.goto("/#/");
+      await page.evaluate(([key, value]) => localStorage.setItem(key, value), [THEME_KEY, serialize(settings, paintFor(settings))] as const);
+      await page.reload();
+      expect((await root(page)).texture, id).toBe(texture === "flat" ? null : texture);
+      const list = page.getByRole("complementary", { name: "Chats", exact: true });
+      if (!(await list.isVisible())) await page.getByRole("button", { name: "Show chats", exact: true }).click();
+      const line = page.locator(".csb-storage");
+      await expect(line).toBeVisible();
+      await expect(line).toContainText(full ? "storage is full" : "storage is low");
+      // The drawer done sliding in, on a phone: words are measured where they come to rest.
+      await page.waitForTimeout(700);
+      const own = (await readings(page)).filter((r) => r.where.includes("csb-storage"));
+      expect(own.length, `${id} under ${texture}: the line was measured`).toBeGreaterThan(0);
+      expect(own.filter((r) => r.ratio < 4.5).map((r) => `${r.ratio} "${r.text}"`), `${id} under ${texture}, storage ${full ? "full" : "low"}`).toEqual([]);
+    }
+  }
+});
+
 test("your own colours: an accent and a background, with everything else worked out to read on them", async ({ page }) => {
   const tiles = await openTheme(page);
   await tile(page, "Your own").click();

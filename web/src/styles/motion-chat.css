@@ -143,7 +143,7 @@ button.chat-status,
       translate var(--dur-enter) var(--ease-smooth);
   }
   .your-msg.open .msg-actions,
-  .your-msg:focus-within .msg-actions {
+  .your-msg:has(:focus-visible) .msg-actions {
     translate: none;
   }
   @media (hover: hover) {

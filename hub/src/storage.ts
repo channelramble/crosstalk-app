@@ -214,7 +214,10 @@ export class Storage {
   }
 
   status(): StorageStatus {
-    const { total, free } = diskSpace(this.home);
+    const { total, free: measured } = diskSpace(this.home);
+    // The browser tests' hub says how much is free (e2e/hub.ts), so what they draw doesn't follow this machine's disk.
+    const fixed = Number(process.env.CROSSTALK_TEST_FREE_GB);
+    const free = Number.isFinite(fixed) && fixed > 0 ? fixed * GB : measured;
     return { total, free, reserve: diskReserve(), low: free < this.deps.settings().lowSpaceGb * GB };
   }
 
