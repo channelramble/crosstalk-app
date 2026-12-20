@@ -1030,6 +1030,17 @@ export function baseModelId(id: string): string {
   return id.trim().toLowerCase().replace(/\[[^\]]*\]$/, "").replace(/^(?:[a-z0-9-]+\.)?anthropic\./, "").replace(/-v\d+:\d+$/, "").replace(/@\d{8}$/, "").replace(/-\d{8}$/, "");
 }
 
+/**
+ * A Claude model's name as people say it, from the name the API takes: "claude-mythos-5-2" is "Mythos 5.2",
+ * "claude-haiku-4-5-20251001" is "Haiku 4.5", "claude-sonnet-5" is "Sonnet 5". Null for a name that isn't of that
+ * shape (another service's model, or an older Claude name): that one is shown as it's written.
+ */
+export function claudeModelName(id: string | null | undefined): string | null {
+  const m = /^claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?(?:\[[^\]]*\])?$/.exec((id ?? "").trim().toLowerCase());
+  if (!m) return null;
+  return `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}`;
+}
+
 /** Whether a chat asked for long context (Codex: the most its model allows, see ModelOption.maxContextWindow). */
 export function wantsLongContext(config: Record<string, unknown> | undefined): boolean {
   return config?.longContext === true;

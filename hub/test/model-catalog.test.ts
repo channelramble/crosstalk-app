@@ -6,7 +6,7 @@ import { chatContextSize, type ModelCatalog, type ModelOption, type ServerEvent 
 import "../src/providers/all";
 import { App } from "../src/app";
 import { providerModule, registerProvider, type ModelContextInfo } from "../src/providers";
-import { anthropicEfforts, anthropicModels, claudeContext, claudeMoreModels, claudeProvider, withClaudeControl } from "../src/providers/claude";
+import { anthropicEfforts, anthropicModels, claudeContext, claudeMoreModels, claudeProvider, withClaudeControl, CLAUDE_KNOWN_MODELS, NOT_IN_ITS_LIST } from "../src/providers/claude";
 import { processesEnding, processGrace } from "../src/util/process";
 import { codexContextFrom, codexProvider } from "../src/providers/codex";
 import { geminiModelOptions } from "../src/providers/gemini";
@@ -252,10 +252,17 @@ test("Claude Code: its models, and each one's context window, from a Claude Code
   const app = claudeApp({ PATH, FAKE_CLAUDE_PAID_OUT: paid, FAKE_CLAUDE_ARGS_OUT: argsLog });
   const bin = join(FIX, "fake-claude");
   const models = await claudeProvider.listModels!(app, bin);
-  expect(models.map((m) => m.id)).toEqual(["opus", "claude-sonnet-4-6", "haiku", "retired"]);
-  // A account on a plan: Claude Code's picker has no other models (it takes them only by full name), so none go under More models.
-  expect(models.filter((m) => m.more)).toEqual([]);
-  const sizes = await claudeProvider.modelContext!(app, bin, models);
+  // What Claude Code lists is what's picked from, as it is.
+  expect(models.filter((m) => !m.more).map((m) => m.id)).toEqual(["opus", "claude-sonnet-4-6", "haiku", "retired"]);
+  // An account on a plan: under More models are the Claude models its list doesn't name (it takes them by full name),
+  // each saying it may not be available. Nothing is asked of anyone to offer them.
+  const listedNames = models.filter((m) => !m.more).flatMap((m) => [m.id, m.resolvedModel ?? ""]);
+  expect(models.filter((m) => m.more).map((m) => m.id)).toEqual(CLAUDE_KNOWN_MODELS.filter((id) => !listedNames.includes(id) && !listedNames.includes(id.replace(/-\d{8}$/, ""))));
+  expect(models.filter((m) => m.more).length).toBeGreaterThan(8);
+  expect(models.filter((m) => m.more).every((m) => m.description === NOT_IN_ITS_LIST)).toBe(true);
+  expect(models.find((m) => m.id === "claude-mythos-5-2")).toMatchObject({ label: "Mythos 5.2", more: true });
+  // (Sized here: the ones its own list names. The known ones beside them are sized the same way, like any More model: below.)
+  const sizes = await claudeProvider.modelContext!(app, bin, models.filter((m) => !m.more));
   expect(sizes.opus).toEqual({ contextWindow: 1_000_000, compactAt: 967_000 });
   expect(sizes["claude-sonnet-4-6"]).toEqual({ contextWindow: 200_000, compactAt: 167_000 });
   // By the model's full name as well: that's what a helper agent's transcript names.
@@ -457,7 +464,8 @@ test("More models for a Claude API key: Anthropic's Models API, asked with that 
     // A account on a plan can't say more and isn't asked: Anthropic never hears from it.
     const asked = seen.length;
     const plan = await app.providers.models("claude");
-    expect(plan.models.some((m) => m.more)).toBe(false);
+    // (Its More models are the known ones its list doesn't name: none of them came from Anthropic's API.)
+    expect(plan.models.filter((m) => m.more).every((m) => m.description === NOT_IN_ITS_LIST)).toBe(true);
     expect(seen.length).toBe(asked);
     expect(seen.every((s) => s.method === "GET" && s.path.startsWith("/v1/models"))).toBe(true);
     expect(jsonLines(paid)).toEqual([]);
@@ -563,7 +571,7 @@ for await (const chunk of Bun.stdin.stream()) {
   const env = { PATH: process.env.PATH ?? "" };
   try {
     const started = Date.now();
-    expect((await claudeProvider.listModels!(claudeApp(env), bin)).map((m) => m.id)).toEqual(["opus"]);
+    expect((await claudeProvider.listModels!(claudeApp(env), bin)).filter((m) => !m.more).map((m) => m.id)).toEqual(["opus"]);
     // A question it never answers gives up at the time limit instead of waiting forever.
     const answer = await withClaudeControl(bin, env, 300, async (ask) => {
       await ask({ subtype: "initialize" });

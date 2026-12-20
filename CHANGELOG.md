@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.13.3
+
+- **Every Claude model can be picked from the list.** A chat's model list showed only what Claude Code's own list
+  named, which on some plans and older versions is four models: anything else (Mythos 5.2, an earlier Opus) had to
+  be typed by its exact name. Now the newest of each family are the ones to pick from, and **More models** has every
+  other one: the earlier versions, and the models Claude Code doesn't show in its own list, each saying it may not be
+  available on your plan. Typing a name is still there, last, for those who want it.
+- A model typed by name is said the way people say it ("Mythos 5.2"), with what was typed beside it.
+
 ## 0.13.2
 
 A round of bug fixes, each with a test that failed before it.

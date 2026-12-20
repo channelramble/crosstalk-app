@@ -172,7 +172,7 @@ export function ModelPicker({ models, current, typed, note, onChoose, onType, li
           </div>
         ) : (
           <button type="button" className="link-btn cs-other" onClick={() => { setTyping(true); if (live) onType(""); }}>
-            Another model, by name…
+            Type a model's name (advanced)…
           </button>
         ))}
     </div>

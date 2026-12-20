@@ -1,4 +1,4 @@
-import { CHAT_PROVIDERS, EFFORT_LABELS, PROVIDER_INFO, heldWords, permissionInfo, type AgentDefaults, type ChatProvider, type Member, type ModelOption, type PermissionMode, type Provider } from "@crosstalk/shared";
+import { claudeModelName, CHAT_PROVIDERS, EFFORT_LABELS, PROVIDER_INFO, heldWords, permissionInfo, type AgentDefaults, type ChatProvider, type Member, type ModelOption, type PermissionMode, type Provider } from "@crosstalk/shared";
 import { listedModel, sameModelId } from "./models";
 
 // A chat's settings sheet (views/ChatSettingsSheet.tsx) and the summary row under the message box (views/ChatControls.tsx):
@@ -73,7 +73,8 @@ export function modelWord(member: Pick<Member, "model" | "resolvedModel">, model
   const actual = member.resolvedModel ?? member.model;
   if (!actual) return models.find((m) => m.isDefault)?.label ?? "Default model";
   const listed = models.find((m) => m.id === actual || m.resolvedModel === actual) ?? models.find((m) => sameModelId(m.resolvedModel ?? m.id, actual) || sameModelId(m.id, actual));
-  return listed?.label ?? actual;
+  // A Claude model typed by name is said as people say it ("Mythos 5.2"), not as the API spells it.
+  return listed?.label ?? claudeModelName(actual) ?? actual;
 }
 
 /** The effort in force: what was picked if the model takes it, else the model's own default ("" when it says none). */

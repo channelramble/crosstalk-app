@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { baseModelId, type LoginFlow, type ModelOption, type UsageSnapshot, type UsageWindow } from "@crosstalk/shared";
+import { baseModelId, claudeModelName, type LoginFlow, type ModelOption, type UsageSnapshot, type UsageWindow } from "@crosstalk/shared";
 import type { App } from "../app";
 import { run, type ModelContextInfo, type ProviderModule } from "./index";
 import { logger } from "../util/log";
@@ -339,6 +339,70 @@ export function claudeMoreModels(api: AnthropicModel[], usual: ModelOption[], un
   return out;
 }
 
+/**
+ * The Claude models Claude Code takes by name (`--model`), newest of each family first: the ones its own list named on
+ * a plan with all of them (December 2026). Its list isn't the same everywhere (an older Claude Code, or a plan it
+ * shows fewer for, names four), and a model missing from it could then only be typed by name, letter for letter. So a
+ * model here that the list doesn't name is offered under More models, and says it may not be available: whether it
+ * runs is the account's business, and a chat on one that doesn't says so in its first reply.
+ */
+export const CLAUDE_KNOWN_MODELS = [
+  "claude-mythos-5-2",
+  "claude-fable-5-2",
+  "claude-opus-5-5",
+  "claude-sonnet-5-5",
+  "claude-haiku-5-5",
+  "claude-mythos-5-1",
+  "claude-fable-5-1",
+  "claude-fable-5",
+  "claude-opus-5",
+  "claude-sonnet-5",
+  "claude-opus-4-8",
+  "claude-opus-4-7",
+  "claude-opus-4-6",
+  "claude-haiku-4-5-20251001",
+];
+
+/** Said under a known model that Claude Code's own list doesn't name. */
+export const NOT_IN_ITS_LIST = "Claude Code doesn't list it for this account, so it may not be available to you.";
+
+/** "Opus 5.5" → ["opus", [5, 5]]: a model's family and version, from its name. Null when the name has no version. */
+function familyOf(label: string): { family: string; version: number[] } | null {
+  const m = /^(.*?)\s+(\d+(?:\.\d+)*)$/.exec(label.trim());
+  return m && m[1].trim() ? { family: m[1].trim().toLowerCase(), version: m[2].split(".").map(Number) } : null;
+}
+const newer = (a: number[], b: number[]) => {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+  return false;
+};
+
+/**
+ * Claude Code's list as a picker wants it: the newest of each family as the usual models (Opus 5.5, Fable 5.2, Mythos
+ * 5.2, …), the versions before them under More models, and after those the known models the list doesn't name. A
+ * list of fourteen cards is no list to pick from on a phone, and the newest are what's almost always wanted.
+ */
+export function claudeUsualFirst(listed: ModelOption[], known: readonly string[] = CLAUDE_KNOWN_MODELS): ModelOption[] {
+  const newest = new Map<string, number[]>();
+  for (const m of listed) {
+    const f = m.more ? null : familyOf(m.label);
+    if (f && (!newest.has(f.family) || newer(f.version, newest.get(f.family)!))) newest.set(f.family, f.version);
+  }
+  const out = listed.map((m) => {
+    const f = m.more || m.isDefault ? null : familyOf(m.label);
+    return f && newer(newest.get(f.family)!, f.version) ? { ...m, more: true } : m;
+  });
+  const named = new Set<string>();
+  for (const m of listed) for (const id of [m.id, m.resolvedModel]) if (id) named.add(baseModelId(id));
+  // What a model takes (effort levels) isn't known for one the list doesn't name: the default model's, as the newest do.
+  const like = listed.find((m) => m.isDefault) ?? listed[0];
+  for (const id of listed.length ? known : []) {
+    if (named.has(baseModelId(id))) continue;
+    named.add(baseModelId(id));
+    out.push({ id, label: claudeModelName(id) ?? id, description: NOT_IN_ITS_LIST, efforts: like?.efforts ?? [], defaultEffort: null, isDefault: false, fast: null, more: true });
+  }
+  return out;
+}
+
 export const claudeProvider: ProviderModule = {
   id: "claude",
   binNames: ["claude"],
@@ -409,11 +473,12 @@ export const claudeProvider: ProviderModule = {
     const usual = claudeModelOptions(init?.models);
     const account = app.providers.currentAccount("claude");
     const access = app.providers.apiKeyFor("claude", account);
-    if (!access) return usual;
+    if (!access) return claudeUsualFirst(usual);
     // When the key's list can't be had this time (no connection yet after a restart, say), the one it gave last stands
     // (kept without the key), so its models don't go missing meanwhile.
     const api = app.providers.lastLookup<AnthropicModel[]>("claude", account, await anthropicModels(access.key, access.workspaceId)) ?? [];
-    return [...usual, ...claudeMoreModels(api, usual, init?.unavailable_models)];
+    // The key's own list says what it can use, so nothing is added from the known ones: only the order is the picker's.
+    return claudeUsualFirst([...usual, ...claudeMoreModels(api, usual, init?.unavailable_models)], []);
   },
 
   async modelContext(app, bin, models) {

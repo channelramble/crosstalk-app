@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Brain, ChevronDown, Copy, MessageSquare, Plus, RotateCcw, ShieldCheck, Sparkles, Trash2, Users, UsersRound, Zap } from "lucide-react";
-import { PROVIDER_INFO, groupAnswers, groupMode, helpersOf, isServiceOnlyAgent, permissionInfo, serviceCompactPoint, slugHandle, turnOrder, type ChatProvider, type Member, type Message, type ModelOption, type PermissionMode, type Room, type RoomDefaults } from "@crosstalk/shared";
+import { claudeModelName, PROVIDER_INFO, groupAnswers, groupMode, helpersOf, isServiceOnlyAgent, permissionInfo, serviceCompactPoint, slugHandle, turnOrder, type ChatProvider, type Member, type Message, type ModelOption, type PermissionMode, type Room, type RoomDefaults } from "@crosstalk/shared";
 import { api } from "../api";
 import { accountKey, memberAccount } from "../accounts";
 import { chatIdentity, identityWhere } from "../chatIdentity";
@@ -223,7 +223,7 @@ function AnswersWith({ room, member, s, too }: { room: Room; member: Member; s: 
   const stale = !!s.effort && !!s.current && !s.levels.includes(s.effort);
   const { agentName, catalog, current, actual } = s;
   // Where More models come from: the agent keeps them out of its usual list, or a model server lists more than were saved.
-  const moreNote = s.endpoint ? `${s.endpoint} lists these too. They aren't saved with this account.` : `${agentName} keeps these out of its usual list.`;
+  const moreNote = s.endpoint ? `${s.endpoint} lists these too. They aren't saved with this account.` : member.provider === "claude" ? "Earlier versions, and models Claude Code doesn't show in its own list." : `${agentName} keeps these out of its usual list.`;
   const next = switching ? list.find((a) => a.id === switching) : undefined;
   return (
     <>
@@ -239,7 +239,7 @@ function AnswersWith({ room, member, s, too }: { room: Room; member: Member; s: 
         {!catalog && <p className="cs-note">Asking {agentName} for its models…</p>}
         {catalog && !catalog.live && <p className="cs-note">{agentName} couldn't be asked for its models{catalog.error ? ` (${catalog.error})` : ""}.</p>}
         <ModelPicker models={s.models} current={current?.id ?? null} note={moreNote} onChoose={(id) => void s.chooseModel(id)} onType={(name) => void s.chooseModel(name)}>
-          {actual && !current && <MenuItem on tone={s.gone ? "warn" : ""} title={actual} help={s.gone ? `${agentName} doesn't list this model now, so replies may fail. Pick one above.` : "Typed in by name."} onClick={() => {}} />}
+          {actual && !current && <MenuItem on tone={s.gone ? "warn" : ""} title={claudeModelName(actual) ?? actual} help={s.gone ? `${agentName} doesn't list this model now, so replies may fail. Pick one above.` : claudeModelName(actual) ? `Typed in by name: ${actual}` : "Typed in by name."} onClick={() => {}} />}
         </ModelPicker>
       </Part>
       {current && (s.levels.length > 0 || current.defaultEffort || stale) && (

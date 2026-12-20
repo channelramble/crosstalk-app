@@ -134,6 +134,48 @@ test("More models on a phone: the menu opens on the usual models, More models op
   }
 });
 
+test("Claude Code: the newest of each family to pick from, and under More models every other one, Mythos 5.2 too when its own list doesn't name it", async ({ page, request, token }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const s = await chat(page, request, token, "claude", "Every model");
+  // The list as the hub sends it for a Claude Code whose own list names four (providers/claude.ts claudeUsualFirst).
+  const usual = (id: string, label: string, isDefault = false) => ({ id, resolvedModel: `claude-${id}-5-5`, label, description: "What it's for", isDefault, efforts: ["low", "high"], defaultEffort: null, contextWindow: 1_000_000 });
+  const known = (id: string, label: string) => ({ id, label, description: "Claude Code doesn't list it for this account, so it may not be available to you.", isDefault: false, efforts: ["low", "high"], defaultEffort: null, fast: null, more: true });
+  await page.route("**/api/providers/claude/models**", (r) => r.fulfill({ json: { provider: "claude", accountId: "default", live: true, error: null, models: [
+    usual("opus", "Opus 5.5", true), { ...usual("fable", "Fable 5.2"), resolvedModel: "claude-fable-5-2" }, usual("sonnet", "Sonnet 5.5"), usual("haiku", "Haiku 5.5"),
+    known("claude-mythos-5-2", "Mythos 5.2"), known("claude-mythos-5-1", "Mythos 5.1"), known("claude-opus-4-8", "Opus 4.8"),
+  ] } }));
+  try {
+    await s.open();
+    await page.locator(".chat-controls .ctl-model").click();
+    const menu = page.getByRole("dialog", { name: "Chat settings", exact: true }).getByRole("region", { name: "Answers with", exact: true });
+    const item = (name: string) => menu.getByRole("menuitemradio").filter({ hasText: name });
+    // Four to pick from at a glance, the rest one tap away, and typing a name last, for those who want it.
+    await expect(menu.getByRole("menuitemradio")).toHaveCount(4);
+    await expect(menu.getByRole("button", { name: "Type a model's name (advanced)…", exact: true })).toBeVisible();
+    await menu.getByRole("button", { name: "More models (3)", exact: true }).click();
+    await expect(menu.getByText("Earlier versions, and models Claude Code doesn't show in its own list.", { exact: true })).toBeVisible();
+    await expect(item("Mythos 5.2")).toContainText("Claude Code doesn't list it for this account, so it may not be available to you.");
+    await noHorizontalOverflow(page);
+    // Picked like any other: saved by the name the API takes, said by the name people use.
+    const before = s.patches.length;
+    await item("Mythos 5.2").click();
+    await expect.poll(() => s.patches.length).toBe(before + 1);
+    expect(s.patches.at(-1)).toMatchObject({ model: "claude-mythos-5-2" });
+    await expect(item("Mythos 5.2")).toHaveAttribute("aria-checked", "true");
+    await closeChatSettings(page);
+    await expect(page.locator(".chat-controls .ctl-model")).toContainText("Mythos 5.2");
+
+    // A name typed by hand that the list doesn't have is said the same way, with what was typed beside it.
+    s.member.model = "claude-fable-5-1";
+    s.send({ t: "member", member: s.member });
+    await expect(page.locator(".chat-controls .ctl-model")).toContainText("Fable 5.1");
+    await page.locator(".chat-controls .ctl-model").click();
+    await expect(item("Fable 5.1")).toContainText("Typed in by name: claude-fable-5-1");
+  } finally {
+    await s.cleanup();
+  }
+});
+
 test("an agent that names nothing more (Claude Code) shows no More models", async ({ page, request, token }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const s = await chat(page, request, token, "claude", "No more models");
@@ -165,7 +207,7 @@ test("New chat: the Model list has a More models group, and a chat starts on one
   await expect(cards.getByRole("menuitemradio").locator(".pop-item-title")).toHaveText([/^GPT-6\.1-Sol/, "GPT-6-Astra"]);
   await expect(cards.getByRole("menuitemradio").first()).toHaveAttribute("aria-checked", "true");
   await expect(cards.getByRole("button", { name: "More models (2)", exact: true })).toBeVisible();
-  await expect(cards.getByRole("button", { name: "Another model, by name…", exact: true })).toBeVisible();
+  await expect(cards.getByRole("button", { name: "Type a model's name (advanced)…", exact: true })).toBeVisible();
   await pickModel(dialog, "GPT-Reserve");
   // What Codex says of it, on its card, and its own effort levels.
   await expect(cards.getByRole("menuitemradio", { checked: true })).toContainText("Fast and affordable agentic coding model. · 272k context, up to 872k");
