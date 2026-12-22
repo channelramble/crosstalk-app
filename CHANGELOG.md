@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.13.4
+
+- **Opus 5.6 and Sonnet 5.6.** Anthropic released both on 21 December. Claude Code 2.1.354 and later lists them
+  itself, and Crosstalk shows them first, with Opus 5.5 and Sonnet 5.5 under **More models**. On a machine whose
+  Claude Code is older, they're at the top of the list anyway, each saying it's newer than that Claude Code, which can
+  still use it (update Claude Code in Settings → Accounts when you can). A chat already on Opus 5.5 or Sonnet 5.5 stays
+  on it until you pick another model.
+- A model Claude Code says your account can't use (greyed out in its own list) isn't offered under More models.
+
 ## 0.13.3
 
 - **Every Claude model can be picked from the list.** A chat's model list showed only what Claude Code's own list

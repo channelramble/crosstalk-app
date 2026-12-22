@@ -523,7 +523,7 @@ const FAKE_MODELS = [
 const FAKE_UNAVAILABLE = [{ value: "claude-fable-5-1", resolvedModel: "claude-fable-5-1", displayName: "Fable (disabled)", description: "Fable 5.1 · requires usage credits", disabled: true }];
 // Windows by model, Claude Code's own (claude-sonnet-4-6: 200k, though the API's model can take more); the last two are
 // models its picker doesn't list (More models of an API key).
-const FAKE_WINDOWS: Record<string, number> = { "claude-opus-5-5": 1_000_000, "claude-sonnet-4-6": 200_000, "claude-haiku-4-5-20251001": 200_000, "claude-opus-4-8": 1_000_000, "claude-sonnet-4-5-20250929": 200_000 };
+const FAKE_WINDOWS: Record<string, number> = { "claude-opus-5-5": 1_000_000, "claude-sonnet-4-6": 200_000, "claude-haiku-4-5-20251001": 200_000, "claude-opus-4-8": 1_000_000, "claude-sonnet-4-5-20250929": 200_000, "claude-opus-5-6": 1_000_000 };
 // Like Claude Code, a check started with --model runs that model: an alias or "default" as its picker resolves it, a full
 // name as given. FAKE_CLAUDE_STAND_IN="claude-opus-4-8=claude-opus-5-5": started on the first, it runs the second instead,
 // without asking Anthropic (the user's or an organization's settings put another model in its place).

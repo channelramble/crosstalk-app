@@ -341,12 +341,16 @@ export function claudeMoreModels(api: AnthropicModel[], usual: ModelOption[], un
 
 /**
  * The Claude models Claude Code takes by name (`--model`), newest of each family first: the ones its own list named on
- * a plan with all of them (December 2026). Its list isn't the same everywhere (an older Claude Code, or a plan it
- * shows fewer for, names four), and a model missing from it could then only be typed by name, letter for letter. So a
- * model here that the list doesn't name is offered under More models, and says it may not be available: whether it
- * runs is the account's business, and a chat on one that doesn't says so in its first reply.
+ * a plan with all of them (Claude Code 2.1.355, 22 December 2026), and Mythos. Its list isn't the same everywhere (an
+ * older Claude Code, or a plan it shows fewer for, names four), and a model missing from it could then only be typed
+ * by name, letter for letter. So a model here that the list doesn't name is offered too: one newer than every model of
+ * its family the list has came out after that Claude Code, and is offered with them (claudeUsualFirst); any other
+ * under More models, saying it may not be available. Whether it runs is the account's business, and a chat on one
+ * that doesn't says so in its first reply.
  */
 export const CLAUDE_KNOWN_MODELS = [
+  "claude-opus-5-6",
+  "claude-sonnet-5-6",
   "claude-mythos-5-2",
   "claude-fable-5-2",
   "claude-opus-5-5",
@@ -366,10 +370,24 @@ export const CLAUDE_KNOWN_MODELS = [
 /** Said under a known model that Claude Code's own list doesn't name. */
 export const NOT_IN_ITS_LIST = "Claude Code doesn't list it for this account, so it may not be available to you.";
 
+/**
+ * Said under a model newer than every model of its family that Claude Code's own list has: it came out after this
+ * Claude Code, which still starts it by its full name (Opus 5.6 on Claude Code 2.1.330 sends what 2.1.355 sends, and
+ * gets the same 1M context). Whether the account may use it is Anthropic's answer, as for any model.
+ */
+export const NEWER_THAN_IT = "New since this Claude Code came out, and it can still use it. Update Claude Code in Settings → Accounts when you can.";
+
 /** "Opus 5.5" → ["opus", [5, 5]]: a model's family and version, from its name. Null when the name has no version. */
 function familyOf(label: string): { family: string; version: number[] } | null {
   const m = /^(.*?)\s+(\d+(?:\.\d+)*)$/.exec(label.trim());
   return m && m[1].trim() ? { family: m[1].trim().toLowerCase(), version: m[2].split(".").map(Number) } : null;
+}
+/**
+ * A picker entry's family and version, by the model it starts when that's a Claude model ("opus" stands for
+ * claude-opus-5-5, and an API key's list says "Claude Opus 5.6"), else by its name.
+ */
+function modelFamily(m: ModelOption): { family: string; version: number[] } | null {
+  return familyOf(claudeModelName(m.resolvedModel ?? m.id) ?? m.label);
 }
 const newer = (a: number[], b: number[]) => {
   for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
@@ -377,28 +395,65 @@ const newer = (a: number[], b: number[]) => {
 };
 
 /**
- * Claude Code's list as a picker wants it: the newest of each family as the usual models (Opus 5.5, Fable 5.2, Mythos
+ * Claude Code's list as a picker wants it: the newest of each family as the usual models (Opus 5.6, Fable 5.2, Mythos
  * 5.2, …), the versions before them under More models, and after those the known models the list doesn't name. A
  * list of fourteen cards is no list to pick from on a phone, and the newest are what's almost always wanted.
+ *
+ * A model newer than every model of its family the list has (a known one, or one an API key's list has) came out after
+ * this Claude Code: it's offered with the usual models, just before its family's, and says so (NEWER_THAN_IT). One of
+ * a family the list has none of stays under More models: Claude Code doesn't offer that family to this account. And
+ * one Claude Code lists as not for this account (`unavailable`, its picker's greyed-out rows) isn't offered at all.
  */
-export function claudeUsualFirst(listed: ModelOption[], known: readonly string[] = CLAUDE_KNOWN_MODELS): ModelOption[] {
-  const newest = new Map<string, number[]>();
-  for (const m of listed) {
-    const f = m.more ? null : familyOf(m.label);
-    if (f && (!newest.has(f.family) || newer(f.version, newest.get(f.family)!))) newest.set(f.family, f.version);
-  }
-  const out = listed.map((m) => {
-    const f = m.more || m.isDefault ? null : familyOf(m.label);
-    return f && newer(newest.get(f.family)!, f.version) ? { ...m, more: true } : m;
-  });
+export function claudeUsualFirst(listed: ModelOption[], known: readonly string[] = CLAUDE_KNOWN_MODELS, unavailable?: Json): ModelOption[] {
   const named = new Set<string>();
   for (const m of listed) for (const id of [m.id, m.resolvedModel]) if (id) named.add(baseModelId(id));
+  for (const u of Array.isArray(unavailable) ? unavailable : []) for (const id of [u?.value, u?.resolvedModel]) if (typeof id === "string" && id) named.add(baseModelId(id));
   // What a model takes (effort levels) isn't known for one the list doesn't name: the default model's, as the newest do.
   const like = listed.find((m) => m.isDefault) ?? listed[0];
+  const added: ModelOption[] = [];
   for (const id of listed.length ? known : []) {
     if (named.has(baseModelId(id))) continue;
     named.add(baseModelId(id));
-    out.push({ id, label: claudeModelName(id) ?? id, description: NOT_IN_ITS_LIST, efforts: like?.efforts ?? [], defaultEffort: null, isDefault: false, fast: null, more: true });
+    added.push({ id, label: claudeModelName(id) ?? id, description: NOT_IN_ITS_LIST, efforts: like?.efforts ?? [], defaultEffort: null, isDefault: false, fast: null, more: true });
+  }
+  // The newest of each family Claude Code itself offers (its own list, not an API key's More models), then the newest
+  // of those families of all: a model newer than what it offers came out after it.
+  const offered = new Map<string, number[]>();
+  for (const m of listed) {
+    const f = m.more ? null : modelFamily(m);
+    if (f && (!offered.has(f.family) || newer(f.version, offered.get(f.family)!))) offered.set(f.family, f.version);
+  }
+  const all = [...listed, ...added];
+  const newest = new Map(offered);
+  for (const m of all) {
+    const f = modelFamily(m);
+    if (f && newest.has(f.family) && newer(f.version, newest.get(f.family)!)) newest.set(f.family, f.version);
+  }
+  // Each as it's shown, and the ones offered with their family.
+  const shown = new Map<ModelOption, ModelOption>();
+  const joins = new Map<string, ModelOption[]>();
+  for (const m of all) {
+    const f = modelFamily(m);
+    const top = f ? newest.get(f.family) : undefined;
+    if (!f || !top || m.isDefault) shown.set(m, m);
+    else if (newer(top, f.version)) shown.set(m, m.more ? m : { ...m, more: true });
+    else if (m.more && newer(f.version, offered.get(f.family)!)) {
+      const s = { ...m, more: false, description: m.description && m.description !== NOT_IN_ITS_LIST ? m.description : NEWER_THAN_IT };
+      shown.set(m, s);
+      joins.set(f.family, [...(joins.get(f.family) ?? []), s]);
+    } else shown.set(m, m);
+  }
+  const out: ModelOption[] = [];
+  const placed = new Set<string>();
+  for (const m of all) {
+    const s = shown.get(m)!;
+    const f = modelFamily(m);
+    if (f && joins.get(f.family)?.includes(s)) continue;
+    if (f && !m.more && joins.has(f.family) && !placed.has(f.family)) {
+      out.push(...joins.get(f.family)!);
+      placed.add(f.family);
+    }
+    out.push(s);
   }
   return out;
 }
@@ -473,7 +528,7 @@ export const claudeProvider: ProviderModule = {
     const usual = claudeModelOptions(init?.models);
     const account = app.providers.currentAccount("claude");
     const access = app.providers.apiKeyFor("claude", account);
-    if (!access) return claudeUsualFirst(usual);
+    if (!access) return claudeUsualFirst(usual, CLAUDE_KNOWN_MODELS, init?.unavailable_models);
     // When the key's list can't be had this time (no connection yet after a restart, say), the one it gave last stands
     // (kept without the key), so its models don't go missing meanwhile.
     const api = app.providers.lastLookup<AnthropicModel[]>("claude", account, await anthropicModels(access.key, access.workspaceId)) ?? [];

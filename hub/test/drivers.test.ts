@@ -787,11 +787,20 @@ test("Claude Code's family-only names get their version from the description (\"
 });
 
 describe("Claude Code's models, as a picker wants them", () => {
-  const { claudeUsualFirst, claudeModelOptions, CLAUDE_KNOWN_MODELS, NOT_IN_ITS_LIST } = require("../src/providers/claude") as typeof import("../src/providers/claude");
+  const { claudeUsualFirst, claudeModelOptions, CLAUDE_KNOWN_MODELS, NOT_IN_ITS_LIST, NEWER_THAN_IT } = require("../src/providers/claude") as typeof import("../src/providers/claude");
   const { claudeModelName } = require("@crosstalk/shared") as typeof import("@crosstalk/shared");
   const row = (value: string, displayName: string, resolvedModel = value) => ({ value, displayName, resolvedModel, description: "What it's for", supportsEffort: true, supportedEffortLevels: ["low", "high"] });
-  // What Claude Code listed on a plan with every model (its own order: the usual four, then the rest by full name).
+  // What Claude Code 2.1.355 listed on a plan with every model (22 December 2026; its own order: the usual models, the
+  // 5.5s they replaced right after them, then the rest by full name).
   const FULL = [
+    { ...row("default", "Default (recommended)", "claude-opus-5-6"), description: "Opus 5.6 · For complex work and everyday tasks" },
+    row("opus", "Opus 5.6", "claude-opus-5-6"), row("claude-opus-5-5", "Opus 5.5"), row("fable", "Fable 5.2", "claude-fable-5-2"), row("sonnet", "Sonnet 5.6", "claude-sonnet-5-6"),
+    row("claude-sonnet-5-5", "Sonnet 5.5"), row("haiku", "Haiku 5.5", "claude-haiku-5-5"), row("claude-fable-5-1", "Fable 5.1"), row("claude-haiku-4-5-20251001", "Haiku 4.5"),
+    row("claude-sonnet-5", "Sonnet 5"), row("claude-opus-5", "Opus 5"), row("claude-fable-5", "Fable 5"), row("claude-opus-4-8", "Opus 4.8"), row("claude-opus-4-7", "Opus 4.7"),
+    row("claude-opus-4-6", "Opus 4.6"), row("claude-mythos-5-2", "Mythos 5.2"), row("claude-mythos-5-1", "Mythos 5.1"),
+  ];
+  // What Claude Code 2.1.330 listed on the same plan: from before Opus 5.6 and Sonnet 5.6 came out (21 December 2026).
+  const BEFORE = [
     { ...row("default", "Default (recommended)", "claude-opus-5-5"), description: "Opus 5.5 · Best for everyday, complex tasks" },
     row("opus", "Opus 5.5", "claude-opus-5-5"), row("fable", "Fable 5.2", "claude-fable-5-2"), row("sonnet", "Sonnet 5.5", "claude-sonnet-5-5"), row("haiku", "Haiku 5.5", "claude-haiku-5-5"),
     row("claude-fable-5-1", "Fable 5.1"), row("claude-haiku-4-5-20251001", "Haiku 4.5"), row("claude-sonnet-5", "Sonnet 5"), row("claude-opus-5", "Opus 5"), row("claude-fable-5", "Fable 5"),
@@ -809,7 +818,7 @@ describe("Claude Code's models, as a picker wants them", () => {
   const more = (list: ReturnType<typeof claudeUsualFirst>) => list.filter((m) => m.more).map((m) => m.label);
 
   test("a model's name from the name the API takes", () => {
-    expect(["claude-mythos-5-2", "claude-haiku-4-5-20251001", "claude-sonnet-5", "claude-fable-5-1[1m]", " Claude-Opus-4-8 "].map(claudeModelName)).toEqual(["Mythos 5.2", "Haiku 4.5", "Sonnet 5", "Fable 5.1", "Opus 4.8"]);
+    expect(["claude-mythos-5-2", "claude-haiku-4-5-20251001", "claude-sonnet-5", "claude-fable-5-1[1m]", " Claude-Opus-4-8 ", "claude-opus-5-6"].map(claudeModelName)).toEqual(["Mythos 5.2", "Haiku 4.5", "Sonnet 5", "Fable 5.1", "Opus 4.8", "Opus 5.6"]);
     // Anything else is shown as it's written.
     expect(["gpt-6-astra", "claude-3-5-sonnet-20241022", "opus", "", null].map(claudeModelName)).toEqual([null, null, null, null, null]);
     for (const id of CLAUDE_KNOWN_MODELS) expect(claudeModelName(id), id).toMatch(/^[A-Z][a-z]+ \d+(\.\d+)?$/);
@@ -817,23 +826,47 @@ describe("Claude Code's models, as a picker wants them", () => {
 
   test("every model it lists: the newest of each family to pick from, the versions before them under More models", () => {
     const list = claudeUsualFirst(claudeModelOptions(FULL));
-    expect(usual(list)).toEqual(["Opus 5.5", "Fable 5.2", "Sonnet 5.5", "Haiku 5.5", "Mythos 5.2"]);
-    expect(more(list)).toEqual(["Fable 5.1", "Haiku 4.5", "Sonnet 5", "Opus 5", "Fable 5", "Opus 4.8", "Opus 4.7", "Opus 4.6", "Mythos 5.1"]);
+    expect(usual(list)).toEqual(["Opus 5.6", "Fable 5.2", "Sonnet 5.6", "Haiku 5.5", "Mythos 5.2"]);
+    expect(more(list)).toEqual(["Opus 5.5", "Sonnet 5.5", "Fable 5.1", "Haiku 4.5", "Sonnet 5", "Opus 5", "Fable 5", "Opus 4.8", "Opus 4.7", "Opus 4.6", "Mythos 5.1"]);
     // Nothing is added to a list that names them all, and nothing is lost: each is there once, by the id it's started with.
     expect(list.map((m) => m.id).sort()).toEqual(claudeModelOptions(FULL).map((m) => m.id).sort());
     expect(list.find((m) => m.label === "Mythos 5.2")).toMatchObject({ id: "claude-mythos-5-2", efforts: ["low", "high"], description: "What it's for" });
-    expect(list.filter((m) => m.isDefault).map((m) => m.label)).toEqual(["Opus 5.5"]);
+    expect(list.filter((m) => m.isDefault).map((m) => m.label)).toEqual(["Opus 5.6"]);
+    expect(list.some((m) => m.description === NEWER_THAN_IT || m.description === NOT_IN_ITS_LIST)).toBe(false);
   });
 
-  test("a list of four: Mythos 5.2 and the rest can still be picked, under More models, and say they may not be available", () => {
+  test("a Claude Code from before Opus 5.6 and Sonnet 5.6: both offered with the usual models, saying they're new since it came out", () => {
+    const list = claudeUsualFirst(claudeModelOptions(BEFORE));
+    // Each just before its family's; its default stays one to pick, and Sonnet 5.5 goes under More models.
+    expect(usual(list)).toEqual(["Opus 5.6", "Opus 5.5", "Fable 5.2", "Sonnet 5.6", "Haiku 5.5", "Mythos 5.2"]);
+    expect(more(list)).toEqual(["Sonnet 5.5", "Fable 5.1", "Haiku 4.5", "Sonnet 5", "Opus 5", "Fable 5", "Opus 4.8", "Opus 4.7", "Opus 4.6", "Mythos 5.1"]);
+    // Started by its full name (that Claude Code runs it all the same), with the effort levels its default takes.
+    expect(list.find((m) => m.label === "Opus 5.6")).toEqual({ id: "claude-opus-5-6", label: "Opus 5.6", description: NEWER_THAN_IT, efforts: ["low", "high"], defaultEffort: null, isDefault: false, fast: null, more: false });
+    expect(list.find((m) => m.label === "Sonnet 5.6")).toMatchObject({ id: "claude-sonnet-5-6", description: NEWER_THAN_IT, more: false });
+    expect(list.filter((m) => m.isDefault).map((m) => m.label)).toEqual(["Opus 5.5"]);
+    // Nothing else is added: the rest it names already.
+    expect(list.map((m) => m.id).filter((id) => !claudeModelOptions(BEFORE).some((m) => m.id === id))).toEqual(["claude-opus-5-6", "claude-sonnet-5-6"]);
+  });
+
+  test("a list of four: the new ones with them, Mythos 5.2 and the rest under More models, saying they may not be available", () => {
     const list = claudeUsualFirst(claudeModelOptions(FOUR));
-    expect(usual(list)).toEqual(["Opus 5.5", "Fable 5.2", "Sonnet 5.5", "Haiku 5.5"]);
-    expect(more(list)).toEqual(["Mythos 5.2", "Mythos 5.1", "Fable 5.1", "Fable 5", "Opus 5", "Sonnet 5", "Opus 4.8", "Opus 4.7", "Opus 4.6", "Haiku 4.5"]);
+    expect(usual(list)).toEqual(["Opus 5.6", "Opus 5.5", "Fable 5.2", "Sonnet 5.6", "Haiku 5.5"]);
+    expect(more(list)).toEqual(["Sonnet 5.5", "Mythos 5.2", "Mythos 5.1", "Fable 5.1", "Fable 5", "Opus 5", "Sonnet 5", "Opus 4.8", "Opus 4.7", "Opus 4.6", "Haiku 4.5"]);
     const mythos = list.find((m) => m.label === "Mythos 5.2")!;
-    // Started by the name the API takes, with the effort levels the newest models take.
+    // A family it lists none of isn't one it offers this account: started by the name the API takes, with the effort
+    // levels the newest models take, and saying it may not be available.
     expect(mythos).toMatchObject({ id: "claude-mythos-5-2", more: true, description: NOT_IN_ITS_LIST, efforts: ["low", "high"], isDefault: false });
+    expect(list.find((m) => m.label === "Opus 5")).toMatchObject({ more: true, description: NOT_IN_ITS_LIST });
     // One the list names already (by what an alias stands for) isn't offered twice.
     expect(list.filter((m) => [m.id, m.resolvedModel].includes("claude-opus-5-5")).map((m) => m.id)).toEqual(["opus"]);
+  });
+
+  test("a model Claude Code says this account can't use isn't offered from the known ones either", () => {
+    const unavailable = [{ value: "claude-mythos-5-2", resolvedModel: "claude-mythos-5-2", displayName: "Mythos 5.2 (disabled)", disabled: true }, { value: "claude-sonnet-5-6", disabled: true }];
+    const list = claudeUsualFirst(claudeModelOptions(FOUR), CLAUDE_KNOWN_MODELS, unavailable);
+    expect(list.some((m) => m.id === "claude-mythos-5-2" || m.id === "claude-sonnet-5-6")).toBe(false);
+    // So Sonnet 5.5 stays the Sonnet to pick.
+    expect(usual(list)).toEqual(["Opus 5.6", "Opus 5.5", "Fable 5.2", "Sonnet 5.5", "Haiku 5.5"]);
   });
 
   test("the default model is never put away, a model with no version stays where it is, and no list means none", () => {
@@ -843,5 +876,12 @@ describe("Claude Code's models, as a picker wants them", () => {
     // An API key's own More models stay More models, and its list is taken as it is (nothing known is added).
     const key = claudeUsualFirst([...claudeModelOptions(FOUR), { id: "claude-opus-4-6", label: "Opus 4.6", description: null, efforts: [], defaultEffort: null, isDefault: false, fast: null, more: true }], []);
     expect(more(key)).toEqual(["Opus 4.6"]);
+    // Unless it's newer than every model of its family Claude Code lists: then it came out after that Claude Code.
+    const newer = { id: "claude-opus-5-6", label: "Claude Opus 5.6", description: null, efforts: ["low", "medium", "high"], defaultEffort: null, isDefault: false, fast: null, more: true };
+    const keyNew = claudeUsualFirst([...claudeModelOptions(FOUR), newer, { id: "claude-mythos-5-3", label: "Claude Mythos 5.3", description: null, efforts: [], defaultEffort: null, isDefault: false, fast: null, more: true }], []);
+    expect(usual(keyNew)).toEqual(["Claude Opus 5.6", "Opus 5.5", "Fable 5.2", "Sonnet 5.5", "Haiku 5.5"]);
+    expect(keyNew.find((m) => m.id === "claude-opus-5-6")).toMatchObject({ more: false, description: NEWER_THAN_IT, efforts: ["low", "medium", "high"] });
+    // (A family Claude Code lists none of stays under More models, however new.)
+    expect(more(keyNew)).toEqual(["Claude Mythos 5.3"]);
   });
 });

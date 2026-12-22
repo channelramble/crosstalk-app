@@ -6,7 +6,7 @@ import { chatContextSize, type ModelCatalog, type ModelOption, type ServerEvent 
 import "../src/providers/all";
 import { App } from "../src/app";
 import { providerModule, registerProvider, type ModelContextInfo } from "../src/providers";
-import { anthropicEfforts, anthropicModels, claudeContext, claudeMoreModels, claudeProvider, withClaudeControl, CLAUDE_KNOWN_MODELS, NOT_IN_ITS_LIST } from "../src/providers/claude";
+import { anthropicEfforts, anthropicModels, claudeContext, claudeMoreModels, claudeProvider, withClaudeControl, CLAUDE_KNOWN_MODELS, NEWER_THAN_IT, NOT_IN_ITS_LIST } from "../src/providers/claude";
 import { processesEnding, processGrace } from "../src/util/process";
 import { codexContextFrom, codexProvider } from "../src/providers/codex";
 import { geminiModelOptions } from "../src/providers/gemini";
@@ -252,17 +252,25 @@ test("Claude Code: its models, and each one's context window, from a Claude Code
   const app = claudeApp({ PATH, FAKE_CLAUDE_PAID_OUT: paid, FAKE_CLAUDE_ARGS_OUT: argsLog });
   const bin = join(FIX, "fake-claude");
   const models = await claudeProvider.listModels!(app, bin);
-  // What Claude Code lists is what's picked from, as it is.
-  expect(models.filter((m) => !m.more).map((m) => m.id)).toEqual(["opus", "claude-sonnet-4-6", "haiku", "retired"]);
-  // An account on a plan: under More models are the Claude models its list doesn't name (it takes them by full name),
-  // each saying it may not be available. Nothing is asked of anyone to offer them.
-  const listedNames = models.filter((m) => !m.more).flatMap((m) => [m.id, m.resolvedModel ?? ""]);
-  expect(models.filter((m) => m.more).map((m) => m.id)).toEqual(CLAUDE_KNOWN_MODELS.filter((id) => !listedNames.includes(id) && !listedNames.includes(id.replace(/-\d{8}$/, ""))));
-  expect(models.filter((m) => m.more).length).toBeGreaterThan(8);
-  expect(models.filter((m) => m.more).every((m) => m.description === NOT_IN_ITS_LIST)).toBe(true);
+  // What Claude Code lists is what's picked from, the newest of each family. This one is from before Opus 5.6, Sonnet 5.6
+  // and Haiku 5.5 (it lists Opus 5.5, Sonnet 4.6 and Haiku 4.5): those came out after it, and are offered with them,
+  // each just before its family's, saying so. Its default stays one to pick.
+  const listedIds = ["opus", "claude-sonnet-4-6", "haiku", "retired"];
+  expect(models.filter((m) => !m.more).map((m) => m.id)).toEqual(["claude-opus-5-6", "opus", "claude-sonnet-5-6", "claude-haiku-5-5", "retired"]);
+  expect(models.filter((m) => m.description === NEWER_THAN_IT).map((m) => m.id)).toEqual(["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"]);
+  expect(models.find((m) => m.isDefault)?.id).toBe("opus");
+  // An account on a plan: under More models are the versions before those, and the Claude models its list doesn't name
+  // (it takes them by full name), each of those saying it may not be available. Not Fable 5.1, which it lists as not for
+  // this account (greyed out in its picker). Nothing is asked of anyone to offer them.
+  expect(models.filter((m) => m.more && listedIds.includes(m.id)).map((m) => m.id)).toEqual(["claude-sonnet-4-6", "haiku"]);
+  const named = [...models.filter((m) => !m.more || listedIds.includes(m.id)).flatMap((m) => [m.id, m.resolvedModel ?? ""]), "claude-fable-5-1"];
+  expect(models.filter((m) => m.more && !listedIds.includes(m.id)).map((m) => m.id)).toEqual(CLAUDE_KNOWN_MODELS.filter((id) => !named.includes(id)));
+  expect(models.filter((m) => m.more && !listedIds.includes(m.id)).length).toBeGreaterThan(8);
+  expect(models.filter((m) => m.more && !listedIds.includes(m.id)).every((m) => m.description === NOT_IN_ITS_LIST)).toBe(true);
   expect(models.find((m) => m.id === "claude-mythos-5-2")).toMatchObject({ label: "Mythos 5.2", more: true });
+  expect(models.some((m) => m.id === "claude-fable-5-1")).toBe(false);
   // (Sized here: the ones its own list names. The known ones beside them are sized the same way, like any More model: below.)
-  const sizes = await claudeProvider.modelContext!(app, bin, models.filter((m) => !m.more));
+  const sizes = await claudeProvider.modelContext!(app, bin, models.filter((m) => listedIds.includes(m.id)));
   expect(sizes.opus).toEqual({ contextWindow: 1_000_000, compactAt: 967_000 });
   expect(sizes["claude-sonnet-4-6"]).toEqual({ contextWindow: 200_000, compactAt: 167_000 });
   // By the model's full name as well: that's what a helper agent's transcript names.
@@ -286,9 +294,12 @@ test("Claude Code: its models, and each one's context window, from a Claude Code
   expect(jsonLines(paid).map((r) => [r.model, r.max_tokens])).toEqual([["claude-sonnet-4-6", 1]]);
   rmSync(paid);
 
-  // A model its picker doesn't list (an API key's More models) is sized the same way, for free.
+  // A model its picker doesn't list (an API key's More models) is sized the same way, for free; and so is one that came
+  // out after it (the 1M an older Claude Code gives Opus 5.6 too).
   const more = { ...opt("claude-opus-4-8"), more: true };
   expect(await claudeProvider.modelContext!(app, bin, [more])).toEqual({ "claude-opus-4-8": { contextWindow: 1_000_000, compactAt: 967_000 } });
+  expect(await claudeProvider.modelContext!(app, bin, [models.find((m) => m.id === "claude-opus-5-6")!])).toEqual({ "claude-opus-5-6": { contextWindow: 1_000_000, compactAt: 967_000 } });
+  expect(jsonLines(paid)).toEqual([]);
 
   // One that Claude Code's cached model access marks as not entitled (the plan's, which an API key shares): started on it,
   // Claude Code first checks it with a one-token request. That goes to the stand-in, even when the user's own settings
@@ -307,7 +318,9 @@ test("Claude Code: its models, and each one's context window, from a Claude Code
   // settings leave it out), doesn't run here: marked so with the model that ran. One of its own list just isn't given
   // that model's size.
   const standIn = claudeApp({ PATH, FAKE_CLAUDE_PAID_OUT: paid, FAKE_CLAUDE_STAND_IN: "claude-opus-4-8=claude-opus-5-5,claude-sonnet-4-6=claude-opus-5-5" });
-  expect(await claudeProvider.modelContext!(standIn, bin, [more, models[1]])).toEqual({ "claude-opus-4-8": { contextWindow: null, runsAs: "claude-opus-5-5" } });
+  // (Sonnet 4.6 as its own list names it: under More models here, since Sonnet 5.6 came out after this Claude Code.)
+  const ownSonnet = { ...models.find((m) => m.id === "claude-sonnet-4-6")!, more: false };
+  expect(await claudeProvider.modelContext!(standIn, bin, [more, ownSonnet])).toEqual({ "claude-opus-4-8": { contextWindow: null, runsAs: "claude-opus-5-5" } });
   expect(jsonLines(paid)).toEqual([]);
 
   expect(claudeContext({ maxTokens: 200_000, autoCompactThreshold: 167_000, isAutoCompactEnabled: false })).toEqual({ contextWindow: 200_000, compactAt: null });
@@ -464,8 +477,10 @@ test("More models for a Claude API key: Anthropic's Models API, asked with that 
     // A account on a plan can't say more and isn't asked: Anthropic never hears from it.
     const asked = seen.length;
     const plan = await app.providers.models("claude");
-    // (Its More models are the known ones its list doesn't name: none of them came from Anthropic's API.)
-    expect(plan.models.filter((m) => m.more).every((m) => m.description === NOT_IN_ITS_LIST)).toBe(true);
+    // (Its More models are Claude Code's own older ones and the known ones its list doesn't name: none of them came from
+    // Anthropic's API.)
+    expect(plan.models.filter((m) => m.more).every((m) => m.description === NOT_IN_ITS_LIST || ["claude-sonnet-4-6", "haiku"].includes(m.id))).toBe(true);
+    expect(plan.models.some((m) => ["claude-fable-5-0", "claude-opus-4-1-20250805", "claude-sonnet-4-5-20250929"].includes(m.id))).toBe(false);
     expect(seen.length).toBe(asked);
     expect(seen.every((s) => s.method === "GET" && s.path.startsWith("/v1/models"))).toBe(true);
     expect(jsonLines(paid)).toEqual([]);
@@ -571,7 +586,7 @@ for await (const chunk of Bun.stdin.stream()) {
   const env = { PATH: process.env.PATH ?? "" };
   try {
     const started = Date.now();
-    expect((await claudeProvider.listModels!(claudeApp(env), bin)).filter((m) => !m.more).map((m) => m.id)).toEqual(["opus"]);
+    expect((await claudeProvider.listModels!(claudeApp(env), bin)).filter((m) => !m.more).map((m) => m.id)).toEqual(["claude-opus-5-6"]);
     // A question it never answers gives up at the time limit instead of waiting forever.
     const answer = await withClaudeControl(bin, env, 300, async (ask) => {
       await ask({ subtype: "initialize" });
