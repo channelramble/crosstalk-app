@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.13.5
+
+- **Claude Code keeps itself up to date.** Claude Code updates itself only while it runs in a terminal, and Crosstalk
+  runs it without one, so it stayed on the version it was installed with (on one Mac, a month old and without Opus
+  5.6). Crosstalk now runs Claude Code's own updater a few minutes after it starts and every four hours. Chats move to
+  a new version when their Claude Code next starts; a reply that's running isn't touched. Claude Code is left alone if
+  its updates are turned off in its own settings (`DISABLE_AUTOUPDATER`), if it was installed with Homebrew or npm, or
+  while the disk is nearly full. Settings → Accounts says which, and when it last updated.
+
 ## 0.13.4
 
 - **Opus 5.6 and Sonnet 5.6.** Anthropic released both on 21 December. Claude Code 2.1.354 and later lists them

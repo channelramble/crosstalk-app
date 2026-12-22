@@ -3,6 +3,7 @@
 // Add sheet sends; this is only the list.)
 import { CHAT_PROVIDERS, PROVIDER_INFO, isServiceOnlyAgent, type AccountSpend, type AgentAccount, type ChatProvider, type ModelCatalog, type Provider, type ProviderStatus } from "@crosstalk/shared";
 import { openCodeState, type Outcome, type Tone } from "./services";
+import { agoWords } from "./chatList";
 
 /** The list's headings, in order: each agent's own accounts, then the services, then your own models. */
 export type AccountGroupId = ChatProvider | "services" | "own";
@@ -127,7 +128,10 @@ export interface AgentLine {
   note: string | null;
 }
 
-export function agentLine(provider: Provider, status: ProviderStatus | undefined): AgentLine {
+/** How long an update is mentioned under the agent's line: a week. */
+const UPDATED_NEWS_MS = 7 * 24 * 3600_000;
+
+export function agentLine(provider: Provider, status: ProviderStatus | undefined, now = Date.now()): AgentLine {
   const name = PROVIDER_INFO[provider].name;
   if (!status || !status.checkedAt) return { text: `${name} · checking…`, tone: "idle", action: null, note: null };
   if (!status.installed) return { text: `${name} · not installed`, tone: "warn", action: "Install", note: provider === "opencode" ? "Install it to run a service with it." : null };
@@ -135,6 +139,14 @@ export function agentLine(provider: Provider, status: ProviderStatus | undefined
   if (provider === "opencode") {
     const s = openCodeState(status);
     if (s.action) return { text: `${name}${version} · ${s.word.toLowerCase()}`, tone: "warn", action: s.action, note: s.line };
+  }
+  // Claude Code, which the hub keeps up to date (hub/src/claudeUpdates.ts): that it does, or why not, and what it last did.
+  const u = status.updates;
+  if (u && !u.on) return { text: `${name}${version} · installed`, tone: "ok", action: null, note: u.why };
+  if (u?.error) return { text: `${name}${version} · installed`, tone: "warn", action: null, note: `It couldn't update itself: ${u.error.replace(/[.\s]+$/, "")}. It tries again in a few hours, or tap Update.` };
+  if (u) {
+    const news = u.updatedAt && u.to && now - u.updatedAt < UPDATED_NEWS_MS ? `Updated itself to ${u.to} ${agoWords(u.updatedAt, now, true)}. Chats move to it when their Claude Code next starts.` : null;
+    return { text: `${name}${version} · updates itself`, tone: "ok", action: null, note: news };
   }
   return { text: `${name}${version} · installed`, tone: "ok", action: null, note: null };
 }

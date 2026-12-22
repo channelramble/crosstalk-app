@@ -50,14 +50,14 @@ import { HOME, HUB_VERSION, RUN_DIR, readSecrets, writeSecret, type HubConfig } 
 import { newId, secretToken } from "./util/ids";
 import { logger } from "./util/log";
 import { cutText } from "./util/text";
-import { Providers } from "./providers";
+import { Providers, run as runAgentCommand } from "./providers";
 import { PtyManager } from "./pty";
 import { Push } from "./push";
 import { Computers } from "./computers";
 import { cleanupUploads, shareImages } from "./uploads";
 import { Chats } from "./chats";
 import { dropForkCopies } from "./duplicate";
-import { Storage } from "./storage";
+import { Storage, diskSpace } from "./storage";
 import { Machines } from "./machines";
 import { CrossChat } from "./xchat";
 import { askTailscale, tailscaleIPv4 } from "./tailscale";
@@ -71,6 +71,7 @@ import { FACTORY_SCREEN, ScreenManager } from "./screen";
 import { Updater } from "./update";
 import { LimitWarnings } from "./limitWarnings";
 import { SelfUpdate, releaseSource } from "./selfUpdate";
+import { ClaudeUpdates } from "./claudeUpdates";
 import { hubService, stagedBuild, takeNextBuild } from "./setup/system";
 import { isModelAlias, modelName, pickModel, userNamed } from "./agents/model-lock";
 import { forgetConversation } from "./agents/builtin";
@@ -133,6 +134,8 @@ export class App {
   readonly screen: ScreenManager;
   readonly updater: Updater;
   readonly selfUpdate: SelfUpdate;
+  /** Claude Code kept up to date (its own updater runs only in a terminal session, and Crosstalk starts it without one). */
+  readonly claudeUpdates: ClaudeUpdates;
   /** Ask others (asks.ts): one-shot questions to other agents about a message, answered into cards. */
   readonly asks: Asks;
   /** Helpers that run for a chat's agent on another account (helpers.ts). */
@@ -327,6 +330,22 @@ export class App {
       },
       changed: () => this.bus.emit({ t: "hub", hub: this.hubInfo() }),
     });
+    this.claudeUpdates = new ClaudeUpdates({
+      bin: () => this.providers.which("claude"),
+      env: () => this.providers.agentEnv(),
+      run: runAgentCommand,
+      freeBytes: () => {
+        try {
+          return diskSpace(homedir()).free;
+        } catch {
+          return null;
+        }
+      },
+      // Claude Code's line in Settings is asked again: a new version, and what the look found.
+      changed: () => void this.providers.refresh("claude").catch(() => {}),
+      load: () => this.store.kvGet("claudeUpdates"),
+      save: (json) => this.store.kvSet("claudeUpdates", json),
+    });
     // Updates from the app: a newer release is offered, and one button downloads it to where the Updater finds it.
     // Only Crosstalk's own program does any of it: a hub run from its source (every test's) asks GitHub nothing.
     this.selfUpdate = new SelfUpdate({
@@ -440,6 +459,8 @@ export class App {
     if (this.opts.dbPath !== ":memory:") this.updater.start();
     // And a newer release on GitHub is looked for now and then (selfUpdate.ts).
     if (this.opts.dbPath !== ":memory:") this.selfUpdate.start();
+    // And Claude Code is kept up to date the way it keeps itself in a terminal (claudeUpdates.ts).
+    if (this.opts.dbPath !== ":memory:") this.claudeUpdates.start();
   }
 
   /**
@@ -1530,6 +1551,7 @@ export class App {
     this.screen.shutdown();
     this.updater.stop();
     this.selfUpdate.stop();
+    this.claudeUpdates.stop();
     this.push.stopRetries();
     this.busy?.stop();
     this.storage.stop();

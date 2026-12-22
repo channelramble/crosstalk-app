@@ -754,6 +754,8 @@ export class Providers {
         }
       }
     }
+    // How the hub keeps Claude Code up to date (claudeUpdates.ts), for its line in Settings → Accounts.
+    if (p === "claude") st.updates = this.app.claudeUpdates?.state() ?? null;
     const prev = this.statuses.get(p);
     this.statuses.set(p, st);
     if (prev && (prev.version !== st.version || prev.signedIn !== st.signedIn)) this.agentChanged(p, DEFAULT_ACCOUNT);

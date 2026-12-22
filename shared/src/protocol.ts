@@ -921,6 +921,21 @@ export interface ProviderStatus {
   authMethod: string | null;
   error: string | null;
   checkedAt: number;
+  /** How the agent is kept up to date by the hub (Claude Code: hub/src/claudeUpdates.ts); absent for the others. */
+  updates?: AgentUpdates | null;
+}
+
+/** An agent the hub keeps up to date: whether it does, the last look for a newer version, and the last update. */
+export interface AgentUpdates {
+  /** Whether the hub keeps it up to date; why not when it doesn't, in words. */
+  on: boolean;
+  why: string | null;
+  checkedAt: number | null;
+  updatedAt: number | null;
+  from: string | null;
+  to: string | null;
+  /** Why the last look didn't finish, in words; null when it did. */
+  error: string | null;
 }
 
 /** A model an agent offers, as its own CLI reports it (Claude Code's /model list, Codex's model/list). */

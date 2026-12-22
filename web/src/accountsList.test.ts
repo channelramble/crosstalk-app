@@ -92,3 +92,25 @@ test("an agent is one line: its name, version and whether it's installed", () =>
   expect(agentLine("opencode", st({ provider: "opencode", version: "0.0.1" }))).toMatchObject({ text: "OpenCode 0.0.1 · other version", action: "Update" });
   expect(agentLine("opencode", st({ provider: "opencode", installed: false, version: null }))).toMatchObject({ action: "Install", note: "Install it to run a service with it." });
 });
+
+test("Claude Code's line says the hub keeps it up to date, what it last did, and why not when it doesn't", () => {
+  const now = Date.UTC(2026, 11, 22, 12);
+  const st = (updates: ProviderStatus["updates"], over: Partial<ProviderStatus> = {}): ProviderStatus => ({ provider: "claude", installed: true, version: "2.1.355", binPath: "/bin/claude", signedIn: true, error: null, checkedAt: 1, updates, ...over }) as ProviderStatus;
+  const on = { on: true, why: null, checkedAt: now - 3600_000, updatedAt: null, from: null, to: null, error: null };
+  expect(agentLine("claude", st(on), now)).toEqual({ text: "Claude Code 2.1.355 · updates itself", tone: "ok", action: null, note: null });
+  // An update in the last week is mentioned, with when chats move to it.
+  expect(agentLine("claude", st({ ...on, updatedAt: now - 2 * 3600_000, from: "2.1.330", to: "2.1.355" }), now).note).toBe("Updated itself to 2.1.355 2 hours ago. Chats move to it when their Claude Code next starts.");
+  expect(agentLine("claude", st({ ...on, updatedAt: now - 8 * 24 * 3600_000, from: "2.1.330", to: "2.1.355" }), now).note).toBeNull();
+  // A look that didn't finish: said, and the line isn't green.
+  expect(agentLine("claude", st({ ...on, error: "Only 1.2 GB free on this machine: it updates once there's more room." }, { version: "2.1.330" }), now)).toEqual({
+    text: "Claude Code 2.1.330 · installed",
+    tone: "warn",
+    action: null,
+    note: "It couldn't update itself: Only 1.2 GB free on this machine: it updates once there's more room. It tries again in a few hours, or tap Update.",
+  });
+  // Turned off in Claude Code's own settings, or installed another way: why, in its words.
+  const off = { ...on, on: false, why: "Its updates are turned off in Claude Code's own settings (set by env: DISABLE_AUTOUPDATER)." };
+  expect(agentLine("claude", st(off), now)).toEqual({ text: "Claude Code 2.1.355 · installed", tone: "ok", action: null, note: off.why });
+  // A hub from before it says nothing about updates.
+  expect(agentLine("claude", st(undefined), now).text).toBe("Claude Code 2.1.355 · installed");
+});
