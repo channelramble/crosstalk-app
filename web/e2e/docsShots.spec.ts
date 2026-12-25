@@ -3,6 +3,7 @@ import type { Activity, Approval, BackgroundTask, Member, Message, ModelCatalog,
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { test, expect } from "./fixtures";
+import { PRESETS, isEra } from "../src/theme";
 
 /*
  * The pictures in README.md and docs/GETTING-STARTED.md (docs/images/phone-*.png), taken from the app itself with
@@ -177,6 +178,34 @@ test("pictures for the README and the guide", async ({ browser, token }) => {
     await expect(page.locator(".topbar").first()).toBeVisible();
     await page.waitForLoadState("networkidle");
   };
+
+  // Optional full-size comparison of the system themes, with the same synthetic content in each one.
+  if (process.env.CT_ERA_SHOTS) {
+    await open("/settings/appearance", false);
+    for (const p of PRESETS.filter((p) => isEra(p.group))) {
+      if (process.env.CT_ERA_SHOTS !== "all" && !process.env.CT_ERA_SHOTS.split(",").includes(p.id)) continue;
+      await page.goto("/#/settings/appearance");
+      await page.getByRole("group", { name: "Theme collections" }).getByRole("button", { name: p.group, exact: true }).click();
+      await page.locator(`[data-theme-tile="${p.id}"]`).click();
+      await expect(page.locator("html")).toHaveAttribute("data-era", p.id);
+      await page.mouse.move(0, 0);
+      if (["ps2", "material-you", "ios6", "windows-8"].includes(p.id)) {
+        await page.locator(".theme-collections").scrollIntoViewIfNeeded();
+        await shot(p.id + "-picker");
+      }
+      await page.goto(`/#/room/${t.ids.done}`);
+      await expect(page.locator(".messages").getByText("Starter")).toBeVisible();
+      await shot(p.id + "-chat");
+      await page.goto("/#/settings");
+      await expect(page.locator(".settings-search")).toBeVisible();
+      await shot(p.id + "-settings");
+      await page.goto(`/#/room/${t.ids.work}`);
+      await expect(page.locator(".messages").getByText("git push origin fix/login-race").first()).toBeVisible();
+      await shot(p.id + "-work");
+    }
+    await context.close();
+    return;
+  }
 
   // The welcome card on a new machine.
   scene = "new";

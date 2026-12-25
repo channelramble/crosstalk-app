@@ -13,6 +13,9 @@ import {
   DEFAULT_CUSTOM,
   DEFAULT_SETTINGS,
   deserialize,
+  devicePaint,
+  ERA_GROUPS,
+  isEra,
   GRADIENT_STARTS,
   gradientCss,
   groundOf,
@@ -189,6 +192,31 @@ describe("OLED black is the look the stylesheet draws by itself", () => {
 });
 
 describe("the presets", () => {
+  test("the four system collections have their own controls under Flat, including the first paint after a reload", () => {
+    const ids = [
+      ["xbox", "xbox360", "ps2", "gamecube", "wii", "ps3"],
+      ["material-you", "material-expressive", "material-2", "material-1", "kitkat", "honeycomb", "android-classic"],
+      ["ios3", "ios6", "ios10", "ios15", "ios27"],
+      ["windows-phone", "windows-8", "windows-10"],
+    ];
+    for (const [i, group] of ERA_GROUPS.entries()) {
+      expect(PRESETS.filter((p) => p.group === group).map((p) => p.id)).toEqual(ids[i]!);
+    }
+    for (const p of PRESETS) {
+      const settings = { ...DEFAULT_SETTINGS, theme: p.id };
+      const paint = devicePaint(settings);
+      const marker = isEra(p.group) ? p.id : undefined;
+      expect(paint?.attrs["data-era"]).toBe(marker);
+      expect(devicePaint(settings, true)?.attrs["data-era"]).toBe(marker);
+      const saved = serialize(settings, paint);
+      expect(devicePaint(deserialize(saved))).toEqual(paint);
+      expect(JSON.parse(saved).paint?.attrs["data-era"]).toBe(marker);
+      for (const { id: texture } of TEXTURES) {
+        if (texture !== "flat") expect(devicePaint({ ...settings, texture })?.attrs["data-era"]).toBeUndefined();
+      }
+    }
+  });
+
   test("there's a spread of them, each with a name, a group and a line about it", () => {
     expect(PRESETS.length).toBeGreaterThanOrEqual(12);
     expect(new Set(PRESETS.map((p) => p.id)).size).toBe(PRESETS.length);

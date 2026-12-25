@@ -130,6 +130,8 @@ Gemini and more).
 
 - **Notifications**: Settings → This device → Notifications → turn notifications on for this device.
 - **Theme**: Settings → This device → Theme, for a different look on this device (or your own colours or picture).
+  Browse **Consoles**, **Android**, **iOS** or **Windows** and tap a preview to apply it. If you have a texture
+  such as Aero turned on, **Use original controls** switches back to Flat and restores the theme’s buttons and bars.
 - **Agent defaults**: Settings → New chats → each agent's model, effort and permission level for new chats.
 - **Templates**: Settings → New chats → Templates, for prompts you use often.
 - **Another machine**: Settings → Machines → Add a machine that runs Crosstalk.

@@ -7,6 +7,8 @@ import {
   customFromPreset,
   DEFAULT_CUSTOM,
   DEFAULT_SETTINGS,
+  ERA_GROUPS,
+  isEra,
   GRADIENT_STARTS,
   gradientCss,
   hasSeeThrough,
@@ -32,6 +34,8 @@ import { choosePicture, removePicture, resetTheme, setTheme, useDeviceLessGlass,
 import { useStore } from "../store";
 import { ConfirmButton, Switch } from "../ui";
 
+const collections = ["All", ...ERA_GROUPS, "Yours"] as const;
+
 /**
  * Settings → This device → Theme: the looks to pick from, each drawn small in its own colours and put on the moment
  * it's tapped; then your own (a colour, a gradient or a picture, with what panels look like over it), which changes the
@@ -40,10 +44,15 @@ import { ConfirmButton, Switch } from "../ui";
  * Kept on this device only (themeDevice.ts).
  */
 export function ThemeSection() {
+  const [collection, browse] = useState<(typeof collections)[number]>("All");
   const theme = useTheme();
   const picture = usePictureUrl();
   const deviceCalm = useDeviceLessGlass();
   const set = (next: Partial<ThemeSettings>) => setTheme({ ...theme, ...next });
+  const startCustom = (id: string) => {
+    if (collection !== "All") browse("Yours");
+    set({ theme: CUSTOM_THEME, custom: customFromPreset(id, theme.custom) });
+  };
   const custom = theme.theme === CUSTOM_THEME;
   const changedCustom = JSON.stringify(theme.custom) !== JSON.stringify(DEFAULT_CUSTOM);
   const preset = presetById(theme.theme);
@@ -56,15 +65,21 @@ export function ThemeSection() {
     <>
       <div className="card theme-card">
         <div className="help">How Crosstalk looks on this device. Your other devices keep their own look.</div>
+        <div className="theme-collections" role="group" aria-label="Theme collections">
+          {collections.map((name) => (
+            <button type="button" key={name} aria-pressed={collection === name} onClick={() => browse(name)}>{name}</button>
+          ))}
+        </div>
         <div className="theme-tiles" role="radiogroup" aria-label="Theme" onKeyDown={arrowKeys}>
           {PRESET_GROUPS.map((group) => {
+            if (collection !== "All" && collection !== group) return null;
             // The looks made for a texture: the ones for the texture in use first, marked as going with it; each of the
             // others says whose it is. Any of them works under any texture.
             const inGroup = PRESETS.filter((p) => p.group === group);
             const shown = [...inGroup.filter((p) => p.for === theme.texture), ...inGroup.filter((p) => p.for !== theme.texture)];
             if (!shown.length) return null;
             return (
-              <div className="theme-group" key={group}>
+              <div className={isEra(group) ? "theme-group era-group" : "theme-group"} key={group}>
                 <div className="theme-group-name">{group}</div>
                 <div className="theme-grid">
                   {shown.map((p) => (
@@ -84,13 +99,26 @@ export function ThemeSection() {
               </div>
             );
           })}
-          <div className="theme-group">
-            <div className="theme-group-name">Yours</div>
-            <div className="theme-grid">
-              <Tile id={CUSTOM_THEME} name="Your own" about="Your colours, a gradient or a picture." on={custom} vars={ownPreview} onPick={() => set({ theme: CUSTOM_THEME })} />
+          {(collection === "All" || collection === "Yours") && (
+            <div className="theme-group">
+              <div className="theme-group-name">Yours</div>
+              <div className="theme-grid">
+                <Tile id={CUSTOM_THEME} name="Your own" about="Your colours, a gradient or a picture." on={custom} vars={ownPreview} onPick={() => set({ theme: CUSTOM_THEME })} />
+              </div>
             </div>
-          </div>
+          )}
         </div>
+        {preset && isEra(preset.group) && (
+          <div className="theme-from" role="status">
+            <span className="help">
+              <strong>{preset.name}</strong> · {preset.about}
+              {theme.texture !== "flat" && ` ${textureName(theme.texture)} replaces this theme’s controls.`}
+            </span>
+            {theme.texture !== "flat" && (
+              <button type="button" className="btn small" onClick={() => set({ texture: "flat" })}>Use original controls</button>
+            )}
+          </div>
+        )}
         {!custom && preset && (
           <div className="theme-from">
             <span className="help">Want to change {preset.name}? Make it the start of your own theme.</span>
@@ -100,10 +128,10 @@ export function ThemeSection() {
                 label="Change this theme"
                 question="This replaces your own theme's colours."
                 confirmLabel="Replace"
-                onConfirm={() => set({ theme: CUSTOM_THEME, custom: customFromPreset(preset.id, theme.custom) })}
+                onConfirm={() => startCustom(preset.id)}
               />
             ) : (
-              <button type="button" className="btn small" onClick={() => set({ theme: CUSTOM_THEME, custom: customFromPreset(preset.id, theme.custom) })}>
+              <button type="button" className="btn small" onClick={() => startCustom(preset.id)}>
                 Change this theme
               </button>
             )}
@@ -115,13 +143,16 @@ export function ThemeSection() {
 
       <section className="card texture-card" aria-labelledby={textureId}>
         <h3 id={textureId}>Texture</h3>
-        <div className="help">What everything is made of: the bars, buttons, panels and glyphs of the whole app. It works with every theme and changes none of its colours, and the app works the same under each.</div>
+        <div className="help">Flat uses the theme’s own controls. Pick a texture to give the bars, buttons and panels a different finish while keeping the theme’s colours.</div>
         <div className="texture-grid" role="radiogroup" aria-label="Texture" onKeyDown={arrowKeys}>
           {TEXTURES.map((t) => (
             <TextureTile key={t.id} id={t.id} name={t.name} about={t.about} on={theme.texture === t.id} onPick={() => set({ texture: t.id })} />
           ))}
         </div>
-        <MadeFor texture={theme.texture} theme={theme.theme} onPick={(id) => set({ theme: id })} />
+        <MadeFor texture={theme.texture} theme={theme.theme} onPick={(id) => {
+          browse("All");
+          set({ theme: id });
+        }} />
       </section>
 
       <section className="card" aria-label="Reduce see-through effects">
@@ -147,7 +178,10 @@ export function ThemeSection() {
           question="Back to OLED black and the Flat texture, and your own theme and picture are removed from this device."
           confirmLabel="Reset"
           disabled={isPristine(theme)}
-          onConfirm={() => void resetTheme()}
+          onConfirm={() => {
+            browse("All");
+            void resetTheme();
+          }}
         />
       </div>
     </>

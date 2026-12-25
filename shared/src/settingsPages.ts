@@ -81,7 +81,7 @@ export const SETTINGS_PAGES: SettingsPage[] = [
     about: "Notifications, theme, text size, navigation, paired devices",
     sections: [
       { id: "notifications", title: "Notifications", keywords: ["push", "alerts", "add to home screen"] },
-      { id: "appearance", title: "Theme", keywords: ["appearance", "look", "colour", "color", "dark", "light", "oled", "background", "picture", "wallpaper", "gradient", "glass", "see-through", "blur", "accent", "your own", "reduce see-through effects", "texture", "flat", "metal", "brushed", "skeuomorphic", "aqua", "pinstripes", "gel", "liquid glass", "aero", "frosted"] },
+      { id: "appearance", title: "Theme", keywords: ["appearance", "look", "colour", "color", "dark", "light", "oled", "background", "picture", "wallpaper", "gradient", "glass", "see-through", "blur", "accent", "your own", "reduce see-through effects", "texture", "flat", "metal", "brushed", "skeuomorphic", "aqua", "pinstripes", "gel", "liquid glass", "aero", "frosted", "consoles", "xbox original", "xbox 360", "ps2", "ps3", "playstation", "gamecube", "wii", "android", "material you expressive", "material 1", "material 2", "android 4.4 kitkat", "android 3.0 honeycomb", "gingerbread", "classic android", "ios 3", "ios 6", "ios 10", "ios 15", "ios 27", "windows phone", "windows 8", "windows 10"] },
       { id: "display", title: "Text size", keywords: ["zoom", "bigger", "smaller", "font", "page size", "display"] },
       { id: "navigation", title: "Navigation", keywords: ["bottom", "bar at the bottom", "one hand", "one-handed", "thumb", "reach", "top bar", "safari", "layout"] },
       { id: "devices", title: "Paired devices", keywords: ["pair a new device", "phone", "qr", "code", "sign out", "sign out devices that go quiet", "idle"] },

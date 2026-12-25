@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { DEFAULT_SETTINGS, deserialize, isPristine, luminance, paintFor, serialize, TEXTURE_ATTR, textureAttr, THEME_KEY, toHex, type Paint, type PictureInfo, type ThemeSettings } from "./theme";
+import { DEFAULT_SETTINGS, deserialize, isPristine, luminance, devicePaint, serialize, TEXTURE_ATTR, textureAttr, THEME_KEY, toHex, type Paint, type PictureInfo, type ThemeSettings } from "./theme";
 
 /**
  * The theme on this device (theme.ts works out what it paints): kept in localStorage with what it paints, so
@@ -251,7 +251,7 @@ export async function removePicture(): Promise<void> {
 /** Changes the theme on this device, at once, and keeps it. */
 export function setTheme(next: ThemeSettings) {
   settings = next;
-  apply(paintFor(settings, lessGlass()));
+  apply(devicePaint(settings, lessGlass()));
   save();
   if (wantsPicture()) void loadPicture();
   tell();
@@ -289,7 +289,7 @@ export function initTheme() {
   settings = was.settings;
   // What index.html put on the page, so anything today's theme no longer sets comes off.
   applied = was.paint;
-  const paint = paintFor(settings, lessGlass());
+  const paint = devicePaint(settings, lessGlass());
   apply(paint);
   // A newer app works a look out differently: what's kept is brought up to date, for the next start.
   if (JSON.stringify(paint) !== JSON.stringify(was.paint)) save();
@@ -306,7 +306,7 @@ export function initTheme() {
       if (pictureUrl) URL.revokeObjectURL(pictureUrl);
       pictureUrl = null;
     }
-    apply(paintFor(settings, lessGlass()));
+    apply(devicePaint(settings, lessGlass()));
     if (wantsPicture()) void loadPicture();
     tell();
   });

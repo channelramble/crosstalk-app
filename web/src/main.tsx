@@ -28,6 +28,10 @@ import "./styles/textures/skeuo.css";
 import "./styles/textures/aqua.css";
 import "./styles/textures/glass.css";
 import "./styles/textures/aero.css";
+import "./styles/eras/consoles.css";
+import "./styles/eras/android.css";
+import "./styles/eras/ios.css";
+import "./styles/eras/windows.css";
 // Last: every duration, curve and moving rule, and the Reduce Motion policy over them all.
 import "./styles/motion.css";
 import { App } from "./App";

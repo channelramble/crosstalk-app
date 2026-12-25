@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.15.0
+
+- **21 new themes** with matching controls and previews in **Settings → This device → Theme**.
+  Filter the gallery by collection, or find themes by name in Settings search.
+  - **Consoles** includes the original Xbox, Xbox 360 Blades, PS2, GameCube, Wii and PS3.
+  - **Android** includes Material You, Material You Expressive, Material 2, Material 1, KitKat 4.4,
+    Honeycomb 3.0 and Classic Android, inspired by Gingerbread.
+  - **iOS** includes versions 3, 6, 10, 15 and 27.
+  - **Windows** includes Windows Phone, Windows 8 and Windows 10.
+- Flat shows each theme’s own controls. If you already use a texture, it stays on until you choose
+  **Use original controls**. The theme stays on this device, and all artwork ships with the app.
+
 ## 0.14.0
 
 - **Switch agents in the same chat.** At a usage limit, pick **Switch agent** and choose who should

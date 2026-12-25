@@ -236,6 +236,48 @@
 .theme-card > .help {
   margin-bottom: 4px;
 }
+.theme-collections {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 12px;
+}
+@media (min-width: 700px) {
+  .theme-collections {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+.theme-collections button {
+  min-height: 44px;
+  padding: 4px 2px;
+  border: 1px solid var(--sep-strong);
+  border-radius: var(--r-chip, 10px);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--surface-2);
+  color: var(--text);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.theme-collections button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+.theme-collections button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.era-group .theme-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 120px), 1fr));
+}
+.era-group .theme-tile-name {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
 .theme-group-name {
   margin: 14px 0 6px;
   font-size: 11.5px;

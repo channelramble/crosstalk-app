@@ -72,9 +72,11 @@ Stuck? **[The step-by-step guide](docs/GETTING-STARTED.md)** has pictures and a 
 - Usage for each plan's limits, costs per chat and per account, and spending limits. A reply stopped by a plan limit
   carries on when the limit resets.
 - Templates for prompts you use often.
-- Themes: dark, light and colourful looks, or your own colours, gradient or picture. And a texture for any of
-  them, which draws the whole app in its material: Flat, Skeuomorphic (brushed metal), Aqua (pinstripes and gel),
-  Liquid glass or Aero (frosted frames, glossy buttons), each with themes made for it.
+- **Settings → This device → Theme** changes the look on that device. Choose a dark, light or colourful
+  theme, or make one with your own colours, gradient or picture.
+- Browse **Consoles**, **Android**, **iOS** and **Windows** for 21 looks inspired by earlier and current
+  interfaces. Flat shows the theme’s own controls. You can also try Skeuomorphic, Aqua, Liquid glass or
+  Aero over the same colours and background.
 
 <p align="center">
   <img src="docs/images/phone-chat-settings.png" width="250" alt="Chat settings: Answers with, May do, Helpers, Memory and usage, This chat">
@@ -85,6 +87,18 @@ Stuck? **[The step-by-step guide](docs/GETTING-STARTED.md)** has pictures and a 
   <img src="docs/images/phone-theme-glass.webp" width="200" alt="A chat in the Liquid glass texture, on its dark grey Pools theme">
   <img src="docs/images/phone-theme-aero.webp" width="200" alt="A chat in the Aero texture, on its true black Beams theme">
 </p>
+
+<details>
+<summary>Preview the four new theme collections</summary>
+
+<p align="center">
+  <img src="docs/images/phone-collection-ps2.webp" width="200" alt="Consoles with PS2 selected">
+  <img src="docs/images/phone-collection-material-you.webp" width="200" alt="Android with Material You selected">
+  <img src="docs/images/phone-collection-ios6.webp" width="200" alt="iOS with iOS 6 selected">
+  <img src="docs/images/phone-collection-windows-8.webp" width="200" alt="Windows with Windows 8 selected">
+</p>
+
+</details>
 
 **More than Claude and ChatGPT**
 - Other services with an API key (OpenRouter, DeepSeek, Kimi, Mistral, Groq, xAI, Gemini and more).

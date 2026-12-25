@@ -2,6 +2,7 @@
 // tab's) lands in the right page, the words for where a section is come from the same map, and search finds pages and
 // sections by their titles and a few keywords.
 import { expect, test } from "bun:test";
+import { PRESETS, isEra } from "./theme";
 import { PAGE_FOR_VIEW, pageForSection, searchSettings, SECTION_FOR_VIEW, SETTINGS_PAGES, settingsAddress, settingsPath, settingsPlace } from "./settingsTabs";
 
 /** Every section id Settings had when it was five tabs: each must still land. */
@@ -116,7 +117,8 @@ test("search finds pages and sections by title and keyword, titles first", () =>
   expect(found("zoom")).toEqual(["display"]);
   // The theme, by its name and by what people call it.
   expect(found("theme")).toEqual(["appearance"]);
-  for (const word of ["dark", "light", "background", "picture", "glass", "colour", "color", "appearance", "texture", "metal", "skeuomorphic", "liquid glass"]) expect(found(word)).toContain("appearance");
+  for (const word of ["dark", "light", "background", "picture", "glass", "colour", "color", "appearance", "texture", "metal", "skeuomorphic", "liquid glass", "xbox", "ps2", "gamecube", "honeycomb", "material you", "ios 27", "windows phone"]) expect(found(word)).toContain("appearance");
+  for (const p of PRESETS.filter((p) => isEra(p.group))) expect(found(p.name), p.name).toContain("appearance");
   expect(found("spending limit")).toEqual(["costs"]);
   expect(found("ssh")).toEqual(["computers"]);
   expect(found("github")).toEqual(["more"]);

@@ -1,0 +1,444 @@
+/*
+ * The dashboards' own controls under Flat. Each miniature borrows just its dashboard's paint, even
+ * while previewing it from a different look. No change to the size of controls or to the user's
+ * motion settings. All deep layers sit on the theme's colours, which turn solid with Reduce see-through.
+ */
+
+/* Xbox. Luminous seams, dark instrument panels and the bright yellow-green of a focused menu key. */
+:root[data-era="xbox"],
+[data-theme-tile="xbox"] .tp {
+  --co-trim: #789f2a99;
+  --co-focus: #c3fb40;
+  --co-glow: #99ef2445;
+  --co-cap: radial-gradient(62% 100% at 24% 105%, #4563059e, transparent 88%),
+    repeating-linear-gradient(112deg, transparent 0 7px, #83ff3430 7px 8px, transparent 8px 10px) right 10% bottom / 48px 4px no-repeat,
+    linear-gradient(180deg, #032507c9, #031908ec 83%, #153202);
+  --co-hairline: inset 0 -1px #b9ee416e, inset 0 -3px #182d0e, 0 2px 5px #010a00a6;
+  --co-panel: linear-gradient(109deg, #212f01b0, #001800b8 60%, #20380777),
+    repeating-linear-gradient(0deg, #3c5f0b60 0 1px, transparent 1px 4px);
+  --co-edge: inset 0 0 0 1px #91d21e42, inset 0 2px #94dc341a, 0 2px 3px #00150392;
+  --co-key: linear-gradient(180deg, #749e1590, #33560790 9%, #0a2301b0 58%, #122802d6 93%, #4e740738);
+  --co-bevel: inset 0 0 0 1px #92ca3166, inset 0 -2px #122603d1, 0 0 3px #061200b0;
+  --co-selection: radial-gradient(100% 100% at 4% 100%, #3f6806ba, transparent 89%),
+    linear-gradient(100deg, #0e3707a6, #051e02be);
+  --co-primary: linear-gradient(177deg, #f1ffac, #d5ff3c 20%, #bee821 58%, #b2e124 80%, #d3fa6e);
+  --co-well: linear-gradient(180deg, #011501b6, #071903a8);
+  --co-icon: radial-gradient(circle at 48% 49%, #263a0b, #153403 56%, #80b72d 61%, #374a03 66%, #081f04 74%);
+  --co-light: 0 0 6px #96de43a8, 0 2px 1px #041600;
+  --co-glyph: drop-shadow(0 0 2px #9ff41666);
+  --co-shape: 3px 12px;
+  --co-card: 4px 17px;
+  --co-bubble: 4px 17px 3px 17px;
+}
+
+/* The 360's Games blade. Satin blades slide past a green glow. Each key has a brushed silver rim and
+ * a white reflection curving over its face, like the rounded selection bars on the launch dashboard. */
+:root[data-era="xbox360"],
+[data-theme-tile="xbox360"] .tp {
+  --co-trim: #819e8bb3;
+  --co-focus: #267518;
+  --co-glow: #60b32950;
+  --co-cap: radial-gradient(98% 135% at 22% -58%, #ffffff80 4%, #ffffff3d 82%, transparent 83%),
+    linear-gradient(95deg, #b0de96, #86ce53 50%, #c0edba 87%, #eff9ed);
+  --co-hairline: inset 0 1px #f4ffed, inset 0 -1px #5da15e, 0 1px #fafffa, 0 3px 5px #39622a41;
+  --co-panel: radial-gradient(105% 96% at 55% -75%, #ffffffc7, transparent 100%),
+    linear-gradient(142deg, #fcffff60 20%, #f7ffef49 60%, #fff8);
+  --co-edge: inset 0 1px #fff, inset 0 0 0 1px #ffffff9e, 0 1px 1px #5f795661, 0 4px 9px #2c54162a;
+  --co-key: radial-gradient(100% 93% at 44% -39%, #fff 30%, #ffffffbc 97%, transparent 100%),
+    linear-gradient(180deg, #f6fbf7, #dce5e0 53%, #ebf0ed 91%, #fff);
+  --co-bevel: inset 0 1px #fff, inset 0 -1px #d4e1d7, 0 0 0 1px #73877879, 0 2px 3px #37553740;
+  --co-selection: radial-gradient(111% 90% at 58% -58%, #fffe, #ffffff6b 99%, transparent 100%),
+    linear-gradient(180deg, #caf283, #a0e34e 48%, #a6e655 70%, #cef795);
+  --co-primary: radial-gradient(92% 53% at 44% -36%, #f9ffdcbd, #ffffff33 94%, transparent 98%),
+    linear-gradient(180deg, #377313, #145308 57%, #1e610c 81%, #366c0e);
+  --co-well: linear-gradient(180deg, #e1eee8d1, #ffffffc7 28%, #fafff9bf);
+  --co-icon: radial-gradient(ellipse 55% 32% at 50% 23%, #fff, #fff6 96%, transparent 99%),
+    radial-gradient(circle at 46% 68%, #e0fb77, #9ddc49 61%, #fafff4 64%, #a6afa5 71%);
+  --co-light: 0 1px 0 #ffffff9e;
+  --co-glyph: drop-shadow(0 1px 0 #ffffff94);
+  --co-shape: 24px;
+  --co-card: 17px;
+}
+
+/* PS2. A near-black horizon with an electric blue trail of lights, quiet transparent fields
+ * and a cold, faint halo on the narrow bevel of the selected item. */
+:root[data-era="ps2"],
+[data-theme-tile="ps2"] .tp {
+  --co-trim: #748fde61;
+  --co-focus: #87d9ff;
+  --co-glow: #327bfd70;
+  --co-cap: radial-gradient(64% 58% at 23% 122%, #245fca8c, transparent),
+    linear-gradient(180deg, #00000cdc, #0104128f);
+  --co-hairline: inset 0 -1px #85acfd40, 0 2px 5px #0102177d;
+  --co-panel: linear-gradient(110deg, #00021599, #03072077 70%, #0b155977);
+  --co-edge: inset 1px 0 #86bfff36, inset 0 -1px #0e2156ad, 0 2px 7px #00011157;
+  --co-key: linear-gradient(120deg, #111e449c, #060d22cf 53%, #102152a3);
+  --co-bevel: inset 0 1px #77b8ff3f, inset 0 0 0 1px #5172ac47, 0 1px 4px #000211cc;
+  --co-selection: linear-gradient(95deg, #113b84, #0d2767c7 48%, #01092b91);
+  --co-primary: linear-gradient(180deg, #fff, #c5eaff 18%, #71c5ff 89%, #dffaff);
+  --co-well: linear-gradient(180deg, #00010eac, #010623af);
+  --co-icon: radial-gradient(closest-side at 46% 58%, #0045a6, #163175c4 47%, #141d618a 74%, transparent);
+  --co-light: 0 0 6px #558dffff, 0 1px 1px #000;
+  --co-glyph: drop-shadow(0 0 2px #498ffc97);
+  --co-shape: 2px;
+  --co-card: 3px;
+}
+
+/* GameCube. Bevels cut from smoked violet glass. The light catches different colours on each side. */
+:root[data-era="gamecube"],
+[data-theme-tile="gamecube"] .tp {
+  --co-trim: #a6a9f263;
+  --co-focus: #e2d8ff;
+  --co-glow: #9362ff6b;
+  --co-cap: linear-gradient(110deg, #685baf6d, transparent 31%, #6942b610 72%, #368aa755),
+    linear-gradient(180deg, #201744a9 25%, #090629d9);
+  --co-hairline: inset 0 -1px #f9d2ff96, inset 0 -3px #684dc866, 0 1px 5px #08021aa1;
+  --co-panel: linear-gradient(124deg, #4b3c8c63, transparent 22%, #1507408f 59%, #39256d66),
+    linear-gradient(180deg, #130d36a1 16%, #11072d51);
+  --co-edge: inset 1px 1px #b1efff69, inset -1px -1px #db80fb7a, inset 0 0 0 3px #7958c833, 0 4px 7px #0200127a;
+  --co-key: linear-gradient(144deg, #8978ec3b 9%, transparent 10% 79%, #ef98ff23 80%),
+    linear-gradient(180deg, #2b2852e3, #24164fe5 64%, #342471ee);
+  --co-bevel: inset 1px 1px #b1efff8f, inset -1px -1px #c77fe7b3, inset 0 0 0 3px #a08cfd36, 0 2px 3px #05062092;
+  --co-selection: linear-gradient(128deg, #284077, #261766 48%, #452672);
+  --co-primary: linear-gradient(125deg, #cef5ff, #c9c2ff 26%, #eee6ff 46%, #c8afff 79%, #fbceff);
+  --co-well: linear-gradient(165deg, #0b071ac4 34%, #120c3cbe);
+  --co-icon: linear-gradient(129deg, #7adfff53, transparent 39%, #2c0e68 68%, #9741b75c),
+    linear-gradient(40deg, #3e226f, #221652 52%, #44589a);
+  --co-light: 0 0 5px #bd84ffac, 0 2px 1px #070313;
+  --co-glyph: drop-shadow(0 1px 1px #b462ff70);
+  --co-shape: 8px;
+  --co-card: 12px;
+}
+
+/* Wii. The screen, including its lower tray, is porcelain and aluminium. A selected channel
+ * has a double cyan keyline and the faint bluish light reflected on the control underneath. */
+:root[data-era="wii"],
+[data-theme-tile="wii"] .tp {
+  --co-trim: #b5c2c8bb;
+  --co-focus: #10a2dc;
+  --co-glow: #28baff60;
+  --co-cap: repeating-linear-gradient(180deg, #ffffff47 0 1px, transparent 1px 3px),
+    linear-gradient(180deg, #dbe3e7, #fafcfd 9%, #f3f7f9 73%, #dbe4e9);
+  --co-hairline: inset 0 1px #fff, inset 0 -1px #82dafd, 0 1px #fff, 0 3px 5px #4e718327;
+  --co-panel: linear-gradient(180deg, #edf3f6cb, #ffffffb0 11%, #ffffffc9 74%, #edf2f598);
+  --co-edge: inset 0 0 0 2px #ffffffc0, 0 0 0 1px #acb9c155, 0 2px 3px #556c8230;
+  --co-key: linear-gradient(180deg, #eff4f6, #fff 22%, #f5f8fa 69%, #e3ebef);
+  --co-bevel: inset 0 0 0 1px #fff, inset 0 -2px #dbe4eb, 0 0 0 1px #b7c6cc, 0 2px 3px #57748538;
+  --co-selection: linear-gradient(180deg, #edfbff, #fff 35%, #d6f4ff);
+  --co-primary: linear-gradient(180deg, #0c87ae, #006693 30%, #006493 68%, #00567d);
+  --co-well: linear-gradient(180deg, #f2f7fa, #fefefe 45%, #f7fbfd);
+  --co-icon: linear-gradient(180deg, #f2f8fb, #fff 20%, #fcfefe 65%, #e1f3fb);
+  --co-light: 0 1px #fff, 0 0 2px #fff;
+  --co-glyph: drop-shadow(0 1px #ffffffa8);
+  --co-shape: 30px;
+  --co-card: 18px;
+}
+
+/* PS3. An uninterrupted XMB-style field with silver controls, soft highlights and a very fine
+ * horizon. Icons rest in the light and the menu backing fades out to the right. */
+:root[data-era="ps3"],
+[data-theme-tile="ps3"] .tp {
+  --co-trim: #c2d9ff42;
+  --co-focus: #e0f6ff;
+  --co-glow: #87bcff66;
+  --co-cap: radial-gradient(75% 200% at 20% -135%, #88c1ff35, transparent),
+    linear-gradient(180deg, #02071c85, #06175063);
+  --co-hairline: inset 0 -1px #95c5ff5e, 0 2px 6px #00083240;
+  --co-panel: linear-gradient(104deg, #01103473, #07194460 65%, #192b602f);
+  --co-edge: inset 0 1px #bde0ff29, 0 2px 6px #030a283f;
+  --co-key: linear-gradient(180deg, #94c8ff19, #00041933 58%, #142f5e52);
+  --co-bevel: inset 0 1px #bde0ff45, 0 1px 2px #00071c48;
+  --co-selection: radial-gradient(96% 100% at 12% 35%, #4272b256, transparent),
+    linear-gradient(95deg, #183979b8, #081e5473);
+  --co-primary: linear-gradient(180deg, #fff, #eff5ff 35%, #cfdbed 78%, #f7fbff);
+  --co-well: linear-gradient(180deg, #01082d69, #05154ea1);
+  --co-icon: radial-gradient(closest-side, #84c5ff36, transparent 98%);
+  --co-light: 0 0 7px #90cdff9e, 0 1px 2px #000733;
+  --co-glyph: drop-shadow(0 1px 2px #040f3b8c);
+  --co-shape: 6px;
+  --co-card: 8px;
+}
+
+/* The heavier root is the same one textures use to clear the generic glass finish. The background
+ * colour below each image stays in place for semantic tints, menus and the less transparent setting. */
+:root:is([data-era="xbox"], [data-era="xbox360"], [data-era="ps2"], [data-era="gamecube"], [data-era="wii"], [data-era="ps3"]):not(#flat) :is(.app .topbar, .settings-tabs, .csb-foot, .dialog-head),
+:is([data-theme-tile="xbox"], [data-theme-tile="xbox360"], [data-theme-tile="ps2"], [data-theme-tile="gamecube"], [data-theme-tile="wii"], [data-theme-tile="ps3"]) .tp-bar {
+  background: var(--co-cap), var(--chrome, var(--pv-bar));
+  box-shadow: var(--co-hairline);
+  border-color: var(--co-trim);
+}
+:root:is([data-era="xbox"], [data-era="xbox360"], [data-era="ps2"], [data-era="gamecube"], [data-era="wii"], [data-era="ps3"]):not(#flat) :is(.topbar h1, .dialog-head h3, .csb-brand, .settings-heading, .csb-section-title) {
+  text-shadow: var(--co-light);
+}
+:root:is([data-era="xbox"], [data-era="xbox360"], [data-era="ps2"], [data-era="gamecube"], [data-era="wii"], [data-era="ps3"]):not(#flat) .chat-sidebar {
+  background-image: var(--co-panel);
+  border-color: var(--co-trim);
+}
+:root:is([data-era="xbox"], [data-era="xbox360"], [data-era="ps2"], [data-era="gamecube"], [data-era="wii"], [data-era="ps3"]):not(#flat) :is(.card, .list-group, .cs-fold, .agent-card, .agent-hero, .choice-card, .q-option, .ask-card, .approval, .activity, .helpers, .chat-status, .composer-file, .md .codeblock, .cs-card:not(.danger), .ctl-pop, .mention-pop, .csb-new-menu) {
+  background-image: var(--co-panel);
+  box-shadow: var(--co-edge);
+}
+:root:is([data-era="xbox"], [data-era="xbox360"], [data-era="ps2"], [data-era="gamecube"], [data-era="wii"], [data-era="ps3"]):not(#flat) :is(.card, .list-group, .cs-fold, .agent-card, .agent-hero, .ask-card, .md .codeblock, .ctl-pop, .mention-pop, .csb-new-menu) {
+  border-radius: var(--co-card);
+}
+:root:is([data-era="xbox"], [data-era="xbox360"], [data-era="ps2"], [data-era="gamecube"], [data-era="wii"], [data-era="ps3"]):not(#flat) :is(.chat-status, .helpers, .md .codeblock, .list-group, .activity, .card:not(.tinted), .cs-fold, .csb-new-menu, .ctl-pop, .mention-pop) {
+  border-color: var(--co-trim);
+}
+:root:is([data-era="xbox"], [data-era="xbox360"], [data-era="ps2"], [data-era="gamecube"], [data-era="wii"], [data-era="ps3"]):not(#flat) :is(.codeblock-head, .activity > summary, .helpers-head) {
+  background-image: var(--co-key);
+}
+:root:is([data-era="xbox"], [data-era="xbox360"], [data-era="ps2"], [data-era="gamecube"], [data-era="wii"], [data-era="ps3"]):not(#flat) :is(.list-row, .act-row, .csb-foot, .csb-head, .settings-page-row) {
+  border-color: var(--co-trim);
+}
+:root:is([data-era="xbox"], [data-era="xbox360"], [data-era="ps2"], [data-era="gamecube"], [data-era="wii"], [data-era="ps3"]):not(#flat) .msg.human .bubble,
+:is([data-theme-tile="xbox"], [data-theme-tile="xbox360"], [data-theme-tile="ps2"], [data-theme-tile="gamecube"], [data-theme-tile="wii"], [data-theme-tile="ps3"]) .tp-you {
+  background-image: var(--co-selection);
+  box-shadow: var(--co-edge);
+}
+:root:is([data-era="xbox"], [data-era="xbox360"], [data-era="ps2"], [data-era="gamecube"], [data-era="wii"], [data-era="ps3"]):not(#flat) .msg.human .bubble {
+  border-radius: var(--co-bubble, var(--co-card) var(--co-card) 3px var(--co-card));
+}
+:root:is([data-era="xbox"], [data-era="xbox360"], [data-era="ps2"], [data-era="gamecube"], [data-era="wii"], [data-era="ps3"]):not(#flat) :is(.input, .select, .textarea, .composer, .seg, .csb-search, .settings-search, .approval pre, .md pre),
+:is([data-theme-tile="xbox"], [data-theme-tile="xbox360"], [data-theme-tile="ps2"], [data-theme-tile="gamecube"], [data-theme-tile="wii"], [data-theme-tile="ps3"]) .tp-box {
+  background-image: var(--co-well);
+  border-color: var(--co-trim);
+  box-shadow: inset 0 2px 4px #00000018, inset 0 0 0 1px var(--co-trim);
+}
+:root:is([data-era="xbox"], [data-era="xbox360"], [data-era="ps2"], [data-era="gamecube"], [data-era="wii"], [data-era="ps3"]):not(#flat) :is(.composer, .input, .select, .textarea, .csb-search, .settings-search) {
+  border-radius: var(--co-card);
+}
+:root:is([data-era="xbox"], [data-era="xbox360"], [data-era="ps2"], [data-era="gamecube"], [data-era="wii"], [data-era="ps3"]):not(#flat) :is(.composer, .input, .select, .textarea, .csb-search, .settings-search):focus-within {
+  border-color: var(--co-focus);
+  box-shadow: 0 0 0 1px var(--co-focus), 0 0 8px var(--co-glow);
+}
+:root:is([data-era="xbox"], [data-era="xbox360"], [data-era="ps2"], [data-era="gamecube"], [data-era="wii"], [data-era="ps3"]):not(#flat) :is(.btn:not(.primary, .ghost, .danger), .topbar .icon-btn, .dialog-head .icon-btn, .csb-head .icon-btn, .settings-tabs-row button, .chat-controls .ctl, .tpl-tray-btn, .jump-latest-btn, .csb-new) {
+  border-radius: var(--co-shape);
+  background-image: var(--co-key);
+  box-shadow: var(--co-bevel);
+}
+:root:is([data-era="xbox"], [data-era="xbox360"], [data-era="ps2"], [data-era="gamecube"], [data-era="wii"], [data-era="ps3"]):not(#flat) :is(.btn.primary:not(.ghost, .danger, :disabled), .composer .send:not(.stop, :disabled)),
+:is([data-theme-tile="xbox"], [data-theme-tile="xbox360"], [data-theme-tile="ps2"], [data-theme-tile="gamecube"], [data-theme-tile="wii"], [data-theme-tile="ps3"]) :is(.tp-dot, .tp-send) {
+  background-image: var(--co-primary);
+  box-shadow: inset 0 1px #ffffff7d, 0 0 0 1px var(--co-trim), 0 0 6px var(--co-glow);
+}
+:root:is([data-era="xbox"], [data-era="xbox360"], [data-era="ps2"], [data-era="gamecube"], [data-era="wii"], [data-era="ps3"]):not(#flat) .btn.primary:not(.ghost) {
+  border-radius: var(--co-shape);
+}
+:root:is([data-era="xbox"], [data-era="xbox360"], [data-era="ps2"], [data-era="gamecube"], [data-era="wii"], [data-era="ps3"]):not(#flat) :is(.csb-chat.active, .csb-tab.active, .settings-tabs-row button[aria-selected="true"], .cs-card.on:not(.danger), .choice-card.on, .seg button.on, .q-option.on, .screen-bar .icon-btn.on, .mention-pop button.on) {
+  background-image: var(--co-selection);
+  box-shadow: inset 0 0 0 1px var(--co-focus), 0 0 6px var(--co-glow);
+}
+:root:is([data-era="xbox"], [data-era="xbox360"], [data-era="ps2"], [data-era="gamecube"], [data-era="wii"], [data-era="ps3"]):not(#flat) :is(.btn:not(.ghost, .danger), .icon-btn, .csb-chat, .chat-controls .ctl, .composer-icon, .csb-tab):active:not(:disabled) {
+  box-shadow: inset 0 0 0 1px var(--co-focus), inset 0 1px 4px #0002;
+}
+:root:is([data-era="xbox"], [data-era="xbox360"], [data-era="ps2"], [data-era="gamecube"], [data-era="wii"], [data-era="ps3"]):not(#flat) .settings-page-icon {
+  background-image: var(--co-icon);
+  box-shadow: var(--co-bevel);
+  border-radius: var(--co-shape);
+}
+:root:is([data-era="xbox"], [data-era="xbox360"], [data-era="ps2"], [data-era="gamecube"], [data-era="wii"], [data-era="ps3"]):not(#flat) :is(.topbar, .settings-page-row, .csb-foot, .composer-icon, .msg-actions, .chat-controls, .dialog-head, .csb-new) .lucide {
+  filter: var(--co-glyph);
+}
+:root:is([data-era="xbox"], [data-era="xbox360"], [data-era="ps2"], [data-era="gamecube"], [data-era="wii"], [data-era="ps3"]):not(#flat) :is(.avatar, .switch span) {
+  box-shadow: var(--co-bevel);
+}
+:root:is([data-era="xbox"], [data-era="xbox360"], [data-era="ps2"], [data-era="gamecube"], [data-era="wii"], [data-era="ps3"]):not(#flat) .switch span::after {
+  background-image: radial-gradient(ellipse 95% 90% at 36% 12%, #fff 26%, #dae0ec 80%, #fff);
+  box-shadow: inset 0 0 0 1px #ffffff93, 0 1px 3px #0006;
+}
+:root:is([data-era="xbox"], [data-era="xbox360"], [data-era="ps2"], [data-era="gamecube"], [data-era="wii"], [data-era="ps3"]):not(#flat) .switch span::before {
+  background-image: linear-gradient(180deg, #fff4, transparent 45%, #0002);
+  box-shadow: inset 0 1px 3px #0004;
+}
+
+/* Dashboard details. The bulb and its coils repeat on the original Xbox's selector.
+ * The glow is on the control, never over a row's words. */
+:root[data-era="xbox"]:not(#flat) :is(.settings-page-icon, .topbar .icon-btn, .csb-head .icon-btn, .csb-tab.active) {
+  background-image: var(--co-icon);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #8fb23072, 0 0 5px #86e00640;
+}
+:root[data-era="xbox"]:not(#flat) :is(.csb-chat.active, .cs-card.on:not(.danger), .settings-tabs-row button[aria-selected="true"]) {
+  border-radius: 3px 19px;
+  box-shadow: inset 3px 0 #c9fb3c, inset 0 0 0 1px #b2f923ae, inset -3px 0 #7cac28ab, 0 0 8px #5ba71e59;
+}
+:root[data-era="xbox"] :is(.csb-foot, .composer, .topbar) .lucide {
+  stroke-linecap: square;
+  stroke-linejoin: bevel;
+}
+:root[data-era="xbox"] .composer-wrap {
+  background-image: linear-gradient(180deg, transparent 0, #03180576 18%, #020c01db 100%);
+}
+[data-theme-tile="xbox"] .tp-you,
+[data-theme-tile="xbox"] .tp-box {
+  border-radius: 1px 5px;
+}
+[data-theme-tile="xbox"] .tp-dot {
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #173407, 0 0 0 2px #d4ff64b0, 0 0 6px #d4ff64b0;
+}
+
+/* Brushed blades and their coloured edges. Alternate dashboard tabs have their own colour:
+ * Marketplace, Live, Games, Media and System. These colours are just the rim of the control. */
+:root[data-era="xbox360"] .settings-page-row:nth-child(5n+1),
+:root[data-era="xbox360"] .csb-tab:nth-child(5n+1) { --blade: #e77f39; }
+:root[data-era="xbox360"] .settings-page-row:nth-child(5n+2),
+:root[data-era="xbox360"] .csb-tab:nth-child(5n+2) { --blade: #d7ab13; }
+:root[data-era="xbox360"] .settings-page-row:nth-child(5n+3),
+:root[data-era="xbox360"] .csb-tab:nth-child(5n+3) { --blade: #78b924; }
+:root[data-era="xbox360"] .settings-page-row:nth-child(5n+4),
+:root[data-era="xbox360"] .csb-tab:nth-child(5n+4) { --blade: #239bd2; }
+:root[data-era="xbox360"] .settings-page-row:nth-child(5n+5),
+:root[data-era="xbox360"] .csb-tab:nth-child(5n+5) { --blade: #9761d6; }
+:root[data-era="xbox360"]:not(#flat) .settings-page-icon {
+  box-shadow: inset 0 0 0 2px var(--blade, #6ba012), inset 0 0 0 3px #ffffffb0, 0 2px 3px #4e632c40;
+}
+:root[data-era="xbox360"]:not(#flat) .csb-foot {
+  background: linear-gradient(180deg, #ebeff2, #becac5 12%, #f6f8f8 58%, #d1d4d2 90%, #e9ebed);
+  box-shadow: inset 0 1px #fff, 0 -3px 5px #27462721;
+}
+:root[data-era="xbox360"]:not(#flat) .csb-tab:not(.active) {
+  border-radius: 11px 11px 3px 3px;
+  background-image: var(--co-key);
+  box-shadow: inset 0 2px var(--blade, #6fa629), inset 1px 0 #fff, 0 1px 2px #21362163;
+}
+:root[data-era="xbox360"]:not(#flat) .composer,
+:root[data-era="xbox360"]:not(#flat) .csb-chat.active {
+  border-radius: 6px 22px;
+}
+:root[data-era="xbox360"]:not(#flat) .chat-sidebar {
+  background-image: linear-gradient(90deg, #ffffff55 95%, #f8fffabb 98%, #bac7bf 100%);
+  box-shadow: inset -1px 0 #8c9f8d, 1px 0 #f4f9f4, 3px 0 5px #15221123;
+}
+[data-theme-tile="xbox360"] .tp-bar {
+  box-shadow: inset 0 -1px #719473, 0 1px #fff;
+}
+[data-theme-tile="xbox360"] .tp-dot {
+  border-radius: 50%;
+  background-image: var(--co-icon);
+}
+
+/* Fit the round orbs in the viewport along their shorter axis on a portrait display, as the SVG asks. */
+:root[data-era="ps2"] body::before,
+[data-theme-tile="ps2"] .tp {
+  background-size: 100% 100%;
+}
+/* PS2. Dots drawn at fixed intervals along the bottom edge of a bar, keeping the title clear. */
+:root[data-era="ps2"]:not(#flat) :is(.app .topbar, .dialog-head),
+[data-theme-tile="ps2"] .tp-bar {
+  background:
+    radial-gradient(circle 4px at 15px 100%, #4c9aff, #4c9aff00),
+    radial-gradient(circle 5px at 24px 100%, #70ceff, #4c9aff00),
+    radial-gradient(circle 6px at 35px 100%, #b6edff, #4c9aff00),
+    radial-gradient(circle 5px at 46px 100%, #70ceff, #4c9aff00),
+    radial-gradient(circle 4px at 55px 100%, #4c9aff, #4c9aff00),
+    radial-gradient(circle 3px at 63px 100%, #4c9aff, #4c9aff00),
+    radial-gradient(circle 2px at 70px 100%, #4c9aff, #4c9aff00),
+    var(--co-cap), var(--chrome, var(--pv-bar));
+}
+:root[data-era="ps2"]:not(#flat) .settings-page-icon,
+:root[data-era="ps3"]:not(#flat) .settings-page-icon {
+  background-color: transparent;
+  box-shadow: none;
+}
+:root[data-era="ps2"]:not(#flat) :is(.settings-page-icon, .csb-tab-icon, .topbar .icon-btn) .lucide {
+  filter: drop-shadow(0 0 3px #317eff) drop-shadow(0 0 1px #2ba7ffb3);
+}
+:root[data-era="ps2"]:not(#flat) :is(.csb-chat.active, .cs-card.on:not(.danger)) {
+  box-shadow: inset 3px 0 #86d6ff, inset 0 -1px #4584fb70, 0 0 8px #397ff636;
+  border-radius: 1px;
+}
+[data-theme-tile="ps2"] :is(.tp-you, .tp-box) {
+  border-radius: 1px;
+}
+[data-theme-tile="ps2"] .tp-dot {
+  border-radius: 50%;
+  box-shadow: 0 0 4px #3b9fff, 0 0 7px #448fff;
+}
+
+/* The GameCube menu shows four coloured sides of a single block. The bottom row
+ * and the settings keys use alternating corners like the much larger cube behind them. */
+:root[data-era="gamecube"]:not(#flat) :is(.csb-tab, .settings-page-icon) {
+  background-image: var(--co-icon);
+  box-shadow: var(--co-bevel);
+  border-radius: 8px 4px;
+}
+:root[data-era="gamecube"]:not(#flat) .csb-tab.active {
+  box-shadow: inset 0 0 0 2px #c9f5ffda, 0 0 8px #a065ff9c;
+}
+:root[data-era="gamecube"]:not(#flat) :is(.topbar, .dialog-head, .csb-foot) {
+  border-color: #bfbbff9e;
+}
+:root[data-era="gamecube"]:not(#flat) .csb-chat.active {
+  border-radius: 7px;
+  box-shadow: inset 2px 2px #a4efff, inset -2px -2px #e59dff, 0 0 7px #9756ff70;
+}
+[data-theme-tile="gamecube"] .tp-dot {
+  border-radius: 1px;
+  box-shadow: inset 1px 1px #bcf7ff, inset -1px -1px #f7c2ff, 0 0 4px #973dff;
+}
+
+/* The Wii menu's lower tray dips down in the centre. Its round keys have a narrow
+ * white lip outside a cyan ring, and panels bow out gently along each side. */
+:root[data-era="wii"]:not(#flat) .composer-wrap {
+  background: radial-gradient(ellipse 63% 6px at 50% 0,
+    transparent 50%, #fff 55% 71%, #15bceb 77% 98%, #cee6ec 104%, transparent 114%),
+    linear-gradient(180deg, transparent 0 3px, #c7d5d9 6px, #f2f5f6 30px, #e1e7ec 87%, #e9edef);
+}
+:root[data-era="wii"]:not(#flat) :is(.csb-foot, .dialog-head) {
+  background-image: linear-gradient(180deg, #cae6ed, #eef2f4 13%, #f5f7f8 87%, #e3eaee);
+  box-shadow: inset 0 1px #fff, inset 0 3px #56cef5, inset 0 -1px #b5c6cf, 0 2px 6px #46566422;
+}
+:root[data-era="wii"]:not(#flat) :is(.topbar .icon-btn, .dialog-head .icon-btn, .csb-head .icon-btn, .csb-tab.active, .csb-new) {
+  box-shadow: inset 0 0 0 1px #fff, inset 0 0 0 2px #36c3f5, 0 1px 2px #2f506b54, 0 0 0 1px #bcc6cb;
+}
+:root[data-era="wii"]:not(#flat) .settings-page-icon,
+:root[data-era="wii"]:not(#flat) .csb-tab {
+  border-radius: 20% / 27%;
+  box-shadow: inset 0 0 0 2px #ffffffaa, 0 0 0 1px #aebec5, 0 2px 2px #4e748433;
+}
+:root[data-era="wii"]:not(#flat) .csb-tab:not(.active) {
+  background-image: var(--co-key);
+}
+:root[data-era="wii"]:not(#flat) .csb-tab.active {
+  box-shadow: inset 0 0 0 2px #00aff0, 0 0 5px #4abeffbc;
+}
+:root[data-era="wii"]:not(#flat) :is(.card, .agent-card, .agent-hero, .choice-card) {
+  border-radius: 22px / 15px;
+}
+[data-theme-tile="wii"] .tp-you {
+  border-radius: 4px / 3px;
+  box-shadow: 0 0 0 1px #26bbe9;
+}
+[data-theme-tile="wii"] .tp-dot {
+  border-radius: 50%;
+}
+
+/* XMB. Category symbols are silver silhouettes with a little light reflected below them.
+ * The current icon glows and no hard box cuts it off from the row of categories. */
+:root[data-era="ps3"]:not(#flat) :is(.settings-page-icon, .csb-tab-icon, .topbar .icon-btn) .lucide {
+  stroke-width: 1.65;
+  fill: #e1f4ff;
+  fill-opacity: .22;
+  filter: drop-shadow(0 1px 2px #000e30) drop-shadow(0 0 3px #b8ddff85);
+}
+:root[data-era="ps3"]:not(#flat) :is(.topbar .icon-btn, .csb-head .icon-btn, .dialog-head .icon-btn) {
+  background: transparent;
+  box-shadow: none;
+}
+:root[data-era="ps3"]:not(#flat) .csb-tab.active {
+  background: radial-gradient(ellipse at center, #659fed73, transparent 69%);
+  box-shadow: none;
+  text-shadow: 0 0 7px #b8deff;
+}
+:root[data-era="ps3"]:not(#flat) :is(.csb-tab.active .lucide, .csb-chat.active > .avatar) {
+  filter: drop-shadow(0 0 3px #91c9ff);
+}
+:root[data-era="ps3"]:not(#flat) .csb-chat.active {
+  border-radius: 0;
+  box-shadow: inset 0 1px #d4eeff7e, inset 0 -1px #99ceff8e;
+}
+[data-theme-tile="ps3"] .tp-dot {
+  border-radius: 2px;
+  box-shadow: 0 0 5px #d8f7ff;
+}

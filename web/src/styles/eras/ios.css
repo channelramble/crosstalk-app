@@ -1,0 +1,533 @@
+/*
+ * iPhone OS and iOS. The miniature in the picker shares the bar, button and balloon finishes with the full page.
+ * When a separate texture is selected, only the miniature uses these finishes. The wallpaper lives in ios.ts.
+ */
+
+:root[data-era="ios3"],
+[data-theme-tile="ios3"] {
+  --ios-bar: linear-gradient(#acbfda, #5f7898 13%, #516e91 49%, #3e5d82 50%, #52759a);
+  --ios-key: linear-gradient(#819dbf 0%, #506e98 15%, #44618a 48%, #2a4971 50%, #466594);
+  --ios-send: linear-gradient(#77a6f7, #386ac7 16%, #3160b7 49%, #0d419b 50%, #366ece);
+  --ios-steel: linear-gradient(#fafbfe, #e2e7ed 48%, #ced6e1 49%, #edf0f5);
+  --ios-bubble: radial-gradient(100% 22px at 45% -8px, #fff 5%, #ffffffa6 80%, transparent 88%), linear-gradient(#d9ffad, #8bdf48 14px, #a5ec62 78%, #c5fa87);
+  --ios-outline: #587f37;
+  --ios-track: 4px;
+  --ios-knob: 3px;
+  --ios-field: 8px;
+  --ios-button: 6px;
+}
+
+:root[data-era="ios6"],
+[data-theme-tile="ios6"] {
+  --ios-bar: linear-gradient(#b8cae0, #637995 13%, #5e7494 26%, #536b8b 77%, #415777);
+  --ios-key: linear-gradient(#8a9fbf, #536e93 15%, #4a6489 44%, #385578 55%, #4f6b91);
+  --ios-send: linear-gradient(#87b1fd, #366fce 18%, #1a5ac2 47%, #104eb5 56%, #2266c9);
+  --ios-steel: repeating-linear-gradient(0deg, #20273b07 0 1px, transparent 1px 3px), linear-gradient(108deg, #fff7, transparent 58%, #fff7), linear-gradient(#f5f5f7, #cfd2d8);
+  --ios-bubble: radial-gradient(100% 21px at 52% -7px, #fff, #ffffff66 82%, transparent 88%), linear-gradient(#98c8ff, #6daff7 13px, #8bceff 73%, #c2ebff);
+  --ios-outline: #4176ad;
+  --ios-track: 99px;
+  --ios-knob: 50%;
+  --ios-field: 20px;
+  --ios-button: 8px;
+}
+
+/* The original blue navigation bars, with a bright top bevel and a dark lower edge. */
+:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) :is(.topbar, .csb-head),
+:is([data-theme-tile="ios3"], [data-theme-tile="ios6"]) .tp-bar {
+  background: var(--ios-bar);
+  border-color: #314561;
+  box-shadow: inset 0 1px #f4f9ffcc, inset 0 -1px #1828427a, 0 1px 3px #1d304752;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) :is(.topbar h1, .chat-title-btn, .topbar .sub, .csb-brand) {
+  color: white;
+  text-shadow: 0 -1px 1px #16273d;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) :is(.topbar, .csb-head) :is(.icon-btn, .btn.ghost, .machine-picker),
+:is([data-theme-tile="ios3"], [data-theme-tile="ios6"]) .tp-dot {
+  color: white;
+  background: var(--ios-key);
+  border-radius: var(--ios-button);
+  border-color: #2a4260;
+  box-shadow: inset 0 0 0 1px #1c345c99, inset 0 2px 1px #ffffff73, 0 1px #ffffff66;
+  text-shadow: 0 -1px 1px #20324d;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) .machine-picker select {
+  color: inherit;
+  text-shadow: inherit;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) .machine-picker option {
+  color: var(--text);
+  background: white;
+}
+:is([data-theme-tile="ios3"], [data-theme-tile="ios6"]) .tp-bar .tp-line {
+  background: white;
+  box-shadow: 0 -1px #20324d;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) :is(.topbar .icon-btn, .csb-head .icon-btn, .csb-tab, .btn.primary) > svg {
+  filter: drop-shadow(0 -1px #182c46b0);
+  stroke-width: 2.3;
+}
+
+/* Grouped white rows set into the striped table, with the same stripe running through the drawer and sheets. */
+:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) :is(.dialog, .chat-sidebar) {
+  background: var(--backdrop);
+}
+:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) :is(.list-group, .card:not(.needs-you), .agent-card, .agent-hero, .cs-fold, .chat-status:not(.attention), .helpers, .choice-card:not(.on), .q-option:not(.on), .cs-card:not(.on)) {
+  background: linear-gradient(#fff, #fafbff);
+  border-radius: 10px;
+  border-color: #8c98a8;
+  box-shadow: inset 0 1px 2px #465b771c, 0 1px #ffffffbc;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) :is(.csb-heading, .picker-title, .settings-heading, .section-title, .cs-part-title, .dialog-head h3, .msg .who) {
+  text-shadow: 0 1px white;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) :is(.msg .head .vendor, .msg .head .time, .settings-heading, .section-title, .picker-title) {
+  color: #343f51;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) :is(.list-row, .settings-page-row) {
+  border-color: #c2c6cd;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) :is(.csb-chat, .csb-row .csb-row-more) {
+  background: white;
+  border-radius: 3px;
+  box-shadow: inset 0 -1px #c7cbd0;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) .csb-chat.active {
+  background: linear-gradient(#e9f4ff, #bcdafa);
+  box-shadow: inset 3px 0 #185fba, inset 0 1px #6da1d5, inset 0 -1px #6da1d5;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) .csb-tabs {
+  background: linear-gradient(#50565f, #242830 49%, #08090b 50%, #15191e);
+  border-radius: 8px;
+  box-shadow: inset 0 1px #13161a, 0 1px #fffc;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) .csb-tabs .csb-tab {
+  background: none;
+  color: #d5d8dc;
+  text-shadow: 0 -1px #000;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) .csb-tabs .csb-tab.active {
+  background: linear-gradient(#ffffff24, #ffffff14);
+  color: white;
+  box-shadow: inset 0 0 0 1px #fff3;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) .csb-tabs .csb-tab.active .csb-tab-icon {
+  color: #7fd9ff;
+  filter: drop-shadow(0 0 3px #007bff);
+}
+
+/* Polished metal, inset search fields, lens-like blue call-to-action controls. */
+:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) :is(.composer-wrap, .codeblock-head, .seg, .chat-controls .ctl:not(.danger), .btn:not(.ghost):not(.primary):not(.danger), .cs-step:not(.on), .theme-collections button) {
+  background: var(--ios-steel);
+  border-color: #8995a6;
+  box-shadow: inset 0 1px #fff, inset 0 0 0 1px #5f6a7a6b, 0 1px 1px #293a511f;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) :is(.chat-controls .ctl, .btn:not(.ghost), .seg, .seg button, .cs-step) {
+  border-radius: var(--ios-button);
+}
+:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) :is(.input, .select, .textarea, .settings-search, .csb-search, .composer),
+:is([data-theme-tile="ios3"], [data-theme-tile="ios6"]) .tp-box {
+  background: #fff;
+  border-color: #8996a7;
+  border-radius: var(--ios-field);
+  box-shadow: inset 0 2px 3px #14274445, 0 1px #ffffffeb;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) :is(.composer, .csb-search, .settings-search) {
+  border-radius: 21px;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) :is(.input, .select, .textarea, .settings-search, .csb-search, .composer):focus-within {
+  border-color: var(--accent);
+  box-shadow: inset 0 2px 3px #14274445, 0 0 0 2px #427bbf77;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) :is(.btn.primary:not(:disabled):not(.danger), .seg button.on, .cs-step.on, .theme-collections button[aria-pressed="true"], .composer .send:not(.stop):not(:disabled)),
+:is([data-theme-tile="ios3"], [data-theme-tile="ios6"]) .tp-send {
+  color: white;
+  text-shadow: 0 -1px 1px #0d2857;
+  background: var(--ios-send);
+  border-color: #1a3f76;
+  box-shadow: inset 0 0 0 1px #012d737a, inset 0 2px 1px #fff8, 0 1px #ffffffb3, 0 1px 3px #1d334440;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) :is(.btn:not(.ghost), .icon-btn, .ctl, .seg button, .composer .send):active:not(:disabled) {
+  box-shadow: inset 0 2px 6px #152c557d, inset 0 0 0 1px #122f5580, 0 1px #fff8;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) :is(.meter, .switch span) {
+  background: linear-gradient(#b0b6bd, #f3f5f9 58%, #fff);
+  box-shadow: inset 0 1px 4px #00142980, inset 0 0 0 1px #66718380, 0 1px #fff;
+  border-radius: var(--ios-track);
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) :is(.meter:not(.warn):not(.full) > i, .switch span::before) {
+  background: linear-gradient(#0757bf, #2386fc 50%, #54a9ff);
+  box-shadow: inset 0 2px 4px #03244891, inset 0 0 0 1px #0d42778a;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) .switch span::after {
+  border-radius: var(--ios-knob);
+  background: linear-gradient(#d3d6da, #f4f5f7 49%, #fff);
+  box-shadow: inset 0 1px #fff, 0 0 0 1px #50545b96, 0 1px 3px #0007;
+}
+
+/* SMS and iMessage retained the same lens-shaped reflection and dark letters. */
+:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) .msg.human:not(.error) .bubble,
+:is([data-theme-tile="ios3"], [data-theme-tile="ios6"]) .tp-you {
+  --human-text: #071724;
+  --human-link: #102c4d;
+  --human-code-text: #081623;
+  --human-code-bg: #ffffff77;
+  background: var(--ios-bubble);
+  border-color: var(--ios-outline);
+  box-shadow: inset 0 1px #fffd, inset 0 -2px 3px #1325352b, 0 1px 2px #22384e3b;
+}
+/* In the 11px miniature the full-size reflection would cover the entire balloon. */
+[data-theme-tile="ios3"] .tp-you {
+  background: linear-gradient(#edffcf, #c8f890 36%, #87db3f 43%, #b2f266);
+}
+[data-theme-tile="ios6"] .tp-you {
+  background: linear-gradient(#d5f0ff, #95ccff 36%, #66abff 43%, #aae1ff);
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) .msg.agent:not(.error) .bubble {
+  border-radius: 10px 10px 10px 4px;
+  background: linear-gradient(#fff, #f3f5f8 10px, #f1f3f6);
+  box-shadow: 0 2px 0 3px #f3f5f8, 0 2px 0 4px #9aa4b0, 0 3px 2px 3px #192b4229;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) :is(.msg .approval:not(.state):not(.done):not(.question), .chat-status.attention, .card.needs-you) {
+  background: linear-gradient(#fff, #fff5e7);
+  border-radius: 10px;
+  box-shadow: inset 0 1px #fff, 0 1px 2px #15243233;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) :is(.activity, .msg.system .sys, .codeblock) {
+  background: #eff3f9;
+  border-color: #98a6b7;
+  box-shadow: inset 0 1px 2px #35455c24, 0 1px #fffa;
+}
+
+/* Icon tiles. Early Settings used candy colours and then brushed graphite. Later releases put white linework
+ * on bright tiles. The order follows the rows, so filtered results and the full index both keep a varied palette. */
+:root[data-era^="ios"] .settings-page-row { --ios-tile: #177bed; }
+:root[data-era^="ios"] .settings-page-row:nth-child(7n + 2) { --ios-tile: #26a650; }
+:root[data-era^="ios"] .settings-page-row:nth-child(7n + 3) { --ios-tile: #ec485d; }
+:root[data-era^="ios"] .settings-page-row:nth-child(7n + 4) { --ios-tile: #e8850e; }
+:root[data-era^="ios"] .settings-page-row:nth-child(7n + 5) { --ios-tile: #727b8d; }
+:root[data-era^="ios"] .settings-page-row:nth-child(7n + 6) { --ios-tile: #6454d5; }
+:root[data-era^="ios"] .settings-page-row:nth-child(7n + 7) { --ios-tile: #088aa8; }
+:root[data-era^="ios"] .settings-page-icon {
+  background: var(--ios-tile);
+  color: white;
+  border-radius: 23%;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) :is(.avatar, .room-agent-icon, .settings-page-icon) {
+  background:
+    radial-gradient(110% 91% at 50% -37%, #ffffffd6 10%, #ffffff4d 99%, transparent 100%),
+    linear-gradient(#0003, transparent 80%, #fff3),
+    var(--ios-tile, var(--c));
+  color: white;
+  border-radius: 20%;
+  box-shadow: inset 0 1px 1px #fff9, inset 0 0 0 1px #0003, 0 1px 2px #04101f80;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) :is(.avatar, .settings-page-icon) > svg {
+  filter: drop-shadow(0 1px 1px #11274493);
+  stroke-width: 2.25;
+}
+:root[data-era="ios6"] .settings-page-icon {
+  background:
+    repeating-linear-gradient(0deg, #fff1 0 1px, transparent 1px 3px),
+    linear-gradient(#9ca4b1, #656b76 48%, #505660 50%, #34383f);
+}
+
+/* iOS 10 has a hairline beneath the toolbar, flat lists, an outlined segmented control and fine glyphs.
+ * iOS 15 uses grouped, inset panels, floating selections and softly coloured frosted bars. */
+:root[data-era="ios10"],
+[data-theme-tile="ios10"] {
+  --ios-action: #0061ce;
+  --ios-bubble: #0068db;
+  --ios-panel: #fff;
+  --ios-panel-radius: 2px;
+  --ios-action-radius: 5px;
+  --ios-surface: #f7f7f9;
+  --ios-accent: #005bbb;
+  --ios-shadow: 0 0.5px #86899760, 0 -0.5px #86899760;
+}
+:root[data-era="ios15"],
+[data-theme-tile="ios15"] {
+  --ios-action: #0665d8;
+  --ios-bubble: linear-gradient(#0868d6, #0060c5);
+  --ios-panel: #fff;
+  --ios-panel-radius: 14px;
+  --ios-action-radius: 11px;
+  --ios-surface: #f2f2f7;
+  --ios-accent: #0759bf;
+  --ios-shadow: 0 2px 6px #542f5c09;
+}
+:root[data-era="ios15"][data-glass] {
+  --ios-panel: #ffffffdf;
+  --ios-surface: #f5f5fae6;
+}
+
+:root:is([data-era="ios10"], [data-era="ios15"]):not(#flat) :is(.topbar, .csb-head, .csb-foot),
+:is([data-theme-tile="ios10"], [data-theme-tile="ios15"]) .tp-bar {
+  background: var(--ios-surface);
+  border-color: #37374433;
+  box-shadow: inset 0 -0.5px #3a3a462b;
+}
+:root:is([data-era="ios10"], [data-era="ios15"]) :is(.icon-btn:not(.danger), .topbar .machine-picker, .csb-tab.active, .csb-tabs .csb-tab.active .csb-tab-icon, .btn.ghost:not(.danger)) {
+  color: var(--ios-accent);
+}
+:root:is([data-era="ios10"], [data-era="ios15"]):not(#flat) :is(.chat-sidebar, .dialog) {
+  background: var(--ios-surface);
+}
+:root:is([data-era="ios10"], [data-era="ios15"]):not(#flat) :is(.card:not(.needs-you), .list-group, .agent-card, .agent-hero, .cs-fold, .chat-status:not(.attention), .helpers, .cs-card:not(.on), .choice-card:not(.on), .q-option:not(.on)) {
+  background: var(--ios-panel);
+  border-radius: var(--ios-panel-radius);
+  border-color: transparent;
+  box-shadow: var(--ios-shadow);
+}
+:root:is([data-era="ios10"], [data-era="ios15"]) :is(.settings-page-row, .list-row) {
+  border-color: #34343c33;
+}
+:root:is([data-era="ios10"], [data-era="ios15"]):not(#flat) :is(.btn:not(.primary):not(.ghost):not(.danger), .cs-step:not(.on), .theme-collections button:not([aria-pressed="true"]), .chat-controls .ctl:not(.danger)) {
+  background: #e4eefc;
+  border-color: transparent;
+  border-radius: var(--ios-action-radius);
+  box-shadow: none;
+  color: var(--ios-accent);
+}
+:root:is([data-era="ios10"], [data-era="ios15"]):not(#flat) :is(.btn.primary:not(.danger):not(:disabled), .cs-step.on, .theme-collections button[aria-pressed="true"]) {
+  background: var(--ios-action);
+  border-radius: var(--ios-action-radius);
+  border-color: transparent;
+  color: white;
+  box-shadow: none;
+}
+:root[data-era^="ios"]:not(#flat) .cs-step.on .cs-step-default {
+  color: inherit;
+}
+:root:is([data-era="ios10"], [data-era="ios15"]):not(#flat) :is(.input, .select, .textarea, .csb-search, .settings-search) {
+  background-color: #e7e8ed;
+  border-radius: var(--ios-action-radius);
+  box-shadow: none;
+}
+:root:is([data-era="ios10"], [data-era="ios15"]):not(#flat) :is(.composer, .ctl-pop, .mention-pop, .csb-new-menu),
+:is([data-theme-tile="ios10"], [data-theme-tile="ios15"]) .tp-box {
+  background: var(--ios-panel);
+  border-color: #a8a9b6;
+  border-radius: 20px;
+  box-shadow: var(--ios-shadow);
+}
+:root:is([data-era="ios10"], [data-era="ios15"]):not(#flat) :is(.ctl-pop, .mention-pop, .csb-new-menu) {
+  background: var(--menu);
+  border-radius: var(--ios-action-radius);
+}
+:root:is([data-era="ios10"], [data-era="ios15"]):not(#flat) .composer:focus-within {
+  border-color: var(--ios-action);
+}
+:root:is([data-era="ios10"], [data-era="ios15"]) .composer .send:not(.stop):not(:disabled),
+:is([data-theme-tile="ios10"], [data-theme-tile="ios15"]) :is(.tp-send, .tp-dot) {
+  background: var(--ios-action);
+  color: white;
+  border-radius: 50%;
+}
+:root:is([data-era="ios10"], [data-era="ios15"], [data-era="ios27"]) .switch span {
+  background: #d7d8de;
+}
+:root:is([data-era="ios10"], [data-era="ios15"], [data-era="ios27"]) .switch span::before {
+  background: #34c759;
+}
+:root:is([data-era="ios10"], [data-era="ios15"], [data-era="ios27"]):not(#flat) .msg.human:not(.error) .bubble,
+:is([data-theme-tile="ios10"], [data-theme-tile="ios15"], [data-theme-tile="ios27"]) .tp-you {
+  --human-text: white;
+  --human-link: white;
+  --human-code-text: white;
+  --human-code-bg: #041f5366;
+  background: var(--ios-bubble);
+  box-shadow: none;
+  border-color: transparent;
+}
+:root:is([data-era="ios10"], [data-era="ios15"]) .msg.agent:not(.error) .bubble {
+  background: var(--ios-surface);
+  border-radius: 12px 12px 12px 5px;
+  box-shadow: 0 2px 0 3px var(--ios-surface);
+}
+
+:root[data-era="ios10"] :is(.topbar .icon-btn, .composer-icon, .csb-tab, .settings-page-icon, .cs-card) > svg,
+:root[data-era="ios10"] .csb-tab-icon > svg {
+  stroke-width: 1.45;
+}
+:root[data-era="ios10"] .csb-chat {
+  background: white;
+  border-radius: 0;
+  box-shadow: inset 0 -0.5px #24273444;
+}
+:root[data-era="ios10"] .csb-chat.active {
+  background: #d4eaff;
+}
+:root[data-era="ios10"] :is(.csb-tab.active, .seg) {
+  background: transparent;
+}
+:root[data-era="ios10"] .seg {
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px var(--ios-action);
+}
+:root[data-era="ios10"] .seg button {
+  color: var(--ios-accent);
+  border-radius: 3px;
+}
+:root[data-era="ios10"] .seg button.on {
+  background: var(--ios-action);
+  color: white;
+  box-shadow: none;
+}
+:root[data-era="ios10"] .switch span::before {
+  background: #4cd964;
+}
+
+:root[data-era="ios15"] .csb-chat.active {
+  background: #dceaff;
+  border-radius: 12px;
+  box-shadow: none;
+}
+:root[data-era="ios15"] .seg {
+  background: #dfdfe6;
+  border-radius: 10px;
+}
+:root[data-era="ios15"] .seg button.on {
+  background: white;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px #1616233b, 0 0 0 0.5px #16162315;
+}
+:root[data-era="ios15"] .settings-page-icon {
+  background: linear-gradient(#ffffff23, transparent 60%), var(--ios-tile);
+}
+:root[data-era="ios15"] :is(.avatar, .room-agent-icon) {
+  border-radius: 24%;
+  box-shadow: inset 0 0 0 0.5px #0001, 0 1px 2px #302d5024;
+}
+:root[data-era="ios15"] :is(.msg.system .sys, .codeblock, .activity) {
+  background: var(--ios-panel);
+  border-color: transparent;
+  box-shadow: var(--ios-shadow);
+}
+
+/*
+ * iOS 27. The main panes take their transparency from the theme so they go solid when transparency is reduced.
+ * A thin white light on the upper left and a blue reflection on the lower right describe the curve of the glass.
+ * The smaller controls inside those panes get the reflections without an additional blur.
+ */
+:root[data-era="ios27"],
+[data-theme-tile="ios27"] {
+  --ios-rim: inset 0.8px 1px 0 #ffffff59, inset -0.7px -0.8px 0 #a6b9ff47, inset 0 0 0 0.5px #e2e7ff1f;
+  --ios-reflection: linear-gradient(136deg, #fff1, transparent 18%, transparent 82%, #a4baff10);
+  --ios-floating: var(--ios-rim), 0 3px 13px #02041540, inset 0 0 5px #acbfff14;
+  --ios-bubble: linear-gradient(143deg, #0b6dcc, #005ace 44%, #034fbc);
+  --ios-action: linear-gradient(155deg, #1471ce, #0051ca 72%, #065ebf);
+  --ios-lens: #20253f;
+  --ios-track: #090e25;
+}
+:root[data-era="ios27"][data-glass] {
+  --ios-lens: #121933a8;
+  --ios-track: #06091f75;
+}
+:root[data-era="ios27"]:not(#flat) .topbar {
+  background: var(--ios-reflection), var(--ios-lens);
+  border-color: transparent;
+  box-shadow: inset 0 -0.5px #ced7ff38;
+}
+:root[data-era="ios27"]:not(#flat) :is(.chat-sidebar, .dialog, .toast) {
+  background: var(--ios-reflection), var(--pop);
+  border-color: #ccd4ff26;
+}
+:root[data-era="ios27"] :is(.csb-head, .csb-foot) {
+  border-color: transparent;
+}
+:root[data-era="ios27"]:not(#flat) :is(.icon-btn:not(.danger):not(.active), .machine-picker, .chat-controls .ctl:not(.danger), .composer-icon:not(.on), .btn:not(.ghost):not(.primary):not(.danger), .theme-collections button:not([aria-pressed="true"]), .jump-latest-btn) {
+  background: var(--ios-reflection), var(--ios-lens);
+  border-radius: 99px;
+  border-color: transparent;
+  box-shadow: var(--ios-floating);
+  color: #f3f6ff;
+}
+:root[data-era="ios27"]:not(#flat) :is(.composer, .ctl-pop, .mention-pop, .csb-new-menu, .csb-tabs) {
+  background: var(--ios-reflection), var(--ios-lens);
+  border-radius: 28px;
+  border-color: transparent;
+  box-shadow: var(--ios-floating);
+}
+:root[data-era="ios27"]:not(#flat) :is(.ctl-pop, .mention-pop, .csb-new-menu) {
+  background: var(--ios-reflection), var(--menu);
+  border-radius: 18px;
+}
+:root[data-era="ios27"]:not(#flat) .composer:focus-within {
+  box-shadow: var(--ios-floating), 0 0 0 1px #94bfff9c;
+}
+:root[data-era="ios27"]:not(#flat) :is(.csb-chat, .csb-tab, .cs-step, .seg, .seg button, .meter, .input, .select, .csb-search, .settings-search) {
+  border-radius: 99px;
+}
+:root[data-era="ios27"]:not(#flat) :is(.seg, .input, .textarea, .select, .csb-search, .settings-search) {
+  background: var(--ios-track);
+  box-shadow: inset 0 1px 3px #0007, 0 0.7px #ffffff45;
+}
+:root[data-era="ios27"]:not(#flat) :is(.csb-chat.active, .csb-tab.active, .seg button.on, .chat-controls .ctl[aria-expanded="true"]) {
+  background: var(--ios-reflection), #283c62;
+  box-shadow: var(--ios-rim);
+  color: #fff;
+}
+:root[data-era="ios27"]:not(#flat) :is(.card:not(.needs-you), .list-group, .agent-card, .agent-hero, .cs-fold, .cs-card:not(.on), .chat-status:not(.attention), .helpers, .choice-card:not(.on), .q-option:not(.on)) {
+  background: var(--ios-reflection), var(--ios-lens);
+  border-color: transparent;
+  border-radius: 22px;
+  box-shadow: var(--ios-floating);
+}
+:root[data-era="ios27"] :is(.list-row, .settings-page-row) {
+  border-color: #d2e1ff27;
+}
+:root[data-era="ios27"]:not(#flat) :is(.btn.primary:not(.danger):not(:disabled), .cs-step.on, .theme-collections button[aria-pressed="true"], .composer .send:not(.stop):not(:disabled)),
+[data-theme-tile="ios27"] :is(.tp-dot, .tp-send) {
+  background: var(--ios-action);
+  border-color: transparent;
+  color: white;
+  border-radius: 99px;
+  box-shadow: var(--ios-rim), 0 1px 6px #006eff42;
+}
+:root[data-era="ios27"]:not(#flat) :is(.btn.danger:not(.solid), .msg .approval:not(.state):not(.done)) {
+  border-radius: 20px;
+  box-shadow: var(--ios-rim);
+}
+:root[data-era="ios27"] .switch span {
+  background: #424761;
+  box-shadow: var(--ios-rim);
+}
+:root[data-era="ios27"] .switch span::before {
+  background: linear-gradient(135deg, #1eb952, #41dc70);
+  box-shadow: var(--ios-rim);
+}
+:root[data-era="ios27"] .switch span::after {
+  background: linear-gradient(160deg, #f6fbff, #fff 57%, #dfe6ec);
+  box-shadow: inset 0 0 2px #fff, 0 1px 3px #181e355c;
+}
+:root[data-era="ios27"] :is(.settings-page-icon, .avatar, .room-agent-icon) {
+  background: radial-gradient(110% 80% at 0 0, #ffffff6b, transparent 82%), linear-gradient(160deg, transparent, #0003), var(--ios-tile, var(--c));
+  box-shadow: var(--ios-rim), 0 2px 6px #05092173;
+  border-radius: 26%;
+  color: #fff;
+}
+:root[data-era="ios27"] :is(.settings-page-icon, .avatar, .room-agent-icon) > svg {
+  filter: drop-shadow(0 1px 2px #0006);
+}
+:root[data-era="ios27"]:not(#flat) .msg.human:not(.error) .bubble,
+[data-theme-tile="ios27"] .tp-you {
+  box-shadow: var(--ios-rim), 0 2px 5px #0307182e;
+}
+:root[data-era="ios27"] .msg.agent:not(.error) .bubble {
+  background: var(--ios-lens);
+  border-radius: 15px 15px 15px 4px;
+  box-shadow: 0 2px 0 3px var(--ios-lens), 0 2px 0 3.5px #ffffff2b;
+}
+:root[data-era="ios27"] :is(.msg.system .sys, .activity, .codeblock) {
+  background: var(--ios-lens);
+  border-color: #dce5ff38;
+}
+[data-theme-tile="ios27"] :is(.tp-bar, .tp-box) {
+  background: var(--ios-reflection), #141b3388;
+  border-color: transparent;
+  box-shadow: var(--ios-rim);
+}
+[data-theme-tile="ios27"] .tp-box {
+  border-radius: 99px;
+}

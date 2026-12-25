@@ -4,7 +4,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect, noHorizontalOverflow } from "./fixtures";
 import { pong } from "./otherMachine";
-import { CUSTOM_THEME, DEFAULT_CUSTOM, DEFAULT_SETTINGS, paintFor, PRESETS, serialize, TEXTURES, THEME_KEY, type CustomTheme, type Texture, type ThemeSettings } from "../src/theme";
+import { CUSTOM_THEME, DEFAULT_CUSTOM, DEFAULT_SETTINGS, devicePaint, ERA_GROUPS, paintFor, PRESETS, serialize, TEXTURES, THEME_KEY, type CustomTheme, type Texture, type ThemeSettings } from "../src/theme";
 
 // Themes (Settings → This device → Theme): the presets, your own colour, gradient and picture, and that words stay
 // readable on whatever a theme puts behind them. And textures (Flat, Skeuomorphic, Liquid glass): how any theme is
@@ -20,7 +20,7 @@ async function saved(page: Page, settings: ThemeSettings) {
     if (sessionStorage.getItem("ct-theme-saved")) return;
     sessionStorage.setItem("ct-theme-saved", "1");
     localStorage.setItem(key, value);
-  }, [THEME_KEY, serialize(settings, paintFor(settings))] as const);
+  }, [THEME_KEY, serialize(settings, devicePaint(settings))] as const);
 }
 /** A quick double tap doesn't count as a two-step button's second step. */
 const pastDoubleTap = (page: Page) => page.waitForTimeout(450);
@@ -220,8 +220,83 @@ test("a device that never chose a theme has OLED black, and nothing of a theme i
   expect((await root(page)).stored).toBeNull();
 });
 
+test("theme collections filter the picker and a texture can replace and restore the system controls", async ({ page }) => {
+  test.setTimeout(60_000);
+  const tiles = await openTheme(page);
+  const filters = page.getByRole("group", { name: "Theme collections" });
+  const show = (name: string) => filters.getByRole("button", { name, exact: true }).click();
+  const html = page.locator("html");
+  for (const group of ERA_GROUPS) {
+    await show(group);
+    const looks = PRESETS.filter((p) => p.group === group);
+    await expect(tiles.getByRole("radio")).toHaveCount(looks.length);
+    for (const p of looks) {
+      const button = tiles.locator(`[data-theme-tile="${p.id}"]`);
+      await button.click();
+      await expect(html).toHaveAttribute("data-era", p.id);
+      await expect(button).toHaveAttribute("aria-checked", "true");
+      expect(await button.locator(".theme-tile-name").evaluate((el) => el.scrollWidth <= el.clientWidth + 1), p.name).toBe(true);
+    }
+    await noHorizontalOverflow(page);
+  }
+  await textureTile(page, "Aero").click();
+  await expect(html).not.toHaveAttribute("data-era");
+  await expect(html).toHaveAttribute("data-theme", "windows-10");
+  await show("Consoles");
+  await tile(page, "PS2").click();
+  await expect(html).toHaveAttribute("data-texture", "aero");
+  await expect(html).not.toHaveAttribute("data-era");
+  await page.getByRole("button", { name: "Use original controls" }).click();
+  await expect(html).toHaveAttribute("data-era", "ps2");
+  await expect(html).not.toHaveAttribute("data-texture");
+  await page.reload();
+  await expect(html).toHaveAttribute("data-era", "ps2");
+  await show("Yours");
+  await tile(page, "Your own").click();
+  await expect(html).not.toHaveAttribute("data-era");
+  await show("All");
+  await expect(tiles.getByRole("radio")).toHaveCount(PRESETS.length + 1);
+});
+
+test("system themes keep folder selection visible and Full permissions marked in red", async ({ page }) => {
+  await openTheme(page);
+  // Exercise both states under the actual stylesheets without changing any permissions on the test machine.
+  const errors = await page.evaluate((ids) => {
+    const root = document.documentElement;
+    const area = document.createElement("div");
+    area.style.cssText = "position:fixed;visibility:hidden;pointer-events:none";
+    document.body.appendChild(area);
+    const control = (classes: string) => {
+      const button = document.createElement("button");
+      button.className = classes;
+      button.style.transition = "none";
+      area.appendChild(button);
+      return getComputedStyle(button);
+    };
+    const folder = control("choice-card");
+    const picked = control("choice-card on");
+    const full = control("cs-card danger on");
+    const red = document.createElement("div");
+    red.style.color = "var(--red)";
+    area.appendChild(red);
+    const redInk = getComputedStyle(red);
+    const face = (s: CSSStyleDeclaration) => [s.backgroundColor, s.backgroundImage, s.borderTopColor, s.boxShadow].join(" ");
+    const bad: string[] = [];
+    for (const id of ids) {
+      root.setAttribute("data-era", id);
+      if (face(folder) === face(picked)) bad.push(id + " folder");
+      if (full.borderTopColor !== redInk.color) bad.push(id + " Full permissions");
+    }
+    root.removeAttribute("data-era");
+    area.remove();
+    return bad;
+  }, PRESETS.filter((p) => ERA_GROUPS.some((g) => g === p.group)).map((p) => p.id));
+  expect(errors).toEqual([]);
+});
+
 test("a tap on a preset changes the look at once, and it's there before the app loads after a reload", async ({ page }) => {
   await openTheme(page);
+  test.setTimeout(60_000);
   // Every preset is a tile, and each one changes the page as it's tapped.
   for (const p of PRESETS) {
     await tile(page, p.name).click();
@@ -305,7 +380,7 @@ test("the chats list's storage line (low, and full) reads on every theme and und
       // storage line) read, as the app starts.
       const settings: ThemeSettings = { ...preset(id), texture };
       if (page.url() === "about:blank") await page.goto("/#/");
-      await page.evaluate(([key, value]) => localStorage.setItem(key, value), [THEME_KEY, serialize(settings, paintFor(settings))] as const);
+      await page.evaluate(([key, value]) => localStorage.setItem(key, value), [THEME_KEY, serialize(settings, devicePaint(settings))] as const);
       await page.reload();
       expect((await root(page)).texture, id).toBe(texture === "flat" ? null : texture);
       const list = page.getByRole("complementary", { name: "Chats", exact: true });
@@ -313,8 +388,11 @@ test("the chats list's storage line (low, and full) reads on every theme and und
       const line = page.locator(".csb-storage");
       await expect(line).toBeVisible();
       await expect(line).toContainText(full ? "storage is full" : "storage is low");
-      // The drawer done sliding in, on a phone: words are measured where they come to rest.
-      await page.waitForTimeout(700);
+      // Measure the drawer at rest. Wait for the slide, if any, instead of assuming a fixed duration per look.
+      await list.evaluate(async (el) => {
+        await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+        await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})));
+      });
       const own = (await readings(page)).filter((r) => r.where.includes("csb-storage"));
       expect(own.length, `${id} under ${texture}: the line was measured`).toBeGreaterThan(0);
       expect(own.filter((r) => r.ratio < 4.5).map((r) => `${r.ratio} "${r.text}"`), `${id} under ${texture}, storage ${full ? "full" : "low"}`).toEqual([]);
@@ -679,7 +757,7 @@ test("on a touch screen every control of the Theme section is at least 44 px tal
     await phone.goto("/#/settings/appearance");
     await expect(phone.getByRole("region", { name: "Your own theme", exact: true })).toBeVisible();
     const small = await phone.evaluate(() =>
-      [...document.querySelectorAll<HTMLElement>(".theme-tile, .theme-seg button, .theme-swatch, .theme-start, .theme-range input, .theme-from .btn, .theme-reset .btn, .theme-editor-foot .btn, .theme-card ~ .card .switch")]
+      [...document.querySelectorAll<HTMLElement>(".theme-tile, .theme-collections button, .theme-seg button, .theme-swatch, .theme-start, .theme-range input, .theme-from .btn, .theme-reset .btn, .theme-editor-foot .btn, .theme-card ~ .card .switch")]
         .map((el) => {
           // A dashed "add" square is drawn 30 px; its tap is the 44 px around it.
           const r = el.matches(".theme-swatch.add") ? { height: el.getBoundingClientRect().height + 14 } : el.getBoundingClientRect();

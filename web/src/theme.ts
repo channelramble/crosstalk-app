@@ -17,6 +17,10 @@
 
 // ------------------------------------------------------------ colour maths
 
+import { ANDROID_PRESETS } from "./texturePresets/android";
+import { CONSOLE_PRESETS } from "./texturePresets/consoles";
+import { IOS_PRESETS } from "./texturePresets/ios";
+import { WINDOWS_PRESETS } from "./texturePresets/windows";
 import { AERO_PRESETS } from "./texturePresets/aero";
 import { AQUA_PRESETS } from "./texturePresets/aqua";
 import { GLASS_PRESETS } from "./texturePresets/glass";
@@ -186,7 +190,9 @@ export interface ThemeSpec {
   bold?: boolean;
 }
 
-export const PRESET_GROUPS = ["Dark", "Light", "Colourful", "Made for a texture"] as const;
+export const ERA_GROUPS = ["Consoles", "Android", "iOS", "Windows"] as const;
+export const PRESET_GROUPS = ["Dark", "Light", "Colourful", ...ERA_GROUPS, "Made for a texture"] as const;
+export const isEra = (group?: PresetGroup) => ERA_GROUPS.some((g) => g === group);
 export type PresetGroup = (typeof PRESET_GROUPS)[number];
 
 export interface Preset {
@@ -268,6 +274,7 @@ export const PRESETS: Preset[] = [
 ];
 
 /** The looks made for a texture (texturePresets/): each texture's own background on a white, a dark grey and a true black page. */
+PRESETS.push(...CONSOLE_PRESETS, ...ANDROID_PRESETS, ...IOS_PRESETS, ...WINDOWS_PRESETS);
 PRESETS.push(...SKEUO_PRESETS, ...AQUA_PRESETS, ...GLASS_PRESETS, ...AERO_PRESETS);
 
 /** The theme that became the Nebula preset with the Liquid glass texture. */
@@ -278,7 +285,7 @@ export type Texture = "flat" | "skeuo" | "aqua" | "glass" | "aero";
 export const DEFAULT_TEXTURE: Texture = "flat";
 /** The textures to pick from, in the order they're shown. */
 export const TEXTURES: { id: Texture; name: string; about: string }[] = [
-  { id: "flat", name: "Flat", about: "Plain and simple." },
+  { id: "flat", name: "Flat", about: "The theme’s own controls." },
   { id: "skeuo", name: "Skeuomorphic", about: "Brushed metal and raised, glossy buttons." },
   { id: "aqua", name: "Aqua", about: "Pinstripes, gel buttons and candy colours, after the first Mac OS X." },
   { id: "glass", name: "Liquid glass", about: "Clear, shiny panels you can see through." },
@@ -819,6 +826,16 @@ export function paintFor(settings: ThemeSettings, calm = false): Paint | null {
   const spec = presetById(settings.theme)?.spec;
   if (spec) return paintOf(spec, settings.theme, still, settings.texture);
   return isGlassy(settings.texture) ? glassOverOled(still) : null;
+}
+
+/**
+ * On the device, Flat gives a system theme its own controls. Choosing a texture replaces just those controls.
+ * Include the marker in the saved paint too, so the first frame after a reload matches the rest of the app.
+ */
+export function devicePaint(settings: ThemeSettings, calm = false): Paint | null {
+  const paint = paintFor(settings, calm);
+  if (paint && settings.texture === "flat" && isEra(presetById(settings.theme)?.group)) paint.attrs["data-era"] = settings.theme;
+  return paint;
 }
 
 /** The attribute a texture puts on the page's root (the stylesheets in styles/textures/ key their rules on it). */
