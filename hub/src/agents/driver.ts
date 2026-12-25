@@ -25,6 +25,12 @@ export interface TurnInput {
   systemNote: string | null;
   /** The human's messages this turn delivers (a chat's), so they can be rewound to later. */
   messageIds?: string[];
+  /**
+   * Set in a chat that was switched between agents: when the conversation to resume turns out to be gone and a new one
+   * starts, what that one is told first instead of `systemNote` — the whole chat so far (null: nothing). Asked for only
+   * then, once.
+   */
+  forNew?: () => string | null;
 }
 
 export interface ActivityInput {
@@ -125,6 +131,8 @@ export interface DriverContext {
   session: Record<string, unknown>;
   /** The member's saved session as it is now (`session` is as it was when the driver started). */
   latestSession?: () => Record<string, unknown>;
+  /** Live member permission, never inherited by another provider, account, copy, or detached driver. */
+  autoAcceptCommands?: () => boolean;
   /** Command line the agent can use to reach the room's MCP server (room_post, approvals). */
   mcp: McpLaunch;
   env: Record<string, string>;
@@ -179,6 +187,11 @@ export interface DriverContext {
      * (switched off where the agent's CLI has a setting for that). Null or absent: its own helpers, as ever.
      */
     helpers?: { label: string; note: string; only: boolean } | null;
+    /**
+     * Folders and files outside the chat's folder that the agent may read without asking: the record of what was said
+     * before the chat was switched to it, say (switchAgent.ts).
+     */
+    readable?: string[];
   } | null;
   /** The model server of your own the agent runs on (a custom-model account), if any. */
   endpoint?: AgentEndpoint | null;

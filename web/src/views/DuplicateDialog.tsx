@@ -155,6 +155,8 @@ export function DuplicateDialog({ room, member, members, onClose }: { room: Room
       else {
         // Another machine: read this chat here, have that machine's hub make the copy, then link to it from here.
         const from = await api<ChatExport>("GET", `/api/chats/${room.id}/export`, undefined, source?.conn).catch(older(source?.name ?? "This machine"));
+        // The source hub removes a title that quotes a hidden prompt. Don't restore it in the new folder's name.
+        if (body.name === defaultName) body.name = `${from.chat.name.slice(0, 73)} (copy)`;
         copy = await api<Room>("POST", "/api/chats/duplicate", { ...body, from }, target.machine.conn).catch(older(target.machine.name));
         await api("POST", `/api/chats/${room.id}/duplicated`, { chatId: copy.id, chatName: copy.name, machine: target.machine.name, agent: agentName, provider: target.provider }, source?.conn).catch((e) =>
           toast("warn", `The copy is ready, but this chat couldn't link to it: ${errorText(e)}`),

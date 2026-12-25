@@ -438,6 +438,7 @@ interface ActiveTurn {
   stopping?: boolean;
   interruptSent?: boolean;
   checks?: Promise<void>[];
+  verifiedActivities?: Set<string>;
   helpers?: Set<string>;
   /** Messages steer handed to the turn that Codex hasn't taken in yet, by the id they went with. */
   steered?: Map<string, { text: string; messageIds?: string[] }>;
@@ -596,6 +597,11 @@ export class CodexDriver implements AgentDriver {
     await this.rpc!.request("thread/revert", { threadId: this.threadId, beforeTurnId: turnId }, 30_000);
     return [...this.refs].filter(([, t]) => t === turnId).map(([id]) => id);
   }
+
+  /** The thread to resume was gone and a new one was started, which hasn't been told anything yet. */
+  private startedOver = false;
+  /** The reply that's starting can tell a new thread the chat so far (TurnInput.forNew). */
+  private retells = false;
 
   private async ensure(sink: TurnSink) {
     if (this.rpc?.alive && this.threadId) return;
@@ -791,10 +797,15 @@ export class CodexDriver implements AgentDriver {
     sink.saveSession({ threadId: this.threadId });
     // (A rewind's sink shows nothing.)
     if (lost) {
+      this.startedOver = true;
       sink.activity?.({
         kind: "notice",
-        title: "Codex no longer remembers this chat's earlier messages",
-        detail: "Codex couldn't find it (it was deleted, or its files moved), so this reply starts a new one. The messages above are all still here, but Codex doesn't remember them: tell it anything it needs to know.",
+        ...(this.retells
+          ? { title: "Codex couldn't find its earlier conversation", detail: "It was deleted, or its files moved. So this reply starts a new one, and Codex is told what was said and done in this chat so far." }
+          : {
+              title: "Codex no longer remembers this chat's earlier messages",
+              detail: "Codex couldn't find it (it was deleted, or its files moved), so this reply starts a new one. The messages above are all still here, but Codex doesn't remember them: tell it anything it needs to know.",
+            }),
         status: "done",
       });
     }
@@ -1018,6 +1029,7 @@ export class CodexDriver implements AgentDriver {
       this.letGo(prev.rpc);
       prev.done({ ok: false, error: "stopped" });
     }
+    this.retells = !!input.forNew;
     try {
       await this.ensure(sink);
     } catch (e) {
@@ -1031,13 +1043,15 @@ export class CodexDriver implements AgentDriver {
       this.ownServerThread = null;
       sink.saveSession({ ownServerThread: null });
     }
-    let text = input.systemNote ? `${input.systemNote}\n\n---\n\n${input.prompt}` : input.prompt;
+    const told = this.startedOver && input.forNew ? input.forNew() : input.systemNote;
+    this.startedOver = false;
+    let text = told ? `${told}\n\n---\n\n${input.prompt}` : input.prompt;
     // A thread the Codex app already has loaded keeps its old instructions when resumed, so a chat's standing notes
     // (like the computers it can reach) also go with the first message this driver sends. Not with an answer to Codex's
     // questions (its reply envelope): Codex's apps know one for an answer only as the whole message, so the notes wait
     // for the next message.
     const notes = [this.ctx.chat?.notes, this.ctx.chat?.helpers && !this.ctx.chat.ephemeral ? this.ctx.chat.helpers.note : null, this.leanThread ? null : helperNote("codex", this.helperModel(), !this.ctx.chat?.ephemeral), alongsideNote("codex", this.ctx.room, { ephemeral: this.ctx.chat?.ephemeral, lean: this.leanThread }), this.ctx.chat?.ephemeral ? null : CODEX_QUESTION_NOTE].filter(Boolean).join("\n\n");
-    const answer = !input.systemNote && !!parseCodexQuestionReply(input.prompt);
+    const answer = !told && !!parseCodexQuestionReply(input.prompt);
     if (notes && !this.notesSent && input.prompt.trim() !== COMPACT_COMMAND && !answer) {
       text = `(Note from Crosstalk: ${notes})\n\n${text}`;
       this.notesSent = true;
@@ -1437,8 +1451,23 @@ export class CodexDriver implements AgentDriver {
     // own thread, which is no helper.
     const named: unknown[] = item.type === "subAgentActivity" ? [item.agentThreadId] : item.receiverThreadIds ?? [];
     const ids = named.filter((id): id is string => typeof id === "string" && !!id && id !== this.threadId);
-    for (const id of ids) if (!this.helperOwners.has(id)) this.inspectHelper(a, id);
     const wrong = this.helperMismatch(item, started && item.type === "collabAgentToolCall");
+    if (item.type === "subAgentActivity") {
+      if (item.kind !== "started") return; // e.g. a message to the parent, not a new helper
+      // Codex 0.169 reports the resolved reasoning level (e.g. xhigh for Ultra) on this
+      // activity, but the selected effort on the helper thread. Compare like with like.
+      // Keep an explicit model mismatch fatal, and fall back to the activity if the
+      // thread cannot confirm its effort. Both item notifications can carry this field.
+      if (wrong && ids.length && !this.helperMismatch(item, true)) {
+        const id = ids[0];
+        if (!(a.verifiedActivities ??= new Set()).has(id)) {
+          a.verifiedActivities.add(id);
+          this.inspectHelper(a, id, undefined, wrong);
+        }
+        return;
+      }
+    }
+    for (const id of ids) if (!this.helperOwners.has(id)) this.inspectHelper(a, id);
     if (wrong) {
       for (const id of ids) void this.stopHelper(a, id);
       this.stopForModel(a, this.helperError(wrong), a.turnId);
@@ -1449,20 +1478,23 @@ export class CodexDriver implements AgentDriver {
     return `Codex started a helper agent ${wrong}, so Crosstalk stopped this reply. Helpers use ${this.helperModel() ? "the model picked for them" : "this chat's model"} at this chat's effort; pick another model for helpers in Chat settings → Helpers.`;
   }
 
-  private inspectHelper(a: ActiveTurn, id: string, settings?: Json) {
+  private inspectHelper(a: ActiveTurn, id: string, settings?: Json, effortFallback?: string) {
     if (id === this.threadId) return; // the chat's own thread: its events are the reply's (onNotification)
     this.helperOwners.set(id, a);
     (a.helpers ??= new Set()).add(id);
     const check = (async () => {
+      let wrong = effortFallback;
       try {
         const thread = settings ?? (await a.rpc.request<Json>("thread/read", { threadId: id, includeTurns: false }, 5000)).thread;
-        if (!thread) return; // Older app servers can omit settings.
-        const wrong = this.helperMismatch(thread);
-        if (wrong) {
-          await this.stopHelper(a, id);
-          this.stopForModel(a, this.helperError(wrong), a.turnId);
+        if (thread) {
+          const effort = thread.reasoningEffort ?? thread.reasoning_effort ?? thread.effort;
+          wrong = this.helperMismatch(thread) ?? (typeof effort === "string" && effort ? undefined : effortFallback);
         }
       } catch (e) { log.warn(`couldn't inspect helper ${id}: ${e}`); }
+      if (wrong) {
+        await this.stopHelper(a, id);
+        this.stopForModel(a, this.helperError(wrong), a.turnId);
+      }
     })();
     (a.checks ??= []).push(check);
   }
@@ -1598,6 +1630,10 @@ export class CodexDriver implements AgentDriver {
         // Only a plain command: not input typed into a terminal that's running, network access, or more permissions.
         const plain = !!command && (p.kind === undefined || p.kind === null || p.kind === "command") && !p.networkApprovalContext && !(Array.isArray(p.proposedNetworkPolicyAmendments) && p.proposedNetworkPolicyAmendments.length) && !p.additionalPermissions;
         const key = plain ? codexCommandKey(command!, p.cwd, p.environmentId) : null;
+        // A running thread can still ask under its old policy after Full access was picked.
+        // Answer only this request. Never give the app-server a blanket or permanent grant.
+        const ours = p.threadId === this.threadId ? (!a.turnId || p.turnId === a.turnId) : this.helperOwners.get(p.threadId) === a;
+        if (plain && ours && !a.stopping && !sink.signal.aborted && this.ctx.autoAcceptCommands?.()) return { decision: "accept" };
         if (key && this.allowed("allowCommands").has(key)) return { decision: "accept" };
         const d = await this.askApproval(id, sink, {
           kind: "command",

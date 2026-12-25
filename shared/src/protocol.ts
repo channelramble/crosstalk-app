@@ -265,7 +265,7 @@ export function permissionInfo(provider: Provider, mode: PermissionMode): Permis
       case "auto":
         return { label, short: "Can edit & run", tone: "green", help: "Can edit files and run commands inside the chat's folder. Asks you before going outside it." };
       case "full":
-        return { label, short: "Full access", tone: "red", help: "No sandbox and no questions: can change anything on the machine. Only for throwaway setups." };
+        return { label, short: "Full access", tone: "red", help: "Can run commands and change files anywhere on the machine. Codex may still ask for approval during an existing reply." };
     }
   }
   if (provider === "antigravity") {
@@ -335,6 +335,8 @@ export interface Member {
   model: string | null;
   role: string; // extra instructions for this agent
   permissionMode: PermissionMode;
+  /** Opt-in for this Codex member only, while Full access is selected. Never a new-chat default. */
+  autoAcceptCommands?: boolean;
   status: MemberStatus;
   statusDetail: string | null;
   config: Record<string, unknown>; // provider-specific extras (mock scripts, effort, ...)
@@ -414,6 +416,29 @@ export interface Message {
   copy?: MessageCopy | null;
   /** Its place in the room's order (compare with Member.readSeq). From newer hubs, in history and in live events. */
   seq?: number;
+  /**
+   * Since when the person keeps it from the chat's other models (HideRequest): only the agent it was said to, or that
+   * wrote it, has it. Absent: every model that answers here may read it.
+   */
+  hiddenAt?: number | null;
+  /** In a group, the original addressees (Member.id). Empty for hidden messages brought into a copy. */
+  hiddenFor?: string[];
+}
+
+/**
+ * Keeps a message or an answer from the chat's other models, or shows it to them again (POST /api/messages/:id/hide).
+ * One of yours goes with what was answered to it; an answer goes alone, with the steps under it. Another model never gets
+ * it: not when the chat is switched to it (SwitchRequest), not in a group chat, a copy or Ask others, nor through another
+ * chat's agent. The agent it was said to keeps it: what a model has read, it can't unread.
+ */
+export interface HideRequest {
+  hidden: boolean;
+}
+
+/** What hiding (or showing again) changed: the messages as they are now, and who here had read it already ("Codex"). */
+export interface HideResult {
+  messages: Message[];
+  knows: string[];
 }
 
 /** The most one message holds, in characters, attachments' lines included: the hub refuses a longer one. */
@@ -426,8 +451,8 @@ export function messageTooLongWords(length: number): string {
 
 /**
  * A duplicated chat's lines and copied replies. "from": the copy's first line (copied from that chat). "to": the line
- * in the original (duplicated to that chat). "reply": a reply copied from a chat with another agent, which keeps the
- * name of the agent that wrote it.
+ * in the original (duplicated to that chat). "reply": a reply another agent wrote than the one answering here now, which
+ * keeps that agent's name: copied from a chat with it, or from before this chat was switched to another (SwitchRequest).
  */
 export interface MessageCopy {
   kind: "from" | "to" | "reply";
@@ -456,6 +481,10 @@ export interface CopiedMessage {
   stopped?: boolean;
   /** A message another chat's agent sent. */
   via?: MessageVia | null;
+  /** The person keeps it from other models (Message.hiddenAt): the copy shows it, and its agent isn't told of it. */
+  hidden?: boolean;
+  /** Messages hidden together share a time. Showing a prompt again mustn't also reveal a separately hidden reply. */
+  hiddenAt?: number;
 }
 
 /** What a chat brings along when it's duplicated to another machine (GET /api/chats/:id/export). */
@@ -479,6 +508,58 @@ export interface DuplicateRequest {
   /** "same": the original's project folder (same machine only); "new": a new empty one. */
   folder: "same" | "new";
   name: string;
+}
+
+/**
+ * Another agent, account or AI service goes on in the same chat (POST /api/members/:id/switch): a usage limit ran out in
+ * the middle of a job, say, and Codex carries on from Claude Code. What was said and done so far goes with it.
+ */
+export interface SwitchRequest {
+  provider: ServiceAgent;
+  account: string;
+  /** Empty or null: the agent's default. Always sent, so the chat runs exactly as the sheet showed. */
+  model: string | null;
+  effort: string | null;
+  /** It goes on at once with what the last agent left unfinished (SwitchPlan.unfinished), instead of at your next message. */
+  carryOn?: boolean;
+  /** The agent is working: stop it for this. Without it, a chat whose agent works is refused (409 "busy"). */
+  stop?: boolean;
+}
+
+/**
+ * What the last agent left unfinished: a reply it's on right now, one a usage limit stopped, one that failed or was
+ * stopped, or a message nobody answered.
+ */
+export type Unfinished = "working" | "limit" | "failed" | "stopped" | "unanswered";
+
+/** What a switch would bring along (GET /api/members/:id/switch?provider=&account=&model=), to say before it's made. */
+export interface SwitchPlan {
+  /** It answered here before and takes up its own conversation again: what follows is only what happened since. */
+  back: boolean;
+  /** Only its model (or effort) changes: it goes on in the same conversation, and nothing is retold. */
+  same: boolean;
+  /** The chat's messages to pass on, and how many of them go whole into what it reads first. */
+  messages: number;
+  whole: number;
+  /** It can look the rest up in a file of the whole chat (not in a chat kept private from other agents). */
+  record: boolean;
+  /** Messages and answers it isn't told of: you hid them from other models (Message.hiddenAt). */
+  hidden: number;
+  /** Things the last agent did (its steps) that it's told of. */
+  steps: number;
+  /** About how much of the model's memory that takes (tokens), and what the model holds; null when nothing says. */
+  tokens: number;
+  window: number | null;
+  /** What there is to carry on with; null when the last reply was finished. */
+  unfinished: Unfinished | null;
+  /** The model and effort it ran on when it last answered here, to offer first; null when it never did. */
+  ran: { model: string | null; effort: string | null } | null;
+}
+
+/** What a switch did: the chat's agent as it is now, and the reply it started when it carries on at once. */
+export interface SwitchResult {
+  member: Member;
+  turn: Turn | null;
 }
 
 /** Where a message from another chat's agent came from. */
@@ -813,7 +894,7 @@ export function limitWarnAt(label: string): number[] {
 }
 
 /**
- * The warning, before the limit runs out: "Claude Code's weekly Fable limit is at 82%. It resets Tue 8:00 AM. When it
+ * The warning, before the limit runs out: "Claude Code's weekly Fable limit is at 82%. It resets Thu 3:30 PM. When it
  * runs out, chats on Fable stop: switch them to another model to keep going." A limit on the whole plan says the
  * agent has used that much of it.
  */
@@ -1239,6 +1320,12 @@ export interface HubInfo {
   flowsIn?: boolean;
   /** This machine's screen can be seen from the app (`ready`), and its agents may drive it (`agents`). Absent from older hubs. */
   screen?: { ready: boolean; agents: boolean };
+  /** A chat here can be switched to another agent, account or service with its conversation (SwitchRequest). Absent from older hubs. */
+  switches?: boolean;
+  /** Messages and answers can be hidden from a chat's other models (HideRequest). Absent from older hubs. */
+  hides?: boolean;
+  /** Can accept extra Codex command requests under Full access, including during an active reply. */
+  commandAutoAccept?: boolean;
 }
 
 /**
@@ -1812,6 +1899,13 @@ export type ServerEvent =
   | { t: "tasks"; roomId: string; memberId: string; tasks: BackgroundTask[] }
   /** Messages taken back (unsent, or rewound past when a message was edited). */
   | { t: "messages.removed"; roomId: string; ids: string[] }
+  /**
+   * The chat was switched to another agent: this member's replies up to `upTo` (Message.seq) that carry no name of their
+   * own are `copy`'s from now on (Message.copy). An app that doesn't know this event shows them right once it loads the chat again.
+   */
+  | { t: "messages.author"; roomId: string; memberId: string; upTo: number; copy: MessageCopy }
+  /** Messages were hidden from the chat's other models, or (null) are shown to them again (Message.hiddenAt). */
+  | { t: "messages.hidden"; roomId: string; ids: string[]; hiddenAt: number | null }
   /** Replies taken out of the chat with the messages they answered (a rewind): their turns, steps and errors go too. */
   | { t: "turns.removed"; roomId: string; ids: string[] }
   | { t: "activity"; activity: Activity }

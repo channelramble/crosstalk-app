@@ -3,6 +3,7 @@
 // is, so every kind of chat must be able to show them and take one back.
 import { useEffect, useState, type ReactNode } from "react";
 import type { AlwaysAllowed, Member } from "@crosstalk/shared";
+import { memberAccount } from "../accounts";
 import { api } from "../api";
 import { useStore } from "../store";
 
@@ -27,7 +28,8 @@ export function AlwaysAllowedList({ member, agentName }: { member: Member; agent
     return () => {
       live = false;
     };
-  }, [member.id]);
+    // Another agent (or account) that answers here now has rules of its own.
+  }, [member.id, member.provider, memberAccount(member)]);
   if (!list?.length) return null;
   const remove = async (g: AlwaysAllowed) => {
     setRemoving(g.id);

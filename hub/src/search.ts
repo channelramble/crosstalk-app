@@ -180,13 +180,13 @@ const dateOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padSt
  * says so when it was cut short.
  */
 export async function exportMarkdown(app: App, roomId: string, now = new Date()): Promise<{ markdown: string; fileName: string }> {
-  const exp = await exportChat(app, roomId, true);
+  const exp = await exportChat(app, roomId, { whole: true });
   const members = app.store.listMembers(roomId);
   const modelOf = (m: (typeof members)[number] | undefined) => m?.resolvedModel ?? m?.model;
   // A group chat names each of its agents, with its model.
   const agents = app.store.getRoom(roomId)?.chat?.group
     ? members.map((m) => `@${m.handle}${modelOf(m) ? ` (${modelOf(m)})` : ""}`).join(", ")
-    : `${exp.chat.agent}${modelOf(members[0]) ? ` (${modelOf(members[0])})` : ""}`;
+    : [...new Set([...exp.messages.filter((m) => m.role === "agent" && m.agent && m.agent !== exp.chat.agent).map((m) => m.agent!), `${exp.chat.agent}${modelOf(members[0]) ? ` (${modelOf(members[0])})` : ""}`])].join(", then ");
   const head = [`# ${exp.chat.name.replace(/\s+/g, " ")}`, `${agents} · Exported ${dateOf(now)}${exp.machine.name ? ` from ${exp.machine.name}` : ""}`];
   if (exp.left) head.push(`> Cut short: the first ${exp.left.toLocaleString("en-US")} message${exp.left === 1 ? "" : "s"} of this chat aren't here. It's longer than an export holds.`);
   const blocks = exp.messages.map((m) => {

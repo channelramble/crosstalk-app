@@ -725,9 +725,44 @@ export function forgetConversation(memberId: string, runDir = RUN_DIR): void {
   }
 }
 
+/** One of a member's conversations is there to go on with. */
+export function hasConversation(memberId: string, id: string, runDir = RUN_DIR): boolean {
+  return existsSync(join(runDir, "builtin", memberId, `${id}.json`));
+}
+
+/** Deletes one of a member's conversations (it was put away, and nothing will take it up again). */
+export function forgetOneConversation(memberId: string, id: string, runDir = RUN_DIR): void {
+  if (!/^[\w-]+$/.test(id)) return;
+  try {
+    rmSync(join(runDir, "builtin", memberId, `${id}.json`), { force: true });
+  } catch (e) {
+    log.warn(`couldn't remove a conversation of ${memberId}: ${e instanceof Error ? e.message : e}`);
+  }
+}
+
+/**
+ * A chat from before conversations had ids has its file under the member's own name: it gets an id, so it can be put away
+ * and taken up again (null: there's none).
+ */
+export function nameConversation(memberId: string, runDir = RUN_DIR): string | null {
+  const own = join(runDir, "builtin", `${memberId}.json`);
+  if (!existsSync(own)) return null;
+  const id = newId("c");
+  try {
+    mkdirSync(join(runDir, "builtin", memberId), { recursive: true });
+    renameSync(own, join(runDir, "builtin", memberId, `${id}.json`));
+    return id;
+  } catch (e) {
+    log.warn(`couldn't move the conversation of ${memberId}: ${e instanceof Error ? e.message : e}`);
+    return null;
+  }
+}
+
 export class BuiltinDriver implements AgentDriver {
   readonly provider = "builtin" as const;
   private saved: Saved | null = null;
+  /** The conversation this reply was to go on with isn't on disk any more. */
+  private gone = false;
   /** Which of the member's conversations `saved` is: the id its session named, or null for a file under the member's own name. */
   private conversation: string | null = null;
   private abort: AbortController | null = null;
@@ -809,12 +844,14 @@ export class BuiltinDriver implements AgentDriver {
    * under the member's own name (a fresh session or another account deletes that, forgetConversation): it moves.
    */
   private openConversation(sink: TurnSink): void {
+    this.gone = false;
     if (!this.ctx.latestSession || this.ctx.chat?.ephemeral) return;
     const named = this.named();
     if (named && named === this.conversation) return;
     const own = join(this.deps.runDir ?? RUN_DIR, "builtin", `${this.ctx.member.id}.json`);
     this.saved = null;
     this.conversation = named ?? newId("c");
+    this.gone = !!named && !existsSync(this.file);
     if (named) return;
     sink.saveSession({ builtinConversation: this.conversation });
     try {
@@ -920,7 +957,8 @@ export class BuiltinDriver implements AgentDriver {
     sink.signal.addEventListener("abort", onStop, { once: true });
     try {
       // The person's message goes in, remembered with its ids so it can be rewound to.
-      const text = input.systemNote ? `${input.systemNote}\n\n---\n\n${input.prompt}` : input.prompt;
+      const told = this.gone && input.forNew ? input.forNew() : input.systemNote;
+      const text = told ? `${told}\n\n---\n\n${input.prompt}` : input.prompt;
       if (input.prompt.trim() === COMPACT_COMMAND) {
         const made = await this.compact(model, this.toolList(await this.browserTools(abort.signal)), sink, abort.signal, totals);
         this.save();

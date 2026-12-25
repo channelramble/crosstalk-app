@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { Check } from "lucide-react";
 import { PERMISSION_MODES, permissionInfo, type AgentAccount, type ModelOption, type PermissionMode, type Provider } from "@crosstalk/shared";
 import { effortHint, effortName, effortWord } from "../chatSettings";
+import { Switch } from "../ui";
 import { ModelChoices } from "./ModelChoices";
 
 /*
@@ -30,6 +31,34 @@ export const Part = ({ title, children }: { title: string; children: ReactNode }
     {children}
   </div>
 );
+
+/**
+ * A switch with its name and a sentence about it. It shows the new side as soon as it's flipped, while the save is on
+ * its way; what the chat says wins as soon as it says something, and a save that failed (`onChange` answers false)
+ * puts it back.
+ */
+export function SwitchRow({ title, help, checked, onChange, icon, disabled }: { title: string; help?: ReactNode; checked: boolean; onChange: (v: boolean) => Promise<boolean> | void; icon?: ReactNode; disabled?: boolean }) {
+  const [flipped, setFlipped] = useState<boolean | null>(null);
+  useEffect(() => setFlipped(null), [checked]);
+  return (
+    <div className="cs-switch">
+      {icon}
+      <div className="cs-switch-text">
+        <div className="cs-switch-title">{title}</div>
+        {help && <div className="cs-note">{help}</div>}
+      </div>
+      <Switch
+        checked={flipped ?? checked}
+        label={title}
+        disabled={disabled}
+        onChange={(v) => {
+          setFlipped(v);
+          void Promise.resolve(onChange(v)).then((ok) => ok === false && setFlipped(null));
+        }}
+      />
+    </div>
+  );
+}
 
 export interface CardOption<T extends string> {
   id: T;

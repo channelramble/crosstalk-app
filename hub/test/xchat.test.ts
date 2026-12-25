@@ -510,7 +510,7 @@ describe("read_chat", () => {
     };
     const q = put(h, notes, { text: "What's the plan?" });
     const a = put(h, notes, { authorKind: "agent", memberId: notes.member.id, authorName: "codex", text: "A".repeat(5_000) });
-    const r = put(h, notes, { via: via(), authorName: "Codex · Linux box", text: "Schema is ready ![diagram](/api/rooms/r_abcdef123456/uploads/u1.png)" });
+    const r = put(h, notes, { via: via(), authorName: "Codex · Linux box", text: "Schema is ready ![diagram](/api/rooms/r_diagram/uploads/u1.png)" });
     const sys = put(h, notes, { authorKind: "system", authorName: "Crosstalk", text: "Crosstalk restarted." });
 
     const out = await h.app.xchat.toolRead(s.member, { chat: notes.room.id });

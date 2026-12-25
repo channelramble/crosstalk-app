@@ -26,6 +26,7 @@ import {
   type Turn,
   type TurnOrigin,
   type TurnUsage,
+  type Unfinished,
   type UsageSnapshot,
   type UsageWindow,
   limitCarriedOnWords,
@@ -37,6 +38,7 @@ import {
   memberAccount,
   staleSignInWords,
 } from "@crosstalk/shared";
+import { chatNameFor } from "../chatName";
 import type { Store } from "../db";
 import type { Bus } from "../bus";
 import { COMPACT_COMMAND, type ActivityInput, type AgentDriver, type DriverContext, type McpLaunch, type TurnInput, type TurnResult, type TurnSink } from "../agents/driver";
@@ -50,6 +52,7 @@ import { processesEnding } from "../util/process";
 import type { AgentProcess } from "../memory";
 import { logger } from "../util/log";
 import { buildChatPrompt, buildGroupSteer, buildSystemNote, buildTurnPrompt, reviewPair, rosterHash } from "./prompt";
+import { afterOwnRewind, pendingTakeover, retold, takeoversOf, told as toldTakeover, freshSession, wayBack, withTakeovers, type Takeover, type WayBack } from "./takeovers";
 
 /** A turn note with this prefix is the whole "why it's your turn" line, not a parenthetical. */
 const REASON = "reason:";
@@ -148,6 +151,62 @@ export interface EngineDeps {
   stopHelpers?: (roomId: string, memberId?: string) => number;
   /** A member's reply ended (done, stopped or failed): a helper's report nobody read during it is handed over now. */
   replyOver?: (room: Room, member: Member, status: string) => void;
+  /**
+   * What an agent the chat was switched to is told of the part it wasn't there for (switchAgent.ts), in front of the next
+   * prompt; `prompted`: the messages that come in full after it. Null: nothing was said there.
+   */
+  takeoverNote?: (room: Room, member: Member, takeover: Takeover, prompted: ReadonlySet<string>) => string | null;
+  /** The chat went back to before the message at `fromSeq`: what else holds it for this member goes too (the conversations of agents it was switched from, the chat's record). */
+  wentBack?: (member: Member, fromSeq: number) => void;
+}
+
+/** How things stand where an agent answers, for another one that takes its place (Engine.standing). */
+export interface Standing {
+  /** What it left unfinished, or null. */
+  unfinished: Unfinished | null;
+  /** The message that was about, and where the person's messages to deliver again for it start (Message.seq); null: none. */
+  trigger: string | null;
+  from: number | null;
+  /** The turn that was, for the place it had in a group chat's hand-offs. */
+  turn: Turn | null;
+  /** Its conversation holds the chat's messages up to this one. */
+  upTo: number;
+}
+
+/** What an agent leaves behind as another takes its place (Replacement.change). */
+export interface LeftBehind extends Standing {
+  /** The next one goes on with it at once. */
+  goOn: boolean;
+  /** What was waiting for its next reply and nobody had read, and what its process still had going (Takeover.left, lost). */
+  left: string | null;
+  lost: string | null;
+}
+
+/** Another agent, account or model in a member's place (Engine.replaceAgent, for switchAgent.ts). */
+export interface Replacement {
+  /** Stop a reply it's on; without it, refused while one runs. */
+  stop: boolean;
+  /** Go on at once with what it left unfinished. */
+  carryOn: boolean;
+  /** The same conversation goes on (only its model or effort is another). */
+  keep: boolean;
+  /** What the reply that waited for a usage limit says from now on. */
+  waitOver: string;
+  /** The change itself, in the database, once nothing of the old agent runs any more. */
+  change: (left: LeftBehind) => Replaced;
+}
+
+export interface Replaced {
+  /** The line the chat gets about it (null: none). */
+  line: string | null;
+  /** The conversation that goes on holds the chat's messages up to this one: they aren't new to it when they're delivered again. */
+  had: number;
+  /** For a turn that goes on with the last one's work and brings no note of a takeover: why, in the agent's words. */
+  note: string | null;
+  /** Whose the replies until now were, once another agent's name stands for this member. */
+  copy: Message["copy"] | null;
+  /** Something the next turn needs first (the chat's record on disk). */
+  ready?: () => Promise<void>;
 }
 
 /**
@@ -186,6 +245,12 @@ const MAX_WAIT_MS = 24 * 3600_000;
 const WAKE_AT_ONCE = 2;
 /** How long a message handed to a reply as it ended waits for the agent's next turn to read it. */
 const HANDED_OVER_MS = 60_000;
+/** For an agent the chat is switched back to when the one between did nothing: there's nothing to tell, only to go on (Takeover.goOn). */
+const BACK_AGAIN = "The user had switched this chat to another agent, which hadn't done anything yet, and has switched it back to you. Carry on with what was asked, from where you got to: what you already did is above, so don't do any of it again.";
+/** What agents and services say when what they're given is more than the model holds (shorterNote). */
+const TOO_LONG = /too (?:long|large|many tokens)|exceeds? the (?:maximum|model)|maximum (?:context|prompt|input|allowed)|context (?:window|length|size)|longer than the|input_too_large/i;
+/** How long a reply being stopped has to be over before a switch gives up (it's ended after 4 s, whatever the agent does). */
+const STOP_WAIT_MS = 20_000;
 /**
  * A tool step's title that says its reply is using a browser, as the drivers write a call to a browser's tools:
  * "Use mcp__browseros-neo__navigate" (Claude Code), "browseros-neo: navigate" (Codex), "BrowserOS neo: navigate"
@@ -265,6 +330,11 @@ interface Running {
   saidAround?: boolean;
   /** A duplicated chat's note of the conversation it was copied from went with this turn, with these messages. */
   handoff?: string[];
+  /**
+   * The chat was switched to this agent, and this turn tells it what it wasn't there for (Takeover): with these messages,
+   * up to this one; `since`: what the conversation held itself before that; `briefing`: what stands before the note.
+   */
+  takeover?: { ids: string[]; upTo: number; since: number; omitted: number[]; prompted: ReadonlySet<string>; briefing: string | null };
   /** The agent has the turn's message in its conversation (sink.taken), even if the turn is stopped or fails later. */
   taken?: boolean;
   /** The agent asked something in this reply (an approval or a question card): part of what it got done (staleRetry). */
@@ -342,17 +412,15 @@ export class Engine {
 
   /** The process is about to go: what only it holds for the next turn is kept for that turn. */
   private keepCarried(memberId: string, d: AgentDriver) {
-    try {
-      const note = d.carryNote?.(true);
-      if (note) this.setCarried(memberId, note);
-    } catch (e) {
-      log.warn(`couldn't keep what @${memberId}'s process held for its next turn: ${e instanceof Error ? e.message : e}`);
-    }
+    const note = this.heldBy(memberId, d);
+    if (note) this.setCarried(memberId, note);
   }
   private running = new Map<string, Running>(); // turnId -> state
   private queue = new Map<string, Turn[]>(); // roomId -> queued turns
-  /** Agents whose session is being started afresh: their queued turns wait for it. */
+  /** Agents whose session is being started afresh, or whose place another one is taking: their queued turns wait for it. */
   private resetting = new Set<string>();
+  /** Agents whose place another one is taking right now (replaceAgent): nothing else is changed about them meanwhile. */
+  private changing = new Set<string>();
   private pending = new Map<string, PendingApproval>(); // approvalId -> waiter
   private noticedChains = new Set<string>();
   private chainReplies = new Map<string, Set<string>>(); // chainId -> normalized replies (loop guard)
@@ -1064,7 +1132,8 @@ export class Engine {
     const member = this.store.getMember(r.turn.memberId);
     if (!member) return { sent: false, why: "nothing" };
     const seen = this.store.getLastSeen(member.id);
-    const fresh = this.store.messagesAfter(roomId, seen.seq).filter((m) => m.authorKind === "human" && m.text.trim());
+    const kept = this.keptFrom(room, member);
+    const fresh = this.store.messagesAfter(roomId, seen.seq).filter((m) => m.authorKind === "human" && m.text.trim() && !kept(m));
     // Nothing waits for it: the reply has the messages already (it started on them, or they were handed to it), or the
     // ones still unread are another agent's to answer.
     if (!waiting.length) return { sent: false, why: fresh.every((m) => r.steered?.some((s) => s.id === m.id)) ? "answering" : "nothing" };
@@ -1220,14 +1289,16 @@ export class Engine {
     if (r.origin !== "human" || this.relayOnly.has(r.turn.id)) return;
     if (this.replaceAfterTurn.has(memberId) && !this.mayAnswerAround(memberId)) return;
     if (waiting.some((t) => (t.origin ?? "human") !== "human" || t.note || t.had || t.merged?.some((x) => x.origin !== "human"))) return;
-    const unread = this.store.messagesAfter(roomId, this.store.getLastSeen(memberId).seq);
+    const members = this.store.listMembers(roomId);
+    const member = members.find((m) => m.id === memberId);
+    if (!member) return;
+    const kept = this.keptFrom(room, member, members);
+    const unread = this.store.messagesAfter(roomId, this.store.getLastSeen(memberId).seq).filter((m) => !kept(m));
     if (unread.some((m) => m.authorKind === "agent" && m.memberId !== memberId)) return;
     const said = unread.filter((m) => m.authorKind === "human" && m.text.trim());
     if (said.some((m) => m.text.trim().startsWith("/"))) return;
-    const members = this.store.listMembers(roomId);
     if (!said.some((m) => !m.via && this.targetsOf(room, members, m).some((x) => x.id === memberId))) return;
-    const member = members.find((m) => m.id === memberId);
-    if (member && this.deps.checkBudget?.(room, member)) return;
+    if (this.deps.checkBudget?.(room, member)) return;
     void this.sendNowWhy(roomId, memberId)
       .then((sent) => {
         if (sent.sent) log.info(`a message went into the running reply in ${room.name} by itself`);
@@ -1412,8 +1483,10 @@ export class Engine {
     if (!room?.chat) throw new HttpError(400, "Messages can be edited and unsent in chats");
     const seq = this.store.messageSeq(messageId);
     const member = room.chat.group ? null : this.store.listMembers(room.id)[0];
-    // A rewind this agent can't do is refused before anything changes, so it doesn't end a limit wait.
-    if (member && seq <= this.store.getLastSeen(member.id).seq && !this.getDriver(room, member).rewind) throw new HttpError(400, "This agent can't go back to an earlier message");
+    for (const x of this.store.listMembers(room.id)) this.refuseWhileChanging(room, x);
+    // A rewind this agent can't do is refused before anything changes, so it doesn't end a limit wait. (In a chat that was
+    // switched to it, it can always start again and be told what's left: goBack.)
+    if (member && seq <= this.store.getLastSeen(member.id).seq && !takeoversOf(this.store.getMemberSession(member.id)).length && !this.getDriver(room, member).rewind) throw new HttpError(400, "This agent can't go back to an earlier message");
     // Only the waits this takes back end, once it's sure to happen: one whose reply was answering this message (or a
     // later one), or whose agent goes back past it. In a group chat, another agent's wait carries on — a typo fixed in a
     // message to @bob mustn't drop @alice's. One that's refused (the agent is working, or can't go back) ends none.
@@ -1430,6 +1503,8 @@ export class Engine {
       // Not read yet: it's still waiting for the agent's next turn, or its reply failed before the agent got it.
       if (clean !== null) {
         this.store.updateMessage(messageId, { text: clean });
+        // An earlier agent may have it already. Refresh its record after the change is saved.
+        this.deps.wentBack?.(member, seq);
         this.emitMessage(messageId);
         // Nothing is going to answer it (its reply failed before the agent read it, or Stop left it): the edit is sent.
         if (!this.memberBusy(member.id)) {
@@ -1442,6 +1517,7 @@ export class Engine {
       const failed = this.store.turnsFor(messageId).filter((t) => t.status === "error" && t.replyMessageId).map((t) => t.replyMessageId!);
       const gone = [messageId, ...failed];
       for (const id of gone) this.store.deleteMessage(id);
+      this.deps.wentBack?.(member, seq);
       this.bus.emit({ t: "messages.removed", roomId: room.id, ids: gone });
       // Nothing else of the human's waiting: the turn that would have answered it isn't needed.
       const stillWaiting = this.store.messagesAfter(room.id, seen.seq).some((x) => x.authorKind === "human");
@@ -1461,7 +1537,7 @@ export class Engine {
     let forgotten: string[] = [];
     this.rewinding.add(member.id);
     try {
-      forgotten = await this.getDriver(room, member).rewind!(messageId);
+      ({ forgotten } = await this.goBack(room, member, messageId, seq));
     } catch (e) {
       // One started fresh since (no conversation) has nothing to go back in, and nothing to forget: the message just goes.
       // Otherwise the way out is a fresh session, which the app offers.
@@ -1483,6 +1559,7 @@ export class Engine {
     const removed = this.store.deleteMessagesFrom(room.id, from);
     this.bus.emit({ t: "messages.removed", roomId: room.id, ids: removed });
     this.store.setLastSeen(member.id, this.store.maxSeq(room.id), seen.rosterVersion, []);
+    this.deps.wentBack?.(member, from);
     this.store.touchRoom(room.id);
     this.setMemberStatus(member.id, "idle", null);
     const sent = clean !== null ? this.postHumanMessage(room.id, clean, by) : null;
@@ -1510,6 +1587,7 @@ export class Engine {
       if (clean !== null) {
         const mentions = this.resolveMentions(clean, members, null, true, room.leadMemberId);
         this.store.updateMessage(m.id, { text: clean, mentions });
+        for (const x of members) this.deps.wentBack?.(x, seq);
         this.emitMessage(m.id);
         // Its agents that aren't going to answer it (their replies failed before they got it) get the edit; the others
         // read it as it is now when their turn comes. It goes to who it's for now: one it's no longer for doesn't answer it.
@@ -1528,6 +1606,7 @@ export class Engine {
       const failed = this.store.turnsFor(m.id).filter((t) => t.status === "error" && t.replyMessageId).map((t) => t.replyMessageId!);
       const gone = [m.id, ...failed];
       for (const id of gone) this.store.deleteMessage(id);
+      for (const x of members) this.deps.wentBack?.(x, seq);
       this.bus.emit({ t: "messages.removed", roomId: room.id, ids: gone });
       for (const x of members) this.dropAnswerTo(room, members, x, m.id, failed.length > 0);
       return { removed: gone, sent: null };
@@ -1543,18 +1622,24 @@ export class Engine {
     };
     const going = readers.filter((x) => Object.keys(this.store.getMemberSession(x.id)).length > 0);
     for (const x of going) {
+      // One the chat was switched to can always start again and be told what's left (goBack).
+      if (takeoversOf(this.store.getMemberSession(x.id)).length) continue;
       // Starting it fresh gives it nothing to forget, so the others can go back.
       if (!this.getDriver(room, x).rewind) throw new HttpError(409, `@${x.handle} can't go back to an earlier message. Start @${x.handle} fresh in the chat's settings, then try again.`);
       if (typeof refsOf(x)?.[m.id] !== "string") throw new HttpError(409, `@${x.handle} can't go back to before this message: it read it before this chat could go back. Start @${x.handle} fresh in the chat's settings, then try again.`);
     }
     const rewound = new Set<string>();
+    const toldAgain = new Set<string>();
     // The waits it takes back hold still while the agents go back: if the first can't, nothing changes, and they carry on.
     for (const id of waits) this.rewinding.add(id);
     try {
       for (const x of going) {
         let forgotten: string[];
         try {
-          forgotten = await this.getDriver(room, x).rewind!(m.id);
+          const back = await this.goBack(room, x, m.id, seq);
+          forgotten = back.forgotten;
+          // Told again of all that's left, its own answers too: there's nothing to read again.
+          if (back.how !== "own") toldAgain.add(x.id);
         } catch (e) {
           // Agents that went back already did: the chat goes back with them, and says which one couldn't.
           // The way out is a fresh session: then it has nothing to forget, and the message can go (the app offers it).
@@ -1584,9 +1669,11 @@ export class Engine {
       // Replies from before the message it was still owed (written while it worked) stay owed.
       const owed = seen.pending.filter((p) => p < seq);
       // One that went back reads again from its own reply before the message, however long ago that was.
-      if (rewound.has(x.id)) this.store.setLastSeen(x.id, Math.min(upTo, this.store.lastReplySeq(room.id, x.id, seq)), seen.rosterVersion, owed);
+      if (toldAgain.has(x.id)) this.store.setLastSeen(x.id, upTo, 0, []);
+      else if (rewound.has(x.id)) this.store.setLastSeen(x.id, Math.min(upTo, this.store.lastReplySeq(room.id, x.id, seq)), seen.rosterVersion, owed);
       else if (readers.includes(x) || seen.seq > upTo) this.store.setLastSeen(x.id, Math.min(seen.seq, upTo), seen.rosterVersion, owed);
       if (readers.includes(x)) this.setMemberStatus(x.id, "idle", null);
+      this.deps.wentBack?.(x, seq);
     }
     this.store.touchRoom(room.id);
     const sent = clean !== null ? this.postHumanMessage(room.id, clean, by) : null;
@@ -1665,16 +1752,24 @@ export class Engine {
   /** One agent's Try again: what of yours it hasn't read, else its newest reply if that failed. */
   private retryMember(room: Room, member: Member): Turn {
     const roomId = room.id;
-    const name = room.chat?.group ? `@${member.handle}` : PROVIDER_INFO[member.provider]?.name ?? `@${member.handle}`;
-    if (this.memberBusy(member.id)) throw new HttpError(409, `${name} is working on it already.`, "busy");
+    this.refuseWhileChanging(room, member);
+    if (this.memberBusy(member.id)) throw new HttpError(409, `${this.called(room, member)} is working on it already.`, "busy");
     // Waiting for a usage limit to reset: Try again means carry on now, with the same messages and note as the reset would.
     const waiting = this.limitWaiting(roomId, member.id);
     if (waiting) {
       const now = this.carryOn(waiting, waiting.wait, "now");
       if (now) return now;
     }
+    // The chat was just switched to it: what there is to try again is what the last agent left.
+    const next = this.goesOnFor(member);
+    if (next) {
+      this.schedule(roomId);
+      this.memberRead(member.id);
+      return next;
+    }
     const seen = this.store.getLastSeen(member.id);
-    const unread = this.store.messagesAfter(roomId, seen.seq).filter((m) => m.authorKind === "human" && m.text.trim());
+    const kept = this.keptFrom(room, member);
+    const unread = this.store.messagesAfter(roomId, seen.seq).filter((m) => m.authorKind === "human" && m.text.trim() && !kept(m));
     // In a group chat, only those for it: the others it reads as the chat around it. Messages for other agents alone
     // aren't its to answer: its failed reply is what's tried again then.
     const members = room.chat?.group ? this.store.listMembers(roomId) : [];
@@ -2014,6 +2109,8 @@ export class Engine {
     const member = this.store.getMember(memberId);
     const driver = this.drivers.get(memberId);
     if (!room || !member || !driver || this.shuttingDown) return false;
+    // Another agent is taking its place: it starts on nothing more.
+    if (this.changing.has(memberId)) return "stop";
     if ([...this.running.values()].some((r) => r.turn.memberId === memberId)) return false;
     // Settings changed meanwhile wait for this process (memberChanged): this reply is still its own, and says so — only
     // when it may answer around them (a new model, effort…).
@@ -2039,7 +2136,9 @@ export class Engine {
       this.markRelaysRead(handed, turn.id);
       this.noteAnswered(turn.id, handed, null);
     }
-    const reply = this.insertMessage({ roomId: room.id, authorKind: "agent", memberId: member.id, authorName: member.handle, text: "", mentions: [], turnId: turn.id, status: "streaming" });
+    // It goes on from its last reply (or answers what was handed to that): hidden as those are.
+    const before = this.store.listMessages(room.id, { limit: 50 }).findLast((m) => m.authorKind === "agent" && m.memberId === member.id);
+    const reply = this.insertMessage({ roomId: room.id, authorKind: "agent", memberId: member.id, authorName: member.handle, text: "", mentions: [], turnId: turn.id, status: "streaming", ...this.hiddenWith([...handed, before ?? null]) });
     const started = this.store.updateTurn(turn.id, { replyMessageId: reply.id }) ?? turn;
     this.bus.emit({ t: "turn", turn: started });
     this.setMemberStatus(member.id, "working", null);
@@ -2258,6 +2357,7 @@ export class Engine {
    * fresh session gets it.
    */
   async resetSession(member: Member) {
+    this.refuseWhileChanging(this.mustRoom(member.roomId), member);
     // A message sent while a slow-dying command is waited for belongs to the fresh session, not to the old one's last reply.
     this.resetting.add(member.id);
     try {
@@ -2265,7 +2365,10 @@ export class Engine {
       this.store.setMemberSession(member.id, {});
       const seen = this.store.getLastSeen(member.id);
       const waiting = this.store.getRoom(member.roomId)?.chat ? this.store.messagesAfter(member.roomId, seen.seq).find((m) => m.authorKind === "human" && m.text.trim()) : undefined;
-      this.store.setLastSeen(member.id, waiting ? waiting.seq - 1 : this.store.maxSeq(member.roomId), 0);
+      const from = waiting ? waiting.seq - 1 : this.store.maxSeq(member.roomId);
+      this.store.setLastSeen(member.id, from, 0);
+      // An agent the chat is switched to later is told no more of it than this one knew.
+      this.store.setFreshFrom(member.id, from);
       this.memberRead(member.id);
       // A duplicated chat that hadn't forked the original's session yet has nothing to fork now.
       const cur = this.store.getMember(member.id);
@@ -2524,6 +2627,12 @@ export class Engine {
         member,
         session: this.store.getMemberSession(member.id),
         latestSession: () => this.store.getMemberSession(member.id),
+        autoAcceptCommands: () => {
+          if (!d || !this.isCurrent(member.id, d) || this.changing.has(member.id)) return false;
+          const live = this.store.getMember(member.id);
+          return live?.provider === "codex" && member.provider === "codex" && live.permissionMode === "full"
+            && live.autoAcceptCommands === true && memberAccount(live) === memberAccount(member);
+        },
         mcp: this.deps.mcpLaunch(member),
         env: this.deps.agentEnv?.(member) ?? {},
         bin: this.deps.resolveBin?.(member.provider) ?? "",
@@ -2578,18 +2687,23 @@ export class Engine {
     const fetched = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
     const unfetched = this.store.countMessagesAfter(room.id, seen.seq) - fetched.filter((m) => m.seq > seen.seq).length;
     const notesPassed = this.notesPassed.get(member.id) ?? 0;
-    const newMessages = fetched.filter((m) => m.seq > notesPassed || !this.forPerson.has(m.id));
+    const kept = this.keptFrom(room, member, members);
+    const newMessages = fetched.filter((m) => (m.seq > notesPassed || !this.forPerson.has(m.id)) && !kept(m));
     // Answered by a process whose new settings wait for its helpers: the chat says so, under the message and above the
     // reply, once per hold. Only now, after what this turn reads: it's for the person, and in a group chat's digest it would
     // be the newest thing this agent reads, after the message it's to answer.
     if (this.replaceAfterTurn.has(member.id)) this.noteAround(room, member);
     const extra = this.deps.briefing?.(room, member) ?? null;
     const roster = rosterHash(room, members, extra);
+    // The chat by the name its agents may know: one that quotes a message hidden from other models isn't told.
+    const called = { ...room, name: chatNameFor(this.store, room) };
     const session = this.store.getMemberSession(member.id);
     const firstTurn = Object.keys(session).length === 0 || seen.seq === 0;
     let prompt: string;
     let systemNote: string | null = null;
     let deferred: (Message & { seq: number })[] = [];
+    /** The messages that are in the prompt whole. */
+    let whole = new Set(newMessages.filter((m) => m.authorKind === "human" && m.text.trim()).map((m) => m.id));
     const notice = this.deps.turnNotice?.() ?? null;
     let handoff = false;
     if (room.chat && !room.chat.group) {
@@ -2602,25 +2716,36 @@ export class Engine {
       }
     } else {
       // A group chat (and a room before them): who's here and how it works, then everyone's new messages, labelled.
-      systemNote = firstTurn || seen.rosterVersion !== roster ? buildSystemNote(room, members, member, extra) : null;
+      systemNote = firstTurn || seen.rosterVersion !== roster ? buildSystemNote(called, members, member, extra) : null;
       // A duplicated group chat's agent also reads the conversation it was copied from (duplicate.ts), once, after its
       // briefing (which starts its session, so the agents' own apps still know it for a group chat's).
       if (room.chat?.group && typeof session.handoff === "string" && session.handoff && !Array.isArray(session.handoffWith)) {
-        systemNote = `${systemNote ?? buildSystemNote(room, members, member, extra)}\n\n${session.handoff}`;
+        systemNote = `${systemNote ?? buildSystemNote(called, members, member, extra)}\n\n${session.handoff}`;
         handoff = true;
       }
       const reason = this.turnReason(room, members, member, queued, note) + (notice ? `\n(${notice})` : "");
-      ({ text: prompt, deferred } = buildTurnPrompt({
-        room,
+      ({ text: prompt, deferred, whole } = buildTurnPrompt({
+        room: called,
         members,
         me: member,
         newMessages,
         reason,
         triggerId: queued.triggerMessageId,
         unfetched,
-        fullTextPath: (m) => this.fullTextFile(room, m),
+        // A file in the chat's folder is every agent's to read: what's hidden from some never goes in one.
+        fullTextPath: (m) => (m.hiddenAt ? null : this.fullTextFile(room, m)),
       }));
     }
+    // The chat was switched to this agent: what was said and done while it wasn't there goes in front, once. Never with a
+    // "/compact", which goes as typed.
+    const upTo = this.store.maxSeq(room.id);
+    const part = prompt.trim() === COMPACT_COMMAND ? null : pendingTakeover(session);
+    const briefing = systemNote;
+    // What it goes on with is the last agent's work, unless it's a message sent since the switch that starts it.
+    const newer = !!part && !!queued.triggerMessageId && this.store.messageSeq(queued.triggerMessageId) > part.at;
+    const told = part ? this.takeoverNote(room, member, { ...part, goOn: part.goOn && !newer }, whole) : null;
+    if (told) systemNote = briefing ? `${briefing}\n\n${told}` : told;
+    else if (part?.goOn && !newer && part.since > 0) prompt = `(${BACK_AGAIN})\n\n${prompt}`;
     // What the agent's last process held for this turn and nobody else had (carryNotes: its helpers' answers, which a
     // Codex app-server keeps only in memory): said first, to the process that never had it. Never into a "/compact".
     const carried = this.carryNotes.get(member.id);
@@ -2631,7 +2756,7 @@ export class Engine {
     // Not read yet: another agent's reply that's still being written (an empty placeholder now), and requests that
     // didn't fit in this turn's prompt. Both are delivered next turn; a follow-up turn makes sure there is one.
     const unread = [...new Set([...this.store.streamingSeqs(room.id, member.id), ...deferred.map((m) => m.seq)])];
-    this.store.setLastSeen(member.id, this.store.maxSeq(room.id), roster, unread);
+    this.store.setLastSeen(member.id, upTo, roster, unread);
     if (deferred.length) {
       this.enqueue(room, member, deferred[0].id, newId("ch"), 0, `${REASON}Continuing: some earlier messages didn't fit in your last turn. They're above; handle any request in them you haven't handled yet.`, "human");
     }
@@ -2647,6 +2772,7 @@ export class Engine {
       mentions: [],
       turnId: queued.id,
       status: "streaming",
+      ...this.hiddenWith([...newMessages.filter((m) => m.authorKind === "human"), queued.triggerMessageId]),
     });
     const turn = this.store.updateTurn(queued.id, { status: "running", startedAt: Date.now(), replyMessageId: reply.id })!;
     // What this turn reads, noted before anything can fail: other chats' agents follow their messages by it.
@@ -2703,11 +2829,17 @@ export class Engine {
       // group chat, requests that didn't fit: they come with a later turn).
       const messageIds = room.chat ? newMessages.filter((m) => m.authorKind === "human" && m.seq > had && !deferred.includes(m)).map((m) => m.id) : undefined;
       if (handoff) state.handoff = messageIds ?? [];
+      const about = { ids: messageIds ?? [], upTo, prompted: whole, briefing };
+      if (part) state.takeover = { ...about, since: part.since, omitted: this.omittedFrom(room, member, part) };
       this.deps.turnStarting?.(room, member);
       const input: TurnInput = { turnId: turn.id, prompt, systemNote, messageIds };
+      // A conversation that turns out to be gone, in a chat others answered in too, starts again with the whole of it.
+      if (takeoversOf(session).length) input.forNew = () => this.toldAll(room, member, state, about);
       result = await driver.runTurn(input, sink);
       // Its sign-in stopped working: the agent starts again once, and the reply carries on (staleSignIn).
       if (!result.ok && result.auth) result = await this.staleSignIn(room, member, state, sink, input, result);
+      // What it was told of the chat is more than its model holds: it starts again with less.
+      if (!result.ok && state.takeover) result = await this.shorterNote(room, member, state, sink, input, result);
     } catch (e) {
       result = { ok: false, error: e instanceof Error ? e.message : String(e) };
     }
@@ -2832,7 +2964,7 @@ export class Engine {
         // What was written so far stays above the human's message; the rest of the turn goes in a reply below it.
         this.store.updateMessage(state.replyId, { text: this.finishReply(room, state.text.trim()), status: "done" });
         this.emitMessage(state.replyId);
-        const reply = this.insertMessage({ roomId: room.id, authorKind: "agent", memberId: member.id, authorName: member.handle, text: "", mentions: [], turnId: state.turn.id, status: "streaming" });
+        const reply = this.insertMessage({ roomId: room.id, authorKind: "agent", memberId: member.id, authorName: member.handle, text: "", mentions: [], turnId: state.turn.id, status: "streaming", ...this.hiddenWith([state.replyId, ...(state.steered ?? []).map((m) => m.id)]) });
         state.replyId = reply.id;
         state.text = "";
         state.textSent = 0;
@@ -2883,10 +3015,11 @@ export class Engine {
       rateLimit: (u) => this.mergeUsage(member, u),
       taken: () => {
         state.taken = true;
+        if (state.takeover && this.isCurrent(member.id, state.driver)) this.takeoverTold(member.id, state);
       },
       status: (detail, s) => this.setMemberStatus(member.id, s ?? "working", detail),
       saveSession: (patch) => {
-        if (this.drivers.get(member.id) !== state.driver || this.driverSessionGenerations.get(state.driver) !== (this.sessionGenerations.get(member.id) ?? 0)) return;
+        if (!this.isCurrent(member.id, state.driver)) return;
         if (this.driverModelGenerations.get(state.driver) !== (this.modelGenerations.get(member.id) ?? 0)) {
           const { model: ignoredModel, modelRequested: ignoredSelection, effort: ignoredEffort, ...sessionPatch } = patch;
           patch = sessionPatch;
@@ -3082,6 +3215,7 @@ export class Engine {
       const s = this.store.getMemberSession(member.id);
       if (typeof s.handoff === "string" && !Array.isArray(s.handoffWith)) this.store.setMemberSession(member.id, { ...s, handoffWith: state.handoff });
     }
+    this.takeoverOver(member, state, status === "done");
 
     const turn = this.store.updateTurn(state.turn.id, {
       status: stopped ? "stopped" : result.ok ? "done" : "error",
@@ -3368,6 +3502,408 @@ export class Engine {
   }
 
   // =====================================================================
+  // Another agent in the same place (switchAgent.ts), and what's hidden from other models (hide.ts)
+  // =====================================================================
+
+  /** What a member is called in words for the person: a group chat's agent by its name there, else the agent's own. */
+  private called(room: Room, member: Member): string {
+    return room.chat?.group ? `@${member.handle}` : PROVIDER_INFO[member.provider]?.name ?? `@${member.handle}`;
+  }
+
+  /** Another agent is taking its place right now: whatever else was asked waits for that. */
+  private refuseWhileChanging(room: Room, member: Member) {
+    if (this.changing.has(member.id)) throw new HttpError(409, `${this.called(room, member)} is being switched just now. Try again in a moment.`, "busy");
+  }
+
+  /**
+   * Which messages a member isn't told of, because the person keeps them from other models (Message.hiddenAt): what was
+   * said here before the chat was switched to it, and in a group chat what was said to another agent, or by one.
+   */
+  keptFrom(room: Room, member: Member, members: Member[] = this.store.listMembers(room.id)): (m: Message & { seq: number }) => boolean {
+    const at = Math.max(this.store.freshFrom(member.id), takeoversOf(this.store.getMemberSession(member.id)).at(-1)?.at ?? 0);
+    return (m) => {
+      // A copy's banner can quote a hidden prompt in the title of either chat.
+      if (m.authorKind === "system" && (m.copy?.kind === "to" || m.copy?.kind === "from")) return true;
+      if (!m.hiddenAt) return false;
+      if (m.seq <= at || m.hiddenFor?.length === 0) return true;
+      if (!room.chat?.group) return false;
+      if (m.authorKind !== "human") return m.memberId !== member.id;
+      // Whom it was said to is noted as it's hidden: who leads can change later, and agents can join.
+      return m.hiddenFor ? !m.hiddenFor.includes(member.id) : !this.targetsOf(room, members, m).some((x) => x.id === member.id);
+    };
+  }
+
+  /** Who a message of the person's was said to, by member: whom it names, else who answers what names nobody. */
+  saidTo(m: Pick<Message, "roomId" | "mentions">): string[] {
+    const room = this.store.getRoom(m.roomId);
+    return room ? this.targetsOf(room, this.store.listMembers(room.id), m).map((x) => x.id) : [];
+  }
+
+  /** For a reply that goes with these messages (as they are, or by id): hidden from other models when one of them is. */
+  private hiddenWith(of: (Message | string | null | undefined)[]): { hiddenAt?: number } {
+    let at = 0;
+    for (const x of of) at = Math.max(at, (typeof x === "string" ? this.store.getMessage(x) : x)?.hiddenAt ?? 0);
+    return at ? { hiddenAt: at } : {};
+  }
+
+  /** Whether this process still answers for the member, in its conversation: one that was replaced writes nothing more there. */
+  private isCurrent(memberId: string, driver: AgentDriver): boolean {
+    return this.drivers.get(memberId) === driver && this.driverSessionGenerations.get(driver) === (this.sessionGenerations.get(memberId) ?? 0);
+  }
+
+  /** What the member is told of a part of the chat it wasn't there for (EngineDeps.takeoverNote). */
+  private takeoverNote(room: Room, member: Member, t: Takeover, prompted: ReadonlySet<string>): string | null {
+    try {
+      return this.deps.takeoverNote?.(room, member, t, prompted) ?? null;
+    } catch (e) {
+      log.warn(`couldn't write down the chat for @${member.handle}: ${e instanceof Error ? e.message : e}`);
+      return null;
+    }
+  }
+
+  /** Snapshot when the note is assembled. A message hidden while the driver starts is already in that prompt. */
+  private omittedFrom(room: Room, member: Member, part: Takeover): number[] {
+    const kept = this.keptFrom(room, member);
+    return this.store.hiddenMessages(room.id).filter((m) => m.seq > part.since && kept(m)).map((m) => m.seq);
+  }
+
+  /** A model change requested before receipt must account for the prompt already sent to that process. */
+  inFlightNote(memberId: string, seq: number): boolean {
+    for (const r of this.running.values()) {
+      if (r.turn.memberId !== memberId || !r.takeover) continue;
+      const { since, upTo, omitted } = r.takeover;
+      if (seq > since && seq <= upTo && !omitted.includes(seq)) return true;
+    }
+    return false;
+  }
+
+  /** The note is in the agent's conversation: it isn't said again, unless a rewind takes the turn that brought it back. */
+  private takeoverTold(memberId: string, state: Running) {
+    if (!state.takeover) return;
+    const s = this.store.getMemberSession(memberId);
+    const next = toldTakeover(s, state.takeover.ids, state.takeover.upTo, state.takeover.omitted);
+    if (next !== s) this.store.setMemberSession(memberId, next);
+  }
+
+  /**
+   * A reply that brought such a note is over. Whatever came of it, a note the agent took in stays told. One it never took
+   * is told with the next try — in a new conversation when this one had nothing else, because Claude Code keeps a message in its
+   * conversation even when nothing could be asked with it, and the note would be there twice.
+   */
+  private takeoverOver(member: Member, state: Running, done: boolean) {
+    if (!state.takeover || !this.isCurrent(member.id, state.driver)) return;
+    if (done || state.taken || didAnything(state)) this.takeoverTold(member.id, state);
+    else if (state.takeover.since === 0) void this.startAgain(member.id, takeoversOf(this.store.getMemberSession(member.id)));
+  }
+
+  /** A member's next turn starts a new conversation, told of the chat by these (none: of nothing). */
+  private async startAgain(memberId: string, takeovers: Takeover[]) {
+    const d = this.drivers.get(memberId);
+    this.invalidateSession(memberId);
+    this.store.setMemberSession(memberId, freshSession(this.store.getMemberSession(memberId), takeovers));
+    // Its briefing, in a group chat, comes again too.
+    const seen = this.store.getLastSeen(memberId);
+    this.store.setLastSeen(memberId, seen.seq, 0, seen.pending);
+    this.drivers.delete(memberId);
+    this.handedOver.delete(memberId);
+    this.clearTasks(memberId);
+    if (d) await d.dispose().catch(() => {});
+  }
+
+  /** The conversation this reply was to go on in is gone: the new one is told the whole chat (TurnInput.forNew). */
+  private toldAll(room: Room, member: Member, state: Running, about: Omit<NonNullable<Running["takeover"]>, "since" | "omitted">): string | null {
+    const s = this.store.getMemberSession(member.id);
+    const keep = retold(takeoversOf(s));
+    const note = keep.length ? this.takeoverNote(room, member, keep[0], about.prompted) : null;
+    this.store.setMemberSession(member.id, withTakeovers(s, keep));
+    state.takeover = keep.length ? { ...about, since: 0, omitted: this.omittedFrom(room, member, keep[0]) } : undefined;
+    return note && about.briefing ? `${about.briefing}\n\n${note}` : note ?? about.briefing;
+  }
+
+  /**
+   * What the agent was told of the chat is more than its model takes (a service that says less than it should about its
+   * model, a conversation from before that was nearly full): it starts again in the same reply, in a new conversation, with
+   * half of it, and once more with a quarter. Only while it hasn't done anything: nothing is ever done twice.
+   */
+  private async shorterNote(room: Room, member: Member, state: Running, sink: TurnSink, input: TurnInput, first: TurnResult): Promise<TurnResult> {
+    let result = first;
+    for (let tries = 0; tries < 2; tries++) {
+      const about = state.takeover;
+      if (!about || result.ok || result.limit || result.auth || !TOO_LONG.test(result.error ?? "")) return result;
+      const gone = () => state.stopping || state.abort.signal.aborted || this.shuttingDown || this.running.get(state.turn.id) !== state;
+      if (gone() || didAnything(state) || !this.isCurrent(member.id, state.driver)) return result;
+      const list = takeoversOf(this.store.getMemberSession(member.id));
+      const keep = retold(list).map((t) => ({ ...t, halved: (t.halved ?? 0) + 1 }));
+      const note = keep.length ? this.takeoverNote(room, member, keep[0], about.prompted) : null;
+      if (!note) return result;
+      log.info(`@${member.handle} in ${room.name}: what it was told of the chat was too long for its model (${(result.error ?? "").slice(0, 160)}): starting again with less`);
+      const omitted = this.omittedFrom(room, member, keep[0]);
+      await this.startAgain(member.id, keep);
+      if (gone()) return { ok: false, error: "stopped" };
+      let fresh: AgentDriver;
+      try {
+        fresh = this.getDriver(room, member);
+      } catch {
+        return result;
+      }
+      state.driver = fresh;
+      state.taken = false;
+      state.had = undefined;
+      state.takeover = { ...about, since: 0, omitted };
+      state.lastSignalAt = Date.now();
+      sink.activity({ kind: "notice", title: "The chat so far was too long for this model at once: it was told a shorter version", status: "done" });
+      try {
+        result = await fresh.runTurn({ ...input, systemNote: about.briefing ? `${about.briefing}\n\n${note}` : note }, sink);
+      } catch (e) {
+        result = { ok: false, error: e instanceof Error ? e.message : String(e) };
+      }
+    }
+    return result;
+  }
+
+  /**
+   * How things stand where this agent answers, for another that takes its place: what it left unfinished, which of the
+   * person's messages that was about, and how much of the chat its own conversation holds. Nothing changes.
+   */
+  standing(memberId: string): Standing {
+    const member = this.store.getMember(memberId);
+    if (!member) throw new HttpError(404, "That agent isn't in this chat any more.");
+    return this.standingOf(member, [...this.running.values()].find((r) => r.turn.memberId === memberId) ?? null, this.waitOf(memberId));
+  }
+
+  /** The same with the reply it was on and the wait it was in, which may be over by now. */
+  private standingOf(member: Member, state: Running | null, waiting: (Turn & { wait: LimitWait }) | null): Standing {
+    const { store } = this;
+    const room = this.mustRoom(member.roomId);
+    const members = store.listMembers(room.id);
+    const session = store.getMemberSession(member.id);
+    const pending = pendingTakeover(session);
+    const seen = store.getLastSeen(member.id);
+    const queued = ((this.queue.get(room.id) ?? []) as QueuedTurn[]).filter((t) => t.memberId === member.id);
+    const last = store.lastEndedTurn(member.id);
+    const unread = store.messagesAfter(room.id, seen.seq).filter((m) => m.authorKind === "human" && !m.hiddenAt && m.text.trim() && (!room.chat?.group || this.targetsOf(room, members, m).some((x) => x.id === member.id)));
+
+    let unfinished: Unfinished | null = null;
+    if (state) unfinished = "working";
+    else if (waiting) unfinished = "limit";
+    else if (last?.status === "error") unfinished = "failed";
+    else if (unread.length) unfinished = "unanswered";
+    else if (last?.status === "stopped") unfinished = "stopped";
+    // Switched to this one already, which hasn't got going: what there is to go on with is still what the last one left.
+    if (pending && !state?.taken) unfinished = pending.cut ?? (unfinished && "unanswered");
+
+    // Only what's unread, when that's all there is: a reply the person stopped before it isn't taken up again with it.
+    const turn: Turn | null = state?.turn ?? waiting ?? (last && last.status !== "done" && (pending ? unfinished : unfinished === "failed" || unfinished === "stopped") ? last : null);
+    const asked = turn?.triggerMessageId ? store.getMessage(turn.triggerMessageId) : null;
+    // The reply it was about is hidden from other models: another one has nothing to go on with there.
+    const reply = turn?.replyMessageId ? store.getMessage(turn.replyMessageId) : null;
+    if (turn && (asked?.hiddenAt || reply?.hiddenAt) && unfinished !== "unanswered") unfinished = unread.length ? "unanswered" : null;
+    let trigger = unfinished && asked && !asked.hiddenAt ? asked.id : null;
+    let from = trigger ? store.messageSeq(trigger) : null;
+    if (from !== null) {
+      // Messages sent one after another went in together: all of them again.
+      const before = store.listMessages(room.id, { beforeSeq: from, limit: 50 });
+      for (let i = before.length - 1; i >= 0 && before[i].authorKind !== "agent"; i--) if (before[i].authorKind === "human" && !before[i].hiddenAt) from = before[i].seq;
+    }
+    if (unfinished && unread.length) {
+      from = Math.min(from ?? Number.POSITIVE_INFINITY, unread[0].seq);
+      trigger ??= unread[unread.length - 1].id;
+    }
+
+    // Its conversation: up to what it has read, and its own words after that.
+    let upTo = Math.max(seen.seq, waiting?.wait.had ?? 0, ...queued.map((t) => t.had ?? 0));
+    if (state && !state.taken) upTo = Math.max(state.seenBefore.seq, state.had ?? 0);
+    for (const m of store.messagesAfter(room.id, upTo, 5_000)) {
+      if (m.authorKind === "human" || (m.authorKind === "agent" && (m.memberId !== member.id || m.copy))) break;
+      upTo = m.seq;
+    }
+    if (seen.pending.length) upTo = Math.min(upTo, Math.min(...seen.pending) - 1);
+    if (pending) upTo = pending.since;
+    return { unfinished, trigger, from, turn, upTo };
+  }
+
+  /**
+   * Another agent, account or model takes this member's place in the same chat (switchAgent.ts). What the last one does ends
+   * first: a wait for its limit, a reply (`stop`), its process. What it had to say or do next isn't lost: `change` is told,
+   * and puts it in the next one's note. With `carryOn` the next one goes on at once with what was left unfinished; what the
+   * person sends while this happens is answered by it in any case. Its helpers on other accounts work on, and report to the
+   * next one. Resolves once the old process is gone, with the turn that goes on, if one does.
+   */
+  async replaceAgent(memberId: string, o: Replacement): Promise<Turn | null> {
+    const member = this.store.getMember(memberId);
+    if (!member) throw new HttpError(404, "That agent isn't in this chat any more.");
+    const room = this.mustRoom(member.roomId);
+    const name = this.called(room, member);
+    const replies = () => [...this.running.values()].filter((r) => r.turn.memberId === memberId);
+    this.refuseWhileChanging(room, member);
+    if (this.resetting.has(memberId) || this.rewinding.has(memberId)) throw new HttpError(409, `${name} is starting afresh or going back just now. Try again in a moment.`, "busy");
+    if (replies().length && !o.stop) throw new HttpError(409, `${name} is working. Stop it to switch now, or wait until it's done.`, "busy");
+    this.changing.add(memberId);
+    this.resetting.add(memberId); // its queued turns wait
+    this.rewinding.add(memberId); // and so do its limit's waits
+    let old: AgentDriver | undefined;
+    try {
+      // What it was on, before any of it ends. Messages after this one are sent to whoever comes next.
+      const state = replies()[0] ?? null;
+      const waiting = this.waitOf(memberId);
+      const sent = this.store.maxSeq(room.id);
+      if (waiting) {
+        this.endWait(waiting, "stopped", null, o.waitOver);
+        this.store.kvDelete(`limitWait:${waiting.chainId}:${memberId}`);
+        this.deps.onLimitWait?.({ kind: "gave-up", room, member, wait: waiting.wait });
+      }
+      await Promise.all(replies().map((r) => this.stopRunning(r)));
+      // One that was being stopped already ends by itself.
+      for (const until = Date.now() + STOP_WAIT_MS; replies().length && !this.shuttingDown; await Bun.sleep(50)) if (Date.now() > until) throw new HttpError(409, `${name} doesn't stop. Try again in a moment.`, "busy");
+      const cur = this.store.getMember(memberId);
+      if (this.shuttingDown || !cur || !this.store.getRoom(room.id)) throw new HttpError(409, "The chat couldn't be switched just now. Try again in a moment.", "busy");
+
+      // ---- nothing waits between here and the end of the change
+      old = this.drivers.get(memberId);
+      // Messages that went into its last reply too late to be read are the person's again.
+      const handed = this.takeHandedOver(memberId);
+      if (handed.length) this.giveBack(cur, handed);
+      const stands = this.standingOf(cur, state, waiting);
+      const queued = ((this.queue.get(room.id) ?? []) as QueuedTurn[]).filter((t) => t.memberId === memberId);
+      // Turns of a group chat's own (a hand-off, a review) are the next agent's; one that only brings the agent news (a
+      // helper's report) goes into what it's told.
+      const others = queued.filter((t) => (t.origin ?? "human") !== "human");
+      const news = queued.filter((t) => !others.includes(t) && !t.triggerMessageId && !t.had && t.note?.startsWith(REASON)).map((t) => t.note!.slice(REASON.length));
+      const left = [this.carryNotes.get(memberId), this.heldBy(memberId, old), ...news].filter(Boolean).join("\n\n") || null;
+      const lost = this.goingWith(memberId, old);
+      const goOn = o.carryOn && stands.unfinished !== null;
+      let done!: Replaced;
+      let turn: Turn | null = null;
+      this.store.db.transaction(() => {
+        done = o.change({ ...stands, goOn, left, lost });
+        const next = this.store.getMember(memberId)!;
+        // What it reads first: what it goes on with, and what nobody has read.
+        const kept = this.keptFrom(room, next);
+        const unread = this.store.messagesAfter(room.id, this.store.getLastSeen(memberId).seq).filter((m) => m.authorKind === "human" && m.text.trim() && !kept(m) && (!room.chat?.group || this.saidTo(m).includes(memberId)));
+        const line = this.store.maxSeq(room.id);
+        const first = Math.min(goOn && stands.from !== null ? stands.from : Number.POSITIVE_INFINITY, unread[0]?.seq ?? Number.POSITIVE_INFINITY);
+        this.store.setLastSeen(memberId, Number.isFinite(first) ? first - 1 : line, 0, this.store.streamingSeqs(room.id, memberId));
+      })();
+      this.queue.set(room.id, (this.queue.get(room.id) ?? []).filter((t) => t.memberId !== memberId));
+      for (const t of queued) this.finishTurnRecord(t, "stopped", null);
+      this.closeQuestions((a) => a.memberId === memberId);
+      this.dropHold(memberId);
+      this.notesPassed.delete(memberId);
+      this.continueAfter.delete(memberId);
+      if (o.keep) this.setCarried(memberId, left);
+      else {
+        this.invalidateSession(memberId);
+        this.deps.resetMember?.(memberId);
+      }
+      this.invalidateModel(memberId);
+      this.drivers.delete(memberId);
+      this.clearTasks(memberId);
+      const next = this.store.getMember(memberId)!;
+      this.emitRoom(room.id);
+      this.bus.emit({ t: "member", member: next });
+      if (done.copy) this.bus.emit({ t: "messages.author", roomId: room.id, memberId, upTo: this.store.maxSeq(room.id), copy: done.copy });
+      if (done.line) this.systemMessage(room.id, done.line);
+
+      const fresh = this.store.messagesAfter(room.id, sent).some((m) => m.authorKind === "human" && m.text.trim() && (!room.chat?.group || this.saidTo(m).includes(memberId)));
+      if (goOn || fresh) {
+        // A group chat's agent keeps its place in the hand-offs; what was counted for the last one there starts again.
+        const was = room.chat?.group ? stands.turn : null;
+        if (was) {
+          this.stallRetried.delete(`${was.chainId}:${memberId}`);
+          this.store.kvDelete(`resumed:${was.chainId}:${memberId}`);
+        }
+        const at = goOn && stands.trigger ? stands.trigger : this.store.messagesAfter(room.id, this.store.getLastSeen(memberId).seq).findLast((m) => m.authorKind === "human")?.id ?? null;
+        turn = this.enqueue(this.mustRoom(room.id), next, at, was?.chainId ?? newId("ch"), was?.hop ?? 0, goOn && done.note ? `${REASON}${done.note}` : null, (goOn && was?.origin) || "human");
+        this.redelivers(turn, done.had);
+      }
+      for (const t of others) this.enqueue(this.mustRoom(room.id), next, t.triggerMessageId, t.chainId, t.hop, t.origin === "loop" ? t.note ?? null : null, t.origin ?? "human");
+      const waits = (this.queue.get(room.id) ?? []).some((t) => t.memberId === memberId);
+      this.setMemberStatus(memberId, waits ? "queued" : "idle", null);
+      log.info(`${name} in ${room.name} ${o.keep ? "goes on with other settings" : "was switched to another agent"}${goOn ? `, carrying on (${stands.unfinished})` : ""}`);
+      // ---- the change is made: the old process may take a moment to go
+      await Promise.all([old?.dispose().catch(() => {}), done.ready?.().catch((e) => log.warn(`getting ready for the switched chat: ${e instanceof Error ? e.message : e}`))]);
+      return turn;
+    } finally {
+      this.changing.delete(memberId);
+      this.resetting.delete(memberId);
+      this.rewinding.delete(memberId);
+      this.schedule(room.id);
+    }
+  }
+
+  /** What only an agent's process holds for its next turn (AgentDriver.carryNote), taken out of it. */
+  private heldBy(memberId: string, d: AgentDriver | undefined): string | null {
+    try {
+      return d?.carryNote?.(true) ?? null;
+    } catch (e) {
+      log.warn(`couldn't keep what @${memberId}'s process held for its next turn: ${e instanceof Error ? e.message : e}`);
+      return null;
+    }
+  }
+
+  /** What an agent's process still has going, which ends with it, in words: "the command "npm test"" (Takeover.lost). */
+  private goingWith(memberId: string, d: AgentDriver | undefined): string | null {
+    const parts = (this.tasks.get(memberId)?.tasks ?? []).filter((t) => t.status === "running").map(taskWords);
+    if (parts.length > 5) parts.splice(5, parts.length - 5, `${parts.length - 5} more`);
+    let scheduled = 0;
+    try {
+      scheduled = d?.scheduledPrompts?.() ?? 0;
+    } catch {
+      scheduled = 0;
+    }
+    if (scheduled) parts.push(scheduled === 1 ? "a prompt scheduled for later" : `${scheduled} prompts scheduled for later`);
+    if (d?.owedTurn?.() === "report") parts.push("a report of its helpers that it hadn't read yet");
+    return parts.length ? listWords(parts) : null;
+  }
+
+  /**
+   * Takes a member's own conversation back to before a message of the chat, the way it has it (WayBack): to before that
+   * message; or, when it was only told of it as the chat was switched to it, to before that note, which is said again with
+   * its next turn as the chat is by then; or it starts again with that note. `forgotten`: other messages it no longer has
+   * that went in with that one (only a rewind of its own takes the chat back to before them too). Throws when it can't.
+   */
+  private async goBack(room: Room, member: Member, id: string, seq: number): Promise<{ how: WayBack["how"]; forgotten: string[] }> {
+    const list = takeoversOf(this.store.getMemberSession(member.id));
+    let way = wayBack(list, id, seq);
+    let forgotten: string[] = [];
+    if (way.how === "own" || way.how === "note") {
+      try {
+        const d = this.getDriver(room, member);
+        if (!d.rewind) throw new Error("This agent can't go back to an earlier message.");
+        forgotten = await d.rewind(way.how === "note" ? way.to : id);
+      } catch (e) {
+        // Never switched: there's nothing to tell a new conversation, so the way out is the person's (Start fresh).
+        if (!list.length) throw e;
+        log.info(`@${member.handle} in ${room.name} couldn't go back (${e instanceof Error ? e.message : e}): it starts again and is told what's left of the chat`);
+        way = { how: "restart", keep: retold(list) };
+      }
+    }
+    if (way.how === "restart") await this.startAgain(member.id, way.keep);
+    else if (list.length) {
+      const from = Math.min(seq, ...forgotten.map((x) => this.store.messageSeq(x)).filter((n) => n > 0));
+      this.store.setMemberSession(member.id, withTakeovers(this.store.getMemberSession(member.id), way.how === "own" ? afterOwnRewind(list, [id, ...forgotten], from) : way.keep));
+    }
+    return { how: way.how, forgotten: way.how === "own" ? forgotten : [] };
+  }
+
+  /** The chat was just switched to this agent, which has yet to be told: what's asked of it now is to go on with the last one's work. */
+  private goesOnFor(member: Member): Turn | null {
+    const s = this.store.getMemberSession(member.id);
+    const list = takeoversOf(s);
+    const part = pendingTakeover(s);
+    if (!part) return null;
+    const room = this.mustRoom(member.roomId);
+    const stands = this.standing(member.id);
+    if (!stands.unfinished) throw new HttpError(409, "There's nothing to try again. Send a message to carry on.", "nothing");
+    this.store.setMemberSession(member.id, withTakeovers(s, [...list.slice(0, -1), { ...part, goOn: true }]));
+    const seen = this.store.getLastSeen(member.id);
+    if (stands.from !== null && stands.from <= seen.seq) this.store.setLastSeen(member.id, stands.from - 1, seen.rosterVersion, seen.pending);
+    const turn = this.enqueue(room, member, stands.trigger, newId("ch"), 0, null);
+    this.redelivers(turn, part.since);
+    return turn;
+  }
+
+  // =====================================================================
   // Waiting for a usage limit to reset ("Carry on when the limit resets")
   // =====================================================================
 
@@ -3408,7 +3944,8 @@ export class Engine {
     const member = this.store.getMember(waiting.memberId);
     if (!member) throw new HttpError(404, "That agent isn't in this chat any more.");
     const room = this.mustRoom(roomId);
-    const name = room.chat?.group ? `@${member.handle}` : PROVIDER_INFO[member.provider]?.name ?? `@${member.handle}`;
+    this.refuseWhileChanging(room, member);
+    const name = this.called(room, member);
     if (this.memberBusy(member.id)) throw new HttpError(409, `${name} is working on it already.`, "busy");
     const turn = this.carryOn(waiting, waiting.wait, "now");
     if (!turn) throw new HttpError(409, `${name} can't carry on right now. Send a message to carry on.`, "busy");
@@ -3419,6 +3956,8 @@ export class Engine {
   dontWait(roomId: string, memberId: string | null = null): Turn {
     const waiting = this.limitWaiting(roomId, memberId);
     if (!waiting) throw new HttpError(409, "This chat isn't waiting for a limit any more.", "nothing");
+    const member = this.store.getMember(waiting.memberId);
+    if (member) this.refuseWhileChanging(this.mustRoom(roomId), member);
     return this.stopWaiting(waiting);
   }
 
@@ -3543,6 +4082,7 @@ export class Engine {
     // What the agent had taken in is noted before the messages go back: the carry-on delivers them again, and a rewind
     // to one still goes back to before this try.
     const had = state.taken ? this.store.getLastSeen(member.id).seq : state.had ?? 0;
+    this.takeoverOver(member, state, false);
     // The message stays unanswered (and unread), whether or not the agent had taken it: nothing of the user's is lost.
     this.store.setLastSeen(member.id, state.seenBefore.seq, state.seenBefore.roster, state.seenBefore.pending);
     // Turns already queued for this agent would start straight into the same closed limit: they go, and the wait reads
@@ -3825,12 +4365,13 @@ export class Engine {
    * sent). Then it's told to carry on from where it got to instead, as the stall watchdog does (handleStall).
    */
   private staleRetry(state: Running, input: TurnInput): { input: TurnInput; worked: boolean; said: string } {
-    // Anything it wrote, a step of its own (the hub's and the driver's notes aside), or a card it put to you.
-    const worked = !!state.split || !!state.text.trim() || !!state.asked || [...state.steps.values()].some((s) => s.act.kind !== "notice");
+    const worked = didAnything(state);
     if (!worked) {
       // What the first try delivered is in the agent's conversation already (Claude Code keeps the message even though no
       // request left): its messages aren't marked again, so a rewind to one still goes back to before both tries.
-      return { input: { ...input, messageIds: state.taken && input.messageIds ? [] : input.messageIds }, worked, said: "It hadn't done anything yet, so it got the same message again." };
+      // A note that went with it once (of the chat before it) is there too, and is far too long to say twice.
+      const noted = state.taken && (state.handoff || state.takeover);
+      return { input: { ...input, ...(noted ? { systemNote: null } : {}), messageIds: state.taken && input.messageIds ? [] : input.messageIds }, worked, said: "It hadn't done anything yet, so it got the same message again." };
     }
     // The conversation it resumes has the request and what it did: no briefing, and no message again.
     const prompt = "(Your reply stopped partway: your sign-in had gone stale, so Crosstalk started you again in this same conversation. Carry on with what was asked from where you got to. What you already did is above: don't do any of it again, such as a command you ran, a change you made or a message you sent.)";
@@ -4213,6 +4754,9 @@ export function previewActivity(a: Activity, running = a.status === "running"): 
   return { ...a, detail: a.detail.slice(0, cut), detailLength: a.detail.length };
 }
 
+/** Whether a reply got anywhere: anything it wrote, a step of its own (the hub's and the driver's notes aside), or a card it put to you. */
+const didAnything = (state: Running) => !!state.split || !!state.text.trim() || !!state.asked || [...state.steps.values()].some((s) => s.act.kind !== "notice");
+
 /** How long something took, in words: "1 minute", "16 minutes", "2 hours". */
 function duration(ms: number): string {
   const min = Math.max(1, Math.round(ms / 60_000));
@@ -4269,7 +4813,7 @@ const permissionRank = (mode: Member["permissionMode"]) => PERMISSION_MODES.find
  */
 export function settingsChanges(was: Member, now: Member): HeldChange[] {
   const out = new Set<HeldChange>();
-  if (memberAccount(now) !== memberAccount(was)) out.add("account");
+  if (now.provider !== was.provider || memberAccount(now) !== memberAccount(was)) out.add("account");
   if (now.permissionMode !== was.permissionMode) out.add(permissionRank(now.permissionMode) < permissionRank(was.permissionMode) ? "permissions" : "settings");
   if ((now.model || null) !== (was.model || null)) out.add("settings");
   const a = was.config ?? {};

@@ -35,6 +35,7 @@ import type { DriverContext } from "./agents/driver";
 import { connectCodex } from "./agents/codex";
 import type { JsonRpc } from "./agents/jsonrpc";
 import { HttpError } from "./engine/engine";
+import { pendingTakeover } from "./engine/takeovers";
 import {
   claudeTranscriptPath,
   codexThreadMessages,
@@ -44,6 +45,8 @@ import {
   type ImportedMessage,
 } from "./local-sessions";
 import { dropForkCopies, forkPending } from "./duplicate";
+import { stripTakeoverNote } from "./takeoverNote";
+import { recordNote } from "./takeoverRecord";
 import { newId } from "./util/ids";
 import { logger } from "./util/log";
 import { cutText } from "./util/text";
@@ -165,7 +168,7 @@ export class Chats {
   }
 
   /** How a new chat's agent runs: what was picked, the rest from Settings → Defaults for that agent and account. */
-  private settings(provider: ServiceAgent, input: Omit<NewChat, "provider" | "cwd" | "name" | "privateFromAgents">): Pick<Member, "model" | "permissionMode" | "config"> {
+  settings(provider: ServiceAgent, input: Omit<NewChat, "provider" | "cwd" | "name" | "privateFromAgents">): Pick<Member, "model" | "permissionMode" | "config"> {
     // Crosstalk's own agent and OpenCode have no Defaults of their own: what the chat was started with is all there is.
     const defaults = isServiceOnlyAgent(provider) ? undefined : this.app.defaults().agent[provider];
     const account = input.account === DEFAULT_ACCOUNT ? undefined : input.account || defaults?.account;
@@ -318,21 +321,32 @@ export class Chats {
     for (const r of this.app.store.listRooms()) {
       if (r.chat && !r.chat.group) continue;
       for (const m of this.app.store.listMembers(r.id)) {
-        if (m.provider !== provider) continue;
         const s = this.app.store.getMemberSession(m.id) as { sessionId?: string; threadId?: string };
-        const id = s.sessionId ?? s.threadId;
+        const id = m.provider === provider ? s.sessionId ?? s.threadId : null;
         if (id) out.add(id);
+        for (const x of this.putAway(m.id, provider)) out.add(x);
       }
     }
     return out;
   }
 
-  /** Chat room id for each local conversation a chat continues (its current session, or the one it opened). */
+  /** The conversations an agent (or account) that left a chat put away with it, which the machine's own apps list too (switchAgent.ts). */
+  private putAway(memberId: string, provider: Provider): string[] {
+    return this.app.store
+      .parkedSessions(memberId)
+      .filter((p) => p.provider === provider)
+      .map((p) => p.session.sessionId ?? p.session.threadId)
+      .filter((id): id is string => typeof id === "string" && !!id);
+  }
+
+  /** Chat room id for each local conversation a chat continues (its current session, one it opened, one put away with it). */
   private linked(provider: Provider): Map<string, string> {
     const out = this.app.store.chatsByLocalId(provider);
     for (const r of this.app.store.listRooms()) {
-      if (r.chat?.provider !== provider || r.chat.group) continue;
+      if (!r.chat || r.chat.group) continue;
       const m = this.member(r.id);
+      if (m) for (const id of this.putAway(m.id, provider)) if (!out.has(id)) out.set(id, r.id);
+      if (r.chat.provider !== provider) continue;
       const s = m ? (this.app.store.getMemberSession(m.id) as { sessionId?: string; threadId?: string }) : {};
       const id = s.sessionId ?? s.threadId;
       if (id && !forkPending(m!, s)) out.set(id, r.id);
@@ -414,6 +428,9 @@ export class Chats {
     if (!this.sharesMacSessions(member)) return 0;
     const session = this.app.store.getMemberSession(member.id) as { sessionId?: string; threadId?: string };
     if (forkPending(member, session)) return 0;
+    // The chat was just switched to this agent, which hasn't been told yet what there is: what comes in now would count as
+    // read along with that. It comes in after the agent's next reply.
+    if (pendingTakeover(session)) return 0;
     const sync = chat.sync as ChatSyncMarker;
     let incoming: ImportedMessage[] = [];
     let marker: Record<string, unknown>;
@@ -441,6 +458,10 @@ export class Chats {
         this.codexReadAt.delete(roomId);
         return 0;
       }
+      // Nor does it belong here any more once the chat is on another agent, or in another conversation.
+      const at = this.member(roomId);
+      const cur = at ? (this.app.store.getMemberSession(at.id) as { threadId?: string }) : null;
+      if (!at || at.provider !== member.provider || memberAccount(at) !== memberAccount(member) || !cur || (cur.threadId ?? this.app.store.getChat(roomId)?.localId) !== id || pendingTakeover(cur)) return 0;
       const now = this.app.store.getChat(roomId)?.sync as typeof sync | undefined;
       const known = new Set(now?.codexThread === id ? now.codexTurns ?? [] : []);
       // This chat's own turns are in the chat already, whether or not afterTurn got to note them.
@@ -451,6 +472,8 @@ export class Chats {
       marker = { ...(now ?? sync), codexThread: id, codexTurns: [...new Set(all.map((m) => m.turnId))] };
     }
     this.app.store.setChatSync(roomId, marker);
+    // Crosstalk's own note in front of what the person wrote (a switched chat's first message) isn't theirs.
+    incoming = incoming.map((m) => (m.role === "user" ? { ...m, text: stripTakeoverNote(m.text) } : m)).filter((m) => m.text);
     if (!incoming.length) return 0;
     const from = ORIGIN_NAME[chat.origin] || PROVIDER_INFO[chat.provider].name;
     for (const m of incoming) {
@@ -579,7 +602,7 @@ export class Chats {
    * Whether this chat's conversations are the ones the Mac apps show: the main sign-in's are, and so are Claude Code
    * API-key chats (same folder, different billing). Other accounts keep theirs in their own folders.
    */
-  private sharesMacSessions(member: Member): boolean {
+  sharesMacSessions(member: Pick<Member, "provider" | "config">): boolean {
     const account = memberAccount(member);
     return account === DEFAULT_ACCOUNT || (member.provider === "claude" && this.app.providers.isApiKeyAccount("claude", account));
   }
@@ -594,8 +617,11 @@ export class Chats {
     const fork = forkPending(member, session);
     // Who does its helper work, when that isn't its own helpers (helpers.ts): said in its standing instructions.
     const on = this.app.helpers.note(member);
-    const helpers = on ? { helpers: on } : {};
-    if (room.chat?.group) return { helper: null, fork, notes: null, group: true, ...helpers };
+    // Where the record is of what was said before the chat was switched to it, which it may open without asking.
+    const readable = this.app.switches.readable(room, member);
+    const more = { ...(on ? { helpers: on } : {}), ...(readable.length ? { readable } : {}) };
+    if (room.chat?.group) return { helper: null, fork, notes: null, group: true, ...more };
+    const record = this.app.switches.records.path(member.id);
     const tw = this.app.hubSettings().teamwork;
     const other: Provider = member.provider === "claude" ? "codex" : "claude";
     // Who it may ask a quick question (teamwork.ts): the accounts the person ticked, else the other agent's main sign-in.
@@ -603,8 +629,8 @@ export class Chats {
     const ready = asking.chosen ? asking.list.length > 0 : this.app.providers.get(other)?.installed && this.app.providers.get(other)?.signedIn !== false;
     // Computers connected to the hub (say, a MacBook with a phone plugged in) are reachable from every chat.
     const machine = `this machine (${this.app.machineName()})`;
-    const notes = [sharingNote(room, machine), this.app.xchat.offered(room, member) ? chatsNote(this.app.machineName()) : null, this.app.computers.briefing()?.replace(/^- /, "")].filter(Boolean).join("\n\n");
-    if (!tw.enabled || !ready) return { helper: null, fork, notes, ...helpers };
+    const notes = [sharingNote(room, machine), this.app.xchat.offered(room, member) ? chatsNote(this.app.machineName()) : null, this.app.computers.briefing()?.replace(/^- /, ""), record ? recordNote(record) : null].filter(Boolean).join("\n\n");
+    if (!tw.enabled || !ready) return { helper: null, fork, notes, ...more };
     if (asking.chosen) {
       const names = asking.list.map((a) => `${a.name} (who: "${a.handle}")`).join(", ");
       const note = [
@@ -612,7 +638,7 @@ export class Chats {
         `Only use it when a second opinion would really help, such as a stubborn bug or a risky change worth checking. Each question uses up part of that account's plan or balance, so at most ${tw.perReply} ${tw.perReply === 1 ? "question" : "questions"} per reply.`,
         `The one you ask can read the files in ${room.cwd} but can't change anything, and it can't see this conversation: write a short, self-contained question.`,
       ].join(" ");
-      return { helper: { provider: "agent", note }, fork, notes, ...helpers };
+      return { helper: { provider: "agent", note }, fork, notes, ...more };
     }
     const name = PROVIDER_INFO[other].name;
     const note = [
@@ -620,6 +646,6 @@ export class Chats {
       `Only use it when a second opinion would really help, such as a stubborn bug or a risky change worth checking. Each question uses up part of the user's ${name} plan, so at most ${tw.perReply} ${tw.perReply === 1 ? "question" : "questions"} per reply.`,
       `${name} can read the files in ${room.cwd} but can't change anything, and it can't see this conversation: write a short, self-contained question.`,
     ].join(" ");
-    return { helper: { provider: other, note }, fork, notes, ...helpers };
+    return { helper: { provider: other, note }, fork, notes, ...more };
   }
 }

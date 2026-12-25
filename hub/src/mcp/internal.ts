@@ -1,5 +1,6 @@
 import { PROVIDER_INFO, type AgentQuestion } from "@crosstalk/shared";
 import type { App } from "../app";
+import { chatNameFor } from "../chatName";
 import { askHelper } from "../teamwork";
 import { describeToolCall } from "./describe";
 import { alwaysAllow, ruleText } from "./always";
@@ -66,7 +67,7 @@ export async function handleInternal(app: App, req: Request, url: URL): Promise<
     case "/internal/members": {
       const members = app.store.listMembers(room.id);
       return json({
-        room: { name: room.name, cwd: room.cwd, mode: room.mode, maxHops: room.maxHops },
+        room: { name: chatNameFor(app.store, room), cwd: room.cwd, mode: room.mode, maxHops: room.maxHops },
         you: member.handle,
         members: members.map((m) => ({
           handle: m.handle,
@@ -79,11 +80,13 @@ export async function handleInternal(app: App, req: Request, url: URL): Promise<
     }
     case "/internal/read": {
       const limit = Math.min(Number(body.limit ?? url.searchParams.get("limit") ?? 20), 100);
-      const msgs = app.store.listMessages(room.id, { limit });
       const members = app.store.listMembers(room.id);
+      // What the person keeps from other models isn't this one's to read, unless it was said to it (or is its own).
+      const kept = app.engine.keptFrom(room, member, members);
+      const msgs = app.store.listMessages(room.id, { limit }).filter((m) => !kept(m));
       return json({
         messages: msgs.map((m) => ({
-          from: m.authorKind === "human" ? `human (${m.authorName})` : m.authorKind === "system" ? "crosstalk" : `@${members.find((x) => x.id === m.memberId)?.handle ?? m.authorName}`,
+          from: m.authorKind === "human" ? `human (${m.authorName})` : m.authorKind === "system" ? "crosstalk" : `@${members.find((x) => x.id === m.memberId)?.handle ?? m.authorName}${m.copy?.kind === "reply" ? ` (${m.copy.agent} then)` : ""}`,
           text: m.text,
           at: new Date(m.createdAt).toISOString(),
         })),

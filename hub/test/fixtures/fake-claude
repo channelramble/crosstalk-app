@@ -76,6 +76,9 @@ const staleRun = (process.env.FAKE_CLAUDE_STALE_STARTS ?? "").split(",").include
 // FAKE_CLAUDE_STALE_MIDWAY_STARTS="1": the starts whose sign-in can't be renewed partway through a reply, as on an API
 // call between two steps of a long one: it runs a command (`git push origin main`), says so, and then fails as stale.
 const staleMidwayRun = (process.env.FAKE_CLAUDE_STALE_MIDWAY_STARTS ?? "").split(",").includes(String(startNo));
+// FAKE_CLAUDE_LIMIT_MIDWAY_STARTS="1": the starts whose replies hit the plan limit partway: it runs the tests, says so, and
+// its next request is refused.
+const limitMidwayRun = (process.env.FAKE_CLAUDE_LIMIT_MIDWAY_STARTS ?? "").split(",").includes(String(startNo));
 const modelIdx = process.argv.indexOf("--model");
 const model = runModel || process.env.FAKE_CLAUDE_INIT_MODEL || (modelIdx > 0 && process.argv[modelIdx + 1] !== "default" ? process.argv[modelIdx + 1] : "claude-test");
 
@@ -292,6 +295,15 @@ async function turn(text: string, takenUp = false) {
     out({ type: "user", parent_tool_use_id: null, session_id: sessionId, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_push", content: "To github.com:example/app.git\n   1a2b3c4..5d6e7f8  main -> main", is_error: false }] } });
     // The next API call needs a fresh token, and it can't be had.
     return failAuth({ kind: "authentication_failed", words: "Failed to authenticate: OAuth session expired and could not be refreshed" });
+  }
+  if (limitMidwayRun) {
+    msgStart();
+    delta("Running the tests first.");
+    out({ type: "assistant", parent_tool_use_id: null, session_id: sessionId, message: { model, content: [{ type: "text", text: "Running the tests first." }, { type: "tool_use", id: "toolu_tests", name: "Bash", input: { command: "bun test", description: "Run the tests" } }] } });
+    out({ type: "user", parent_tool_use_id: null, session_id: sessionId, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_tests", content: "3 fail: importer.test.ts", is_error: false }] } });
+    out({ type: "rate_limit_event", session_id: sessionId, rate_limit_info: { status: "rejected", utilization: 1, resetsAt: Math.floor(Date.now() / 1000) + 1800, rateLimitType: "five_hour" } });
+    out({ type: "result", subtype: "success", is_error: true, api_error_status: 429, api_error: null, result: "You've hit your session limit · resets 11pm · progress saved", num_turns: 2, session_id: sessionId, usage: { input_tokens: 10, output_tokens: 5 }, total_cost_usd: 0 });
+    return;
   }
   if (queueMode && text.includes("LONG_STEP")) {
     msgStart();
@@ -595,6 +607,11 @@ for await (const chunk of Bun.stdin.stream()) {
       out({ type: "control_response", response: { subtype: "success", request_id: msg.request_id } });
       pendingInterrupt?.();
       pendingInterrupt = null;
+    } else if (msg.type === "control_request" && msg.request?.subtype === "rewind_conversation" && process.env.FAKE_CLAUDE_REWIND_LOG) {
+      // FAKE_CLAUDE_REWIND_LOG: a rewind is answered, and the message it goes back to before noted here (without it, a rewind
+      // gets no answer). FAKE_CLAUDE_SUMMARIZED=1: it can't, having summarized the earlier messages since.
+      appendFileSync(process.env.FAKE_CLAUDE_REWIND_LOG, JSON.stringify(msg.request.target_message_uuid) + "\n");
+      out({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: { rewound: process.env.FAKE_CLAUDE_SUMMARIZED !== "1" } } });
     } else if (msg.type === "control_request" && ["initialize", "set_model", "get_context_usage"].includes(msg.request?.subtype)) {
       // What Crosstalk asks to list the models and their context windows: answered locally, no prompt involved.
       const sub = msg.request.subtype;

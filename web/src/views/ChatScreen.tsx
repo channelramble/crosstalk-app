@@ -31,6 +31,8 @@ import { useFindMessage } from "./useFindMessage";
 import { TwoStepDialog } from "./TwoStepDialog";
 import { GroupAvatar, groupState } from "./GroupAvatar";
 import { ChatSettingsSheet } from "./ChatSettingsSheet";
+import { HiddenLine, HideButton } from "./HideMessage";
+import { SwitchAgentButton, SwitchDialog, SwitchOpener, type SwitchAsk } from "./SwitchDialog";
 import { modelWord, type SheetAt } from "../chatSettings";
 import { useCatalog } from "../useCatalog";
 import { groupNames, notAnswered, notAnsweredLine, retriedTurns, whoAnswers, answersLine } from "../groupChat";
@@ -93,6 +95,10 @@ export function ChatScreen({ room }: { room: Room }) {
   // The chat's settings sheet, and the section it opens on (a chip under the message box names one).
   const [settings, setSettings] = useState<SheetAt | null>(null);
   const [duplicating, setDuplicating] = useState(false);
+  // Switch agent: another agent, account or service goes on in this chat (SwitchDialog.tsx). Machines on an older
+  // Crosstalk can't, and then nothing offers it.
+  const [switching, setSwitching] = useState<SwitchAsk | null>(null);
+  const canSwitch = useStore((s) => !!s.hub?.switches) && !!room.chat && members.length > 0;
   const api = useStore(usesApiKey(room.id));
   const provider = (room.chat?.provider ?? member?.provider ?? "claude") as ChatProvider;
   const info = PROVIDER_INFO[provider];
@@ -418,8 +424,9 @@ export function ChatScreen({ room }: { room: Room }) {
   const agentName = group ? "the agents" : identity.name;
   const nameOf = (memberId: string | null | undefined) => (group ? (memberId && memberById[memberId] ? `@${memberById[memberId].handle}` : "the agent") : identity.name);
 
+  const switchFor = switching ? members.find((m) => m.id === switching.memberId) : undefined;
   return (
-    <>
+    <SwitchOpener.Provider value={canSwitch ? setSwitching : null}>
       <header className={`topbar ${group ? "" : "tinted"}`} style={{ ["--c" as string]: group ? info.color : identity.color }} data-tauri-drag-region>
         <SidebarButton />
         {group ? <GroupAvatar members={members} state={groupState(members)} /> : <ChatAvatar identity={identity} state={member?.status} />}
@@ -490,7 +497,7 @@ export function ChatScreen({ room }: { room: Room }) {
                 <RelayMessage key={m.id} message={m} handles={handles} arrive={arrived(m.id)} />
               ) : m.authorKind === "human" ? (
                 m.createdAt < copiedBefore ? (
-                  <MessageRow key={m.id} message={m} prev={messages[i - 1]} handles={handles} statusKnown arrive={arrived(m.id) && nothingToTap(m.text)} />
+                  <CopiedMessage key={m.id} message={m} prev={messages[i - 1]} handles={handles} arrive={arrived(m.id) && nothingToTap(m.text)} />
                 ) : (
                   <YourMessage
                     key={m.id}
@@ -553,6 +560,7 @@ export function ChatScreen({ room }: { room: Room }) {
                       {canRetry && turn.id === newestTurn && <RaiseLimit room={room} error={turn.error} memberId={group ? turn.memberId : undefined} />}
                       {turn.id === newestTurn && <OpenAiServices error={turn.error} />}
                       {turn.id === newestTurn && <ChangeModel error={turn.error} memberId={turn.memberId} />}
+                      {turn.id === newestTurn && <SwitchAgentButton memberId={turn.memberId} />}
                       <button className="link-action" onClick={() => dismiss(turn.id)}>
                         <X size={12} /> Dismiss
                       </button>
@@ -594,7 +602,9 @@ export function ChatScreen({ room }: { room: Room }) {
       </EntranceScope>
       {settings && <ChatSettingsSheet room={room} members={members} machine={machine} at={settings} onClose={() => setSettings(null)} onDuplicate={() => setDuplicating(true)} />}
       {duplicating && member && <DuplicateDialog room={room} member={member} members={group ? members : undefined} onClose={() => setDuplicating(false)} />}
-    </>
+      {/* Over the settings, when it was opened from there; done, the chat is what to look at. */}
+      {switchFor && <SwitchDialog room={room} member={switchFor} ask={switching!} machine={machine} onClose={() => setSwitching(null)} onDone={() => (setSwitching(null), setSettings(null))} />}
+    </SwitchOpener.Provider>
   );
 }
 
@@ -681,9 +691,13 @@ function RelayMessage({ message: m, handles, arrive = false }: { message: Messag
         <div className="bubble">
           <Markdown text={m.text} handles={handles} />
         </div>
-        <button className="link-action relay-unsend" onClick={unsend}>
-          <Undo2 size={12} /> Unsend
-        </button>
+        <div className="row wrap" style={{ gap: 4 }}>
+          <button className="link-action relay-unsend" onClick={unsend}>
+            <Undo2 size={12} /> Unsend
+          </button>
+          <HideButton message={m} />
+        </div>
+        <HiddenLine message={m} />
       </div>
     </div>
   );
@@ -884,6 +898,24 @@ export function unsendRefused(e: unknown, room: Room, messageId: string) {
   });
 }
 
+/**
+ * A message of yours that a duplicated chat brought along: never sent from here, so there's nothing to edit or take back.
+ * Copy it, or hide it from the copy's other models.
+ */
+function CopiedMessage({ message: m, prev, handles, arrive = false }: { message: Message; prev?: Message; handles: string[]; arrive?: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={`your-msg ${open ? "open in-reach" : ""}`} onClick={(e) => !(e.target as HTMLElement).closest(OWN_TAP) && setOpen((o) => !o)}>
+      <MessageRow message={m} prev={prev} handles={handles} statusKnown arrive={arrive} />
+      <HiddenLine message={m} />
+      <div className="msg-actions" onClick={(e) => e.stopPropagation()}>
+        <CopyReply text={shownText(m.text)} label="Copy message" />
+        <HideButton message={m} />
+      </div>
+    </div>
+  );
+}
+
 export function YourMessage({ message: m, prev, handles, room, agentName, group = false, canGoBack = true, busy, later = 0, unread = false, failed = 0, arrive = false, note }: { message: Message; prev?: Message; handles: string[]; room: Room; agentName: string; group?: boolean; canGoBack?: boolean; busy?: boolean; later?: number; unread?: boolean; failed?: number; arrive?: boolean; note?: ReactNode }) {
   const toast = useStore((s) => s.toast);
   const [rewinding, setRewinding] = useState(false);
@@ -940,6 +972,7 @@ export function YourMessage({ message: m, prev, handles, room, agentName, group 
   return (
     <div ref={top.box} className={`your-msg ${open ? "open in-reach" : ""}`} onPointerEnter={top.look} onFocus={top.look} onClick={(e) => !(e.target as HTMLElement).closest(OWN_TAP) && (top.look(), setOpen((o) => !o))}>
       <MessageRow message={m} prev={prev} handles={handles} statusKnown arrive={arrive} />
+      <HiddenLine message={m} />
       {note}
       {room.chat && <AskCards room={room} messageId={m.id} />}
       <div className="msg-actions" onClick={(e) => e.stopPropagation()}>
@@ -969,7 +1002,8 @@ export function YourMessage({ message: m, prev, handles, room, agentName, group 
         )}
         <CopyReply text={shownText(m.text)} label="Copy message" />
         <BookmarkButton messageId={m.id} />
-        {room.chat && <AskOthersButton room={room} messageId={m.id} />}
+        {room.chat && !m.hiddenAt && <AskOthersButton room={room} messageId={m.id} />}
+        {room.chat && <HideButton message={m} />}
         {top.long && <TopButton onClick={top.jump} />}
       </div>
       {rewinding && (
@@ -1098,7 +1132,8 @@ function LimitWaitRow({ room, turn, memberId }: { room: Room; turn: Turn; member
       <span className="limit-when">
         <Clock size={13} aria-hidden="true" /> {limitWaitLine(wait, now)}
       </span>
-      <span className="row" style={{ gap: 0 }}>
+      <span className="row wrap" style={{ gap: 0 }}>
+        <SwitchAgentButton memberId={turn.memberId} strong />
         <button className="link-action" disabled={!!asking} onClick={() => go("now")}>
           <FastForward size={12} /> {asking === "now" ? "Starting…" : "Try now"}
         </button>
@@ -1183,20 +1218,27 @@ export function AgentReply({ room, messages, index, turn, agentName, author, bus
   const tryAgain = failed && newest && canRetry && !retried;
   // An agent that runs on a service's key was refused it: the way out is the key, in Settings → AI services (never a
   // sign-in: it has none). Shown with the newest failure even while Try again can't be (the chat is busy elsewhere).
-  const keyFix = failed && newest && !retried && isServiceKeyRefusal(turn?.error ?? m.text);
+  // Not for a reply of the agent that was here before (the chat was switched since): what it needed is no way on now.
+  const mine = m.copy?.kind !== "reply";
+  const keyFix = failed && newest && !retried && mine && isServiceKeyRefusal(turn?.error ?? m.text);
   // Stopped by a limit on one family of models (the weekly Fable limit): the way on is another model.
-  const modelFix = failed && newest && !retried && (turn?.error ?? m.text).includes(OTHER_MODELS_WORK);
+  const modelFix = failed && newest && !retried && mine && (turn?.error ?? m.text).includes(OTHER_MODELS_WORK);
+  // Whatever stopped it, another agent can go on with it.
+  const whose = turn?.memberId ?? m.memberId;
+  const switchFix = useContext(SwitchOpener) !== null && failed && newest && !retried && mine && !!whose;
+  // Kept from the chat's other models: once it's written.
+  const canHide = useStore((s) => !!s.hub?.hides) && !!room.chat && m.status !== "streaming";
   // Once it's written (while it streams, the text is still changing). A failed reply has Copy in its header, beside the
   // time (MessageRow), and its row is for getting the request answered: Copy isn't said twice.
   const canCopy = !!m.text.trim() && m.status !== "streaming" && !(failed && !retried);
   // Ask others: a chat's finished reply (not one that failed or is still being written).
-  const canAsk = !!room.chat && !failed && !!m.text.trim() && m.status !== "streaming";
+  const canAsk = !!room.chat && !m.hiddenAt && !failed && !!m.text.trim() && m.status !== "streaming";
   // Bookmark: a reply that's written, failed ones too (what went wrong can be worth keeping).
   const bookmarks = useStore((s) => s.bookmarked !== null);
   const canBookmark = bookmarks && !!m.text.trim() && m.status !== "streaming";
-  const actions = canCopy || canRewind || canTakeBack || tryAgain || canAsk || keyFix || modelFix || canBookmark;
+  const actions = canCopy || canRewind || canTakeBack || tryAgain || canAsk || keyFix || modelFix || switchFix || canBookmark || canHide;
   // The newest failure keeps its way out showing; older ones (and one a later try answered) show it on a tap.
-  const pinned = failed && newest && !retried && (tryAgain || canTakeBack || keyFix || modelFix);
+  const pinned = failed && newest && !retried && (tryAgain || canTakeBack || keyFix || modelFix || switchFix);
   const toggle = (e: React.MouseEvent) => {
     if (!actions || (e.target as HTMLElement).closest(OWN_TAP)) return;
     top.look();
@@ -1209,13 +1251,15 @@ export function AgentReply({ room, messages, index, turn, agentName, author, bus
     // `in-reach`: opened by a tap, the actions stay in view while the reply does (layout.css).
     <div ref={top.box} className={`your-msg agent-reply ${open || pinned ? "open" : ""}${open ? " in-reach" : ""}`} onPointerEnter={top.look} onFocus={top.look} onClick={toggle}>
       {children}
+      <HiddenLine message={m} />
       {room.chat && <AskCards room={room} messageId={m.id} />}
       {actions && (
         <div className="msg-actions agent-actions" onClick={(e) => e.stopPropagation()}>
           {tryAgain && <TryAgain room={room} memberId={group ? turn?.memberId ?? m.memberId ?? undefined : undefined} />}
-          {tryAgain && <RaiseLimit room={room} error={turn?.error ?? m.text} memberId={group ? turn?.memberId ?? m.memberId ?? undefined : undefined} />}
+          {tryAgain && mine && <RaiseLimit room={room} error={turn?.error ?? m.text} memberId={group ? turn?.memberId ?? m.memberId ?? undefined : undefined} />}
           {keyFix && <OpenAiServices error={turn?.error ?? m.text} />}
           {modelFix && <ChangeModel error={turn?.error ?? m.text} memberId={turn?.memberId ?? m.memberId} />}
+          {switchFix && <SwitchAgentButton memberId={whose} />}
           {canTakeBack && (
             <button className="link-action" onClick={() => setDialog("takeBack")}>
               <Undo2 size={12} /> Take back your message
@@ -1229,6 +1273,7 @@ export function AgentReply({ room, messages, index, turn, agentName, author, bus
             </button>
           )}
           {canAsk && <AskOthersButton room={room} messageId={m.id} />}
+          {canHide && <HideButton message={m} />}
           {top.long && <TopButton onClick={top.jump} />}
         </div>
       )}

@@ -466,6 +466,35 @@ describe("Codex keeps the chat's model", () => {
     } finally { await d.dispose(); }
   });
 
+  test("Ultra checks the helper thread even if Codex reports xhigh in its activity", async () => {
+    for (const configured of ["ultra", "xhigh", "missing"]) {
+      const c = ctx("codex", {}, { config: { effort: "ultra" } });
+      c.env.FAKE_CODEX_ACTIVITY_EFFORT = "xhigh";
+      c.env.FAKE_CODEX_HELPER_EFFORT = configured;
+      c.env.FAKE_CODEX_READ_DELAY = "30"; // the reply ends before the check returns
+      if (configured === "missing") c.env.FAKE_CODEX_NO_READ = "1";
+      const { d } = codex(c);
+      try {
+        const r = await turn(d, "V2_HELPER", sink().sink);
+        if (configured === "ultra") {
+          expect(r.ok).toBe(true);
+          expect(lines(c.env.FAKE_CODEX_RPC_LOG!).some((x) => x.method === "turn/interrupt")).toBe(false);
+        } else expect(r.error).toContain("at xhigh effort instead of ultra");
+      } finally { await d.dispose(); }
+    }
+  });
+
+  test("a helper activity naming another model still stops an Ultra reply", async () => {
+    const c = ctx("codex", {}, { config: { effort: "ultra" } });
+    c.env.FAKE_CODEX_ACTIVITY_EFFORT = "xhigh";
+    c.env.FAKE_CODEX_ACTIVITY_MODEL = "gpt-mini";
+    c.env.FAKE_CODEX_HELPER_EFFORT = "ultra";
+    const { d } = codex(c);
+    try {
+      expect((await turn(d, "V2_HELPER", sink().sink)).error).toContain("on gpt-mini instead of gpt-test");
+    } finally { await d.dispose(); }
+  });
+
   test("a spawn reported at medium as it starts (Codex's default when none is named) doesn't stop a chat on high: the helper got high", async () => {
     const c = ctx("codex", {}, { config: { effort: "high" } });
     c.env.FAKE_CODEX_SPAWN_DONE_EFFORT = "high";

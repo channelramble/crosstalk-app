@@ -348,8 +348,13 @@ test("a copy shows the copied replies as their agent's, and only its own message
   await expect(fixed.locator(".avatar")).toHaveAttribute("aria-label", "Claude Code");
   await expect(page.locator(".msg.agent").filter({ hasText: "Done." }).locator(".vendor")).toHaveText("Codex");
   // A copied message can't be edited or unsent (it was never sent from here); one sent here can.
-  await expect(page.locator(".your-msg").filter({ hasText: "Fix the login bug" })).toHaveCount(0);
-  await expect(page.locator(".your-msg").filter({ hasText: "Add a test" })).toHaveCount(0);
+  for (const text of ["Fix the login bug", "Add a test"]) {
+    const copied = page.locator(".your-msg").filter({ hasText: text });
+    await copied.locator(".bubble").click();
+    await expect(copied.getByRole("button", { name: "Hide from other models" })).toBeVisible();
+    await expect(copied.getByRole("button", { name: /^(Edit|Unsend|Rewind)/ })).toHaveCount(0);
+    await copied.locator(".bubble").click();
+  }
   const mine = page.locator(".your-msg").filter({ hasText: "Now the signup page" });
   await mine.getByText("Now the signup page", { exact: true }).click();
   await expect(mine.getByRole("button", { name: "Edit", exact: true })).toBeVisible();

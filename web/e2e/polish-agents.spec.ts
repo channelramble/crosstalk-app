@@ -124,33 +124,30 @@ test("moving an agent to another account doesn't carry the other account's model
   const headers = { authorization: `Bearer ${token}` };
   const room = await (await request.post(`${hub}/api/rooms`, { headers, data: { name: "Account move", mode: "direct" } })).json();
   const member = await (await request.post(`${hub}/api/rooms/${room.id}/members`, { headers, data: { provider: "claude", handle: "builder", model: "opus" } })).json();
-  const accounts = [
-    { provider: "claude", id: "default", label: "Main", kind: "signin", signedIn: true, account: "you@example.com", plan: "Max", authMethod: null, error: null, checkedAt: Date.now() },
-    { provider: "claude", id: "local", label: "Qwen here", kind: "endpoint", signedIn: true, account: null, plan: "Custom model", authMethod: null, error: null, checkedAt: Date.now(), endpoint: { baseUrl: "http://127.0.0.1:8080", models: ["qwen3-8b"], contextWindow: 16_384, hasKey: false, protocol: "chat" } },
-  ];
-  await page.route("**/api/accounts", (r) => (r.request().method() === "GET" ? r.fulfill({ json: accounts }) : r.continue()));
+  // The switch preview and the switch itself both check the destination with the test hub.
+  const service = await (await request.post(`${hub}/api/accounts/endpoint`, { headers, data: {
+    provider: "claude", label: "Qwen here", baseUrl: "http://127.0.0.1:8099", apiKey: "",
+    models: ["qwen3-8b"], contextWindow: 16384, protocol: "messages",
+  } })).json();
   await page.route("**/api/providers/claude/models**", (r) =>
-    r.fulfill({ json: new URL(r.request().url()).searchParams.get("account") === "local"
-      ? { provider: "claude", accountId: "local", live: true, error: null, models: [{ id: "qwen3-8b", label: "qwen3-8b", description: "On Qwen here", isDefault: true, efforts: [], defaultEffort: null, contextWindow: 16_384 }] }
+    r.fulfill({ json: new URL(r.request().url()).searchParams.get("account") === service.id
+      ? { provider: "claude", accountId: service.id, live: true, error: null, models: [{ id: "qwen3-8b", label: "qwen3-8b", description: "On Qwen here", isDefault: true, efforts: [], defaultEffort: null, contextWindow: 16_384 }] }
       : CLAUDE_MODELS }));
-  const patches: Record<string, unknown>[] = [];
-  await page.route(`**/api/members/${member.id}`, (r) => {
-    if (r.request().method() !== "PATCH") return r.continue();
-    patches.push(r.request().postDataJSON());
-    return r.fulfill({ json: { ...member, ...r.request().postDataJSON() } });
-  });
   try {
     await page.goto(`/#/room/${room.id}`);
     const answers = await openFold(await openGroupAgent(page, "builder"), "Answers with");
-    await answers.getByRole("radiogroup", { name: "Account", exact: true }).locator('[role="radio"][data-value="local"]').click();
-    // Asked once, since it starts the agent fresh.
-    await page.getByRole("dialog", { name: /^Switch to / }).getByRole("button", { name: "Switch account", exact: true }).click();
-    await expect.poll(() => patches.length).toBe(1);
-    // The new account has no Opus: the chat is started on that account's own model instead of one it can't run.
-    expect(patches.at(-1)!.model).not.toBe("opus");
-    expect(patches.at(-1)!.model).not.toBe("claude-opus-5-5");
+    await answers.getByRole("radiogroup", { name: "Account", exact: true }).locator(`[role="radio"][data-value="${service.id}"]`).click();
+    const confirm = page.getByRole("dialog", { name: /^Switch to / });
+    await expect(confirm).toContainText("qwen3-8b");
+    await confirm.getByRole("button", { name: "Switch", exact: true }).click();
+    await expect(confirm).toHaveCount(0);
+    const state = await (await request.get(`${hub}/api/state`, { headers })).json();
+    const updated = state.members.find((m: { id: string }) => m.id === member.id);
+    expect(updated.config.account).toBe(service.id);
+    expect(updated.model).toBe("qwen3-8b");
   } finally {
     await request.delete(`${hub}/api/rooms/${room.id}`, { headers });
+    if (service.id) await request.delete(`${hub}/api/accounts/claude/${service.id}`, { headers });
   }
 });
 
@@ -277,7 +274,7 @@ test("saving one setting in the agent dialog doesn't undo what changed meanwhile
     await pickPermission(await openFold(dialog, "May do"), "edits");
     await expect.poll(() => patches.length).toBe(1);
     // Only what was changed is sent: nothing here can write the helper model back to what it was.
-    expect(patches.at(-1)).toEqual({ permissionMode: "edits" });
+    expect(patches.at(-1)).toEqual({ provider: "claude", permissionMode: "edits" });
   } finally {
     await request.delete(`${hub}/api/rooms/${room.id}`, { headers });
   }

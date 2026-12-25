@@ -26,6 +26,8 @@ import {
 } from "@crosstalk/shared";
 import type { App } from "./app";
 import { HttpError } from "./engine/engine";
+import { pendingTakeover } from "./engine/takeovers";
+import { chatNameFor, shownName } from "./chatName";
 import { claudeForkPoint, claudeProjectsDir, claudeTranscriptPath, copyClaudeTranscript, legacyCopyUnchanged, unchangedCopy, type TranscriptCopy } from "./local-sessions";
 import { moveUploadLinks, type UploadCopies } from "./uploads";
 import { newId } from "./util/ids";
@@ -85,10 +87,11 @@ export function copiedMessages(messages: Message[], agentOf: (m: Message) => { a
   const out: CopiedMessage[] = [];
   for (const m of messages.slice(0, end + 1)) {
     if (!m.text.trim()) continue;
-    if (m.authorKind === "human") out.push({ role: "user", authorName: m.authorName, text: m.text, createdAt: m.createdAt, ...(m.via ? { via: m.via } : {}) });
+    const hidden = m.hiddenAt ? { hidden: true, hiddenAt: m.hiddenAt } : {};
+    if (m.authorKind === "human") out.push({ role: "user", authorName: m.authorName, text: m.text, createdAt: m.createdAt, ...(m.via ? { via: m.via } : {}), ...hidden });
     else if (m.authorKind === "agent" && (m.status === "done" || m.status === "stopped")) {
       const who = m.copy?.kind === "reply" ? { agent: m.copy.agent, provider: m.copy.provider ?? null } : agentOf(m);
-      out.push({ role: "agent", authorName: m.authorName, text: m.text, createdAt: m.createdAt, ...who, ...(m.status === "stopped" ? { stopped: true } : {}) });
+      out.push({ role: "agent", authorName: m.authorName, text: m.text, createdAt: m.createdAt, ...who, ...(m.status === "stopped" ? { stopped: true } : {}), ...hidden });
     }
   }
   return out;
@@ -115,7 +118,9 @@ const middleCut = (t: string, per: number) => (t.length <= per ? t : `${t.slice(
  * messages and the replies, no tool steps), the newest kept within `budget` characters, saying how many earlier
  * messages were left out (`left` more were never brought over).
  */
-export function handoffNote(from: HandoffFrom, cwd: string, messages: CopiedMessage[], budget = HANDOFF_CHARS, left = 0): string {
+export function handoffNote(from: HandoffFrom, cwd: string, copied: CopiedMessage[], budget = HANDOFF_CHARS, left = 0): string {
+  // What the person keeps from other models is in the copy for them, and isn't said here.
+  const messages = copied.filter((m) => !m.hidden);
   // One very long message doesn't crowd out the rest: its start and end are kept.
   const per = Math.max(2_000, Math.floor(budget / 4));
   const blocks: string[] = [];
@@ -208,6 +213,13 @@ function request(body: unknown, folder?: "new"): DuplicateRequest {
   };
 }
 
+/** A default title can also become a folder name. Never put a hidden first prompt in that path, even
+ * when the phone sends the suggested title explicitly. A name the person chose stays theirs. */
+function copyName(app: App, room: Room, requested: string | undefined): string {
+  if (requested && requested !== `${room.name.slice(0, 73)} (copy)`) return requested;
+  return `${chatNameFor(app.store, room).slice(0, 73)} (copy)`;
+}
+
 /** The agent and account a copy goes to must be there to use. */
 function checkReady(app: App, provider: ChatProvider, account: string) {
   const name = PROVIDER_INFO[provider].name;
@@ -253,7 +265,7 @@ export function agentsLabel(app: App, members: Member[]): string {
   return names.length < 2 ? (names[0] ?? "Agents") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-function insert(app: App, roomId: string, m: Pick<Message, "authorKind" | "memberId" | "authorName" | "text" | "status" | "createdAt"> & Partial<Pick<Message, "via" | "copy">>): Message {
+function insert(app: App, roomId: string, m: Pick<Message, "authorKind" | "memberId" | "authorName" | "text" | "status" | "createdAt"> & Partial<Pick<Message, "via" | "copy" | "hiddenAt" | "hiddenFor">>): Message {
   const msg: Message = { id: newId("m"), roomId, mentions: [], turnId: null, updatedAt: m.createdAt, ...m };
   app.store.insertMessage(msg);
   return msg;
@@ -271,13 +283,48 @@ function fill(app: App, room: Room, member: Member, top: { text: string; copy: M
     insert(app, room.id, { authorKind: "system", memberId: null, authorName: "Crosstalk", text: top.text, status: "done", createdAt: Math.min(now, (messages[0]?.createdAt ?? now) - 1), copy: top.copy });
     for (const c of messages) {
       const status = c.stopped ? "stopped" : "done";
-      if (c.role === "user") insert(app, room.id, { authorKind: "human", memberId: null, authorName: c.authorName, text: c.text, status: "done", createdAt: c.createdAt, ...(c.via ? { via: c.via } : {}) });
-      else if (c.provider === member.provider && c.agent === ownAgent) insert(app, room.id, { authorKind: "agent", memberId: member.id, authorName: member.handle, text: c.text, status, createdAt: c.createdAt });
-      else insert(app, room.id, { authorKind: "agent", memberId: null, authorName: c.authorName, text: c.text, status, createdAt: c.createdAt, copy: { kind: "reply", agent: c.agent || "Another agent", provider: c.provider ?? null } });
+      const hidden = c.hidden ? { hiddenAt: c.hiddenAt ?? now, hiddenFor: [] } : {};
+      if (c.role === "user") insert(app, room.id, { authorKind: "human", memberId: null, authorName: c.authorName, text: c.text, status: "done", createdAt: c.createdAt, ...(c.via ? { via: c.via } : {}), ...hidden });
+      else if (c.provider === member.provider && c.agent === ownAgent) insert(app, room.id, { authorKind: "agent", memberId: member.id, authorName: member.handle, text: c.text, status, createdAt: c.createdAt, ...hidden });
+      else insert(app, room.id, { authorKind: "agent", memberId: null, authorName: c.authorName, text: c.text, status, createdAt: c.createdAt, copy: { kind: "reply", agent: c.agent || "Another agent", provider: c.provider ?? null }, ...hidden });
     }
     app.store.setLastSeen(member.id, app.store.maxSeq(room.id), 0);
   })();
   app.store.touchRoom(room.id);
+}
+
+/**
+ * A copy's prewritten handoff may still be waiting for the agent's first turn or be sent again after a rewind.
+ * Rebuild it from the copy's messages when the person hides or shows one. Never include anything said in the
+ * copy itself. For a copy that predates the saved boundary, the first non-copied turn marks its end.
+ */
+export function refreshHandoffs(app: App, room: Room) {
+  const { store } = app;
+  const members = store.listMembers(room.id);
+  const update = (member: Member, session: Record<string, unknown>, save: (s: Record<string, unknown>) => void) => {
+    if (typeof session.handoff !== "string") return;
+    const all = store.messagesAfter(room.id, 0, ALL + 1);
+    const top = all.find((m) => m.copy?.kind === "from")?.copy;
+    // Without the start of a very long copy we cannot safely reconstruct its note. Don't replay a stale one.
+    if (top?.kind !== "from") return save({ ...session, handoff: "" });
+    const first = all.find((m) => m.turnId);
+    const trigger = first?.turnId ? store.getTurn(first.turnId)?.triggerMessageId : null;
+    const before = trigger ? store.messageSeq(trigger) : first?.seq ?? Infinity;
+    const end = typeof session.handoffUpTo === "number" ? session.handoffUpTo : before - 1;
+    const copied = copiedMessages(all.filter((m) => m.seq <= end), authors(app, { room, member, members }));
+    const source = !top.machine && top.chatId ? store.getRoom(top.chatId) : null;
+    const from = {
+      name: shownName(top.chatName ?? "a chat", copied.filter((m) => m.hidden && m.role === "user").map((m) => m.text)),
+      agent: top.agent,
+      machine: top.machine ?? null,
+      cwd: source?.cwd ?? "its folder",
+    };
+    save({ ...session, handoff: handoffNote(from, room.cwd, copied, handoffBudget(app, member.provider, memberAccount(member))) });
+  };
+  for (const m of members) {
+    update(m, store.getMemberSession(m.id), (s) => store.setMemberSession(m.id, s));
+    for (const p of store.parkedSessions(m.id)) update({ ...m, provider: p.provider, config: p.settings.config ?? {} }, p.session, (s) => store.setParkedSession(p.id, s));
+  }
 }
 
 /** The line in the original that links to its copy. */
@@ -357,7 +404,7 @@ export async function duplicateChat(app: App, roomId: string, body: unknown): Pr
     // The same kind of agent keeps what it may do; another starts from its defaults, like any new chat with it.
     ...(req.provider === src.member.provider ? { permissionMode: src.member.permissionMode } : {}),
     ...(req.folder === "same" ? { cwd: src.room.cwd } : {}),
-    name: req.name || `${src.room.name} (copy)`,
+    name: copyName(app, src.room, req.name),
     // A chat kept from other chats' agents (with all it says) stays kept from them in its copy.
     ...(src.room.privateFromAgents ? { privateFromAgents: true } : {}),
   });
@@ -366,11 +413,14 @@ export async function duplicateChat(app: App, roomId: string, body: unknown): Pr
   const copied = copiedMessages(all, authors(app, src)).map((c) => ({ ...c, text: moveUploadLinks(src.room, room, c.text, uploads) }));
   const member = app.chats.member(room.id)!;
   const s = app.store.getMemberSession(src.member.id);
-  const fork = sameAgent ? forkOf(app, src, s, room.cwd, all) : null;
+  // A fork remembers everything: not when another model would get what the person keeps from other models, nor while the
+  // agent hasn't been told yet of what was said before the chat was switched to it.
+  const hides = app.switches.otherModel(src.member, req.model) && app.switches.holdsHidden(src.room, src.member);
+  const fork = sameAgent && !hides && !pendingTakeover(s) ? forkOf(app, src, s, room.cwd, all) : null;
   // Same agent, nothing to fork: the copy knows what the original's agent knows (nothing, after Start fresh), unless the
   // original was about to get the conversation itself.
   const pendingNote = typeof s.handoff === "string" && !Array.isArray(s.handoffWith);
-  const hadSession = !!(s.sessionId || s.threadId || s.forkFrom);
+  const hadSession = !!(s.sessionId || s.threadId || s.forkFrom || s.takeovers);
   const handoff = !fork && copied.length > 0 && (!sameAgent || hadSession || pendingNote);
   fill(app, room, member, { text: `Copied from "${src.room.name}" (${fromAgent})`, copy: { kind: "from", agent: fromAgent, provider: src.member.provider, chatId: src.room.id, chatName: src.room.name } }, copied, toAgent);
   const config: Record<string, unknown> = { ...member.config };
@@ -378,7 +428,7 @@ export async function duplicateChat(app: App, roomId: string, body: unknown): Pr
   if (fork && member.provider === "claude") config.forkNext = true;
   app.store.updateMember(member.id, { config });
   if (fork) app.store.setMemberSession(member.id, fork);
-  else if (handoff) app.store.setMemberSession(member.id, { handoff: handoffNote({ name: src.room.name, agent: fromAgent, machine: null, cwd: src.room.cwd }, room.cwd, copied, handoffBudget(app, req.provider, req.account)) });
+  else if (handoff) app.store.setMemberSession(member.id, { handoffUpTo: app.store.maxSeq(room.id), handoff: handoffNote({ name: chatNameFor(app.store, src.room), agent: fromAgent, machine: null, cwd: src.room.cwd }, room.cwd, copied, handoffBudget(app, req.provider, req.account)) });
   app.bus.emit({ t: "member", member: app.store.getMember(member.id)! });
   const copy = app.store.getRoom(room.id)!;
   noteDuplicated(app, roomId, { agent: toAgent, provider: req.provider, chatId: copy.id, chatName: copy.name });
@@ -399,7 +449,7 @@ async function duplicateGroup(app: App, roomId: string, body: unknown): Promise<
   const all = app.store.messagesAfter(roomId, 0, ALL);
   const end = lastFinished(all);
   const fromAgent = agentsLabel(app, src.members);
-  const name = clean(b.name, 80) || `${src.room.name} (copy)`;
+  const name = copyName(app, src.room, clean(b.name, 80));
   const now = Date.now();
   // The same agents, each with what it runs on and may do, its @name and its role.
   const ids = new Map(src.members.map((m) => [m.id, newId("mb")]));
@@ -433,12 +483,14 @@ async function duplicateGroup(app: App, roomId: string, body: unknown): Promise<
       if (!m.text.trim() || m.authorKind === "system") continue;
       const text = moveUploadLinks(src.room, room, m.text, uploads);
       let put: Message | null = null;
-      if (m.authorKind === "human") put = insert(app, room.id, { authorKind: "human", memberId: null, authorName: m.authorName, text, status: "done", createdAt: m.createdAt, ...(m.via ? { via: m.via } : {}) });
+      // The original's addressees are not interchangeable with these new conversations.
+      const hidden = m.hiddenAt ? { hiddenAt: m.hiddenAt, hiddenFor: [] } : {};
+      if (m.authorKind === "human") put = insert(app, room.id, { authorKind: "human", memberId: null, authorName: m.authorName, text, status: "done", createdAt: m.createdAt, ...(m.via ? { via: m.via } : {}), ...hidden });
       else if (m.status === "done" || m.status === "stopped") {
         const to = m.memberId ? ids.get(m.memberId) : undefined;
         const status = m.status;
-        if (to && !m.copy) put = insert(app, room.id, { authorKind: "agent", memberId: to, authorName: m.authorName, text, status, createdAt: m.createdAt });
-        else put = insert(app, room.id, { authorKind: "agent", memberId: null, authorName: m.authorName, text, status, createdAt: m.createdAt, copy: m.copy?.kind === "reply" ? m.copy : { kind: "reply", agent: authors(app, src)(m).agent, provider: authors(app, src)(m).provider } });
+        if (to && !m.copy) put = insert(app, room.id, { authorKind: "agent", memberId: to, authorName: m.authorName, text, status, createdAt: m.createdAt, ...hidden });
+        else put = insert(app, room.id, { authorKind: "agent", memberId: null, authorName: m.authorName, text, status, createdAt: m.createdAt, copy: m.copy?.kind === "reply" ? m.copy : { kind: "reply", agent: authors(app, src)(m).agent, provider: authors(app, src)(m).provider }, ...hidden });
       }
       if (put) seqs.push([m.seq, app.store.messageSeq(put.id)]);
     }
@@ -453,7 +505,8 @@ async function duplicateGroup(app: App, roomId: string, body: unknown): Promise<
     const s = app.store.getMemberSession(m.id);
     const id = ids.get(m.id)!;
     const seen = app.store.getLastSeen(m.id);
-    const fork = forkOf(app, { room: src.room, member: m }, s, room.cwd, all);
+    // One that hasn't been told yet of what was said before the chat was switched to it reads it all in its note.
+    const fork = pendingTakeover(s) ? null : forkOf(app, { room: src.room, member: m }, s, room.cwd, all);
     // On its next turn it reads in the copy what it would in the original: an agent behind (the lead answered
     // meanwhile) or one that hasn't spoken yet reads the rest then. A Codex fork ends at its last finished reply: what
     // a reply that failed or was stopped after that brought, it reads again.
@@ -464,8 +517,8 @@ async function duplicateGroup(app: App, roomId: string, body: unknown): Promise<
       app.store.setMemberSession(id, fork);
       if (m.provider === "claude") app.store.updateMember(id, { config: { ...members.find((x) => x.id === id)!.config, forkNext: true } });
       forks.push(m.handle);
-    } else if (copied.length && (s.sessionId || s.threadId || s.forkFrom || typeof s.handoff === "string")) {
-      app.store.setMemberSession(id, { handoff: handoffNote({ name: src.room.name, agent: fromAgent, machine: null, cwd: src.room.cwd }, room.cwd, copied, handoffBudget(app, m.provider, memberAccount(m))) });
+    } else if (copied.length && (s.sessionId || s.threadId || s.forkFrom || s.takeovers || typeof s.handoff === "string")) {
+      app.store.setMemberSession(id, { handoffUpTo: app.store.maxSeq(room.id), handoff: handoffNote({ name: chatNameFor(app.store, src.room), agent: fromAgent, machine: null, cwd: src.room.cwd }, room.cwd, copied, handoffBudget(app, m.provider, memberAccount(m))) });
       // The note brings it the whole conversation so far.
       read = app.store.maxSeq(room.id);
       pending = [];
@@ -483,18 +536,19 @@ async function duplicateGroup(app: App, roomId: string, body: unknown): Promise<
 /**
  * What a chat brings along to a copy on another machine (GET /api/chats/:id/export): its newest, within a size. `whole`
  * (the Markdown export, search.ts): a chat at work is fine, and its last messages come too, even yours with no reply yet.
+ * `hidden`: with what's hidden from other models, marked (for the person, or a machine that keeps it hidden).
  */
-export async function exportChat(app: App, roomId: string, whole = false): Promise<ChatExport> {
+export async function exportChat(app: App, roomId: string, { whole = false, hidden = whole }: { whole?: boolean; hidden?: boolean } = {}): Promise<ChatExport> {
   await app.chats.sync(roomId).catch((e) => log.debug(`sync before exporting: ${e}`));
   const src = original(app, roomId, whole);
   const agent = src.room.chat?.group ? agentsLabel(app, src.members) : agentLabel(app, src.member.provider, memberAccount(src.member));
   const said = app.store.messagesAfter(roomId, 0, ALL);
-  const messages = copiedMessages(said, authors(app, src), whole ? said.length - 1 : undefined).map((m) => ({ ...m, text: m.text.slice(0, TEXT_MAX) }));
+  const messages = copiedMessages(said, authors(app, src), whole ? said.length - 1 : undefined).filter((m) => hidden || !m.hidden).map((m) => ({ ...m, text: m.text.slice(0, TEXT_MAX) }));
   let start = messages.length;
   let total = 0;
   while (start > 0 && messages.length - start < IMPORT_MESSAGES && total + messages[start - 1].text.length <= IMPORT_CHARS) total += messages[--start].text.length;
   return {
-    chat: { id: src.room.id, name: src.room.name, provider: src.member.provider as ChatProvider, agent, cwd: src.room.cwd, ...(src.room.privateFromAgents ? { privateFromAgents: true } : {}) },
+    chat: { id: src.room.id, name: hidden ? src.room.name : chatNameFor(app.store, src.room), provider: src.member.provider as ChatProvider, agent, cwd: src.room.cwd, ...(src.room.privateFromAgents ? { privateFromAgents: true } : {}) },
     machine: { id: app.hubId(), name: app.machineName() },
     messages: messages.slice(start),
     ...(start ? { left: start } : {}),
@@ -532,6 +586,7 @@ function exported(v: unknown): ChatExport {
       createdAt: Number.isFinite(at) && at > 0 ? at : Date.now(),
       ...(raw.role === "agent" ? { agent: clean(raw.agent, 60) || "Another agent", provider: isChatProvider(raw.provider) ? raw.provider : null, ...(raw.stopped === true ? { stopped: true } : {}) } : {}),
       ...(via ? { via } : {}),
+      ...(raw.hidden === true ? { hidden: true, ...(typeof raw.hiddenAt === "number" && Number.isSafeInteger(raw.hiddenAt) && raw.hiddenAt > 0 ? { hiddenAt: raw.hiddenAt } : {}) } : {}),
     });
   }
   return {
@@ -550,14 +605,15 @@ export function receiveDuplicate(app: App, body: unknown): Room {
   const req = request(body, "new");
   const from = exported((body as { from?: unknown } | null)?.from);
   checkReady(app, req.provider, req.account);
-  const room = app.chats.create({ provider: req.provider, account: req.account, model: req.model, effort: req.effort, helperModel: req.helperModel, name: req.name || `${from.chat.name} (copy)`, ...(from.chat.privateFromAgents ? { privateFromAgents: true } : {}) });
+  const sourceName = shownName(from.chat.name, from.messages.filter((m) => m.hidden && m.role === "user").map((m) => m.text));
+  const room = app.chats.create({ provider: req.provider, account: req.account, model: req.model, effort: req.effort, helperModel: req.helperModel, name: req.name || `${sourceName} (copy)`, ...(from.chat.privateFromAgents ? { privateFromAgents: true } : {}) });
   const member = app.chats.member(room.id)!;
   const left = from.left ?? 0;
   const top = `Copied from "${from.chat.name}" (${from.chat.agent}) on ${from.machine.name}${left ? `, without its ${left.toLocaleString("en-US")} earliest messages` : ""}`;
   fill(app, room, member, { text: top, copy: { kind: "from", agent: from.chat.agent, provider: from.chat.provider, chatId: from.chat.id || null, chatName: from.chat.name, machine: from.machine.name } }, from.messages, agentLabel(app, req.provider, req.account));
   if (from.messages.length) {
-    const note = handoffNote({ name: from.chat.name, agent: from.chat.agent, machine: from.machine.name, cwd: from.chat.cwd || "its folder" }, room.cwd, from.messages, handoffBudget(app, req.provider, req.account), left);
-    app.store.setMemberSession(member.id, { handoff: note });
+    const note = handoffNote({ name: sourceName, agent: from.chat.agent, machine: from.machine.name, cwd: from.chat.cwd || "its folder" }, room.cwd, from.messages, handoffBudget(app, req.provider, req.account), left);
+    app.store.setMemberSession(member.id, { handoffUpTo: app.store.maxSeq(room.id), handoff: note });
   }
   log.info(`copied "${from.chat.name}" from ${from.machine.name} to "${room.name}" (${from.messages.length} messages)`);
   return app.store.getRoom(room.id)!;

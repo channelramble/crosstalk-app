@@ -24,7 +24,11 @@ async function chat(page: Page, request: APIRequestContext, token: string, opts:
   const snapshot = await (await request.get(`${hub}/api/state`, { headers })).json();
   const member = snapshot.members.find((m: { roomId: string }) => m.roomId === room.id);
   Object.assign(member, opts.member ?? {});
-  if (opts.accounts) snapshot.accounts.push(...opts.accounts);
+  if (opts.accounts) {
+    // Exercise the old account picker on a linked hub that predates in-place switching.
+    snapshot.hub.switches = false;
+    snapshot.accounts.push(...opts.accounts);
+  }
   let socket: WebSocketRoute | null = null;
   await page.routeWebSocket("**/api/ws?**", (ws) => {
     socket = ws;

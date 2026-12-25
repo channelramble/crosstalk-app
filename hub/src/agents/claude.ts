@@ -5,7 +5,7 @@ import { claudeLimitHit } from "./limits";
 import { claudeAuthHit, claudeMarksOrigin } from "./stale-login";
 import { describeToolCall } from "../mcp/describe";
 import { claudeProjectsDir, claudeSessionsInUse, claudeTranscriptPath } from "../local-sessions";
-import { closeSync, fstatSync, mkdirSync, openSync, readSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, fstatSync, mkdirSync, openSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HOME, RUN_DIR } from "../config";
 import { logger } from "../util/log";
@@ -320,7 +320,7 @@ export class ClaudeDriver implements AgentDriver {
     // What the user chose to always allow in this chat ("Always allow `git status` commands"): Claude Code keeps those
     // per process, and this one may be a restart (ended while idle, or after a freeze).
     const kept = (this.ctx.latestSession?.() ?? this.ctx.session).allowRules;
-    const allow = Array.isArray(kept) ? kept.filter((r): r is string => typeof r === "string" && r.length <= 2000) : [];
+    const allow = [...(Array.isArray(kept) ? kept.filter((r): r is string => typeof r === "string" && r.length <= 2000) : []), ...readRules(chat?.readable ?? [])];
     // Crosstalk's own private files (its keys, its database, its sign-ins on other machines, the agents' own sign-ins)
     // are nothing a chat's work needs: reading and editing them is refused, whatever the chat may do. It can't make
     // them unreachable (a command the person approves, or a chat with full access, runs as the person), but a chat that
@@ -1744,6 +1744,23 @@ export function helperDetails(path: string, windowOf?: (model: string) => number
   // The window Claude Code gives that model (from its model list): models differ (Sonnet 4.6 has 200k, Opus 5.5 1M).
   const contextWindow = (model && windowOf?.(model)) || null;
   return { model, effort, contextTokens: tokens, contextWindow };
+}
+
+/** Claude Code rules that let it read these folders (whole) and files without asking, by the names they go by. */
+export function readRules(paths: string[]): string[] {
+  const out = new Set<string>();
+  for (const path of paths) {
+    let real = path;
+    let folder = !/\.md$/i.test(path);
+    try {
+      real = realpathSync(path);
+      folder = statSync(real).isDirectory();
+    } catch {
+      // not there (yet): by its name
+    }
+    for (const p of [path, real]) out.add(`Read(/${p.replace(/\\/g, "/").replace(/\/+$/, "")}${folder ? "/**" : ""})`);
+  }
+  return [...out];
 }
 
 /**

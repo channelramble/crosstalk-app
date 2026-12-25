@@ -1,13 +1,15 @@
 import { Database } from "bun:sqlite";
 import { resolve as resolvePath } from "node:path";
-import { PROVIDER_INFO } from "@crosstalk/shared";
+import { PROVIDER_INFO, memberAccount } from "@crosstalk/shared";
 import type {
   Activity,
+  ActivityKind,
   Approval,
   ChatOrigin,
   Device,
   Member,
   Message,
+  MessageCopy,
   Room,
   Turn,
   UsageSnapshot,
@@ -218,6 +220,7 @@ const toMember = (r: any): Member => ({
   model: r.model,
   role: r.role,
   permissionMode: r.permission_mode,
+  ...(r.auto_accept_commands && r.provider === "codex" && r.permission_mode === "full" ? { autoAcceptCommands: true } : {}),
   status: r.status,
   statusDetail: r.status_detail,
   config: j(r.config, {}),
@@ -242,6 +245,7 @@ const toMessage = (r: any): Message => ({
   updatedAt: r.updated_at,
   via: r.via ? j(r.via, null) : null,
   ...(r.copy ? { copy: j(r.copy, null) } : {}),
+  ...(r.hidden_at ? { hiddenAt: r.hidden_at, ...(r.hidden_for ? { hiddenFor: j<string[]>(r.hidden_for, []) } : {}) } : {}),
   ...(typeof r.seq === "number" ? { seq: r.seq } : {}),
 });
 
@@ -309,6 +313,37 @@ const toDevice = (r: any): Device => ({
   hubId: r.hub_id ?? null,
 });
 
+/** An agent's own conversation, put away while another agent (or account) answers in its chat (switchAgent.ts). */
+export interface ParkedSession {
+  id: number;
+  memberId: string;
+  provider: Provider;
+  account: string;
+  /** The member's session as it was (members.session): what its driver resumes. */
+  session: Record<string, unknown>;
+  /** The chat's messages up to this one (Message.seq) are in that conversation. */
+  seenSeq: number;
+  /**
+   * What it last ran with: its model (`ran`: the one that answered, by name) and settings, about how much its conversation
+   * held (`context`, tokens), and which of the agent's own apps it came from (ChatInfo.origin).
+   */
+  settings: { model?: string | null; ran?: string | null; config?: Record<string, unknown>; context?: number | null; origin?: ChatOrigin };
+  parkedAt: number;
+}
+
+/** A step as another agent is told of it: its title, and its detail's start and end. */
+export interface StepExcerpt {
+  id: string;
+  kind: ActivityKind;
+  title: string;
+  status: Activity["status"];
+  at: number;
+  /** The whole detail's length. */
+  length: number;
+  head: string;
+  tail: string;
+}
+
 export class Store {
   readonly db: Database;
 
@@ -339,6 +374,7 @@ export class Store {
     if (!memberCols.includes("pending_seen")) this.db.exec("ALTER TABLE members ADD COLUMN pending_seen TEXT NOT NULL DEFAULT '[]'");
     // The usage limit an agent waits for (Member.wait), so its chats say when it comes back in the reader's own clock.
     if (!memberCols.includes("wait")) this.db.exec("ALTER TABLE members ADD COLUMN wait TEXT");
+    if (!memberCols.includes("auto_accept_commands")) this.db.exec("ALTER TABLE members ADD COLUMN auto_accept_commands INTEGER NOT NULL DEFAULT 0");
     // Settings that wait for an agent's reply or helpers to finish (Member.held): only while its process runs.
     if (!memberCols.includes("held")) this.db.exec("ALTER TABLE members ADD COLUMN held TEXT");
     // Questions an agent asks you, and your answers (JSON).
@@ -374,6 +410,9 @@ export class Store {
     if (!messageCols.includes("via")) this.db.exec("ALTER TABLE messages ADD COLUMN via TEXT");
     // A duplicated chat's lines and copied replies (where they link to, who wrote them; JSON).
     if (!messageCols.includes("copy")) this.db.exec("ALTER TABLE messages ADD COLUMN copy TEXT");
+    // Since when the person keeps it from the chat's other models (Message.hiddenAt); null: they may read it.
+    if (!messageCols.includes("hidden_at")) this.db.exec("ALTER TABLE messages ADD COLUMN hidden_at INTEGER");
+    if (!messageCols.includes("hidden_for")) this.db.exec("ALTER TABLE messages ADD COLUMN hidden_for TEXT");
     const roomCols = (this.db.query("PRAGMA table_info(rooms)").all() as { name: string }[]).map((c) => c.name);
     if (!roomCols.includes("private_agents")) this.db.exec("ALTER TABLE rooms ADD COLUMN private_agents INTEGER NOT NULL DEFAULT 0");
     // When an agent's reply last ended in each room, and up to when the user has read it (on any device).
@@ -391,6 +430,19 @@ export class Store {
     // rooms from before them, with all their messages, agents and sessions), so it lists and opens like any chat.
     if (!roomCols.includes("group_chat")) this.db.exec("ALTER TABLE rooms ADD COLUMN group_chat INTEGER NOT NULL DEFAULT 0");
     this.foldRooms();
+    // Conversations put away when a chat was switched to another agent or account (switchAgent.ts): each takes up its own
+    // again when the chat is switched back. seen_seq: the chat's messages that conversation holds.
+    this.db.exec(`CREATE TABLE IF NOT EXISTS parked_sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      provider TEXT NOT NULL,
+      account TEXT NOT NULL,
+      session TEXT NOT NULL,
+      seen_seq INTEGER NOT NULL,
+      settings TEXT NOT NULL DEFAULT '{}',
+      parked_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS parked_sessions_member ON parked_sessions(member_id)`);
     // Messages between chats: what arrived here (to deduplicate and to tell which turn read it), and what agents here
     // sent (for their limits and for waiting on replies).
     this.db.exec(`CREATE TABLE IF NOT EXISTS xchat_in (
@@ -483,6 +535,13 @@ export class Store {
   }
   setChatLocalId(roomId: string, localId: string) {
     this.db.query("UPDATE chats SET local_id = ? WHERE room_id = ?").run(localId, roomId);
+  }
+  /**
+   * The chat answers with another kind of agent now, in that agent's own conversation (`localId`; null: none that the
+   * agent's own apps on this machine know). `origin`: where that conversation started.
+   */
+  setChatAgent(roomId: string, provider: Provider, localId: string | null, origin: ChatOrigin) {
+    this.db.query("UPDATE chats SET provider = ?, local_id = ?, origin = ? WHERE room_id = ?").run(provider, localId, origin, roomId);
   }
   /** Chat room id for each local conversation (Claude session / Codex thread) a chat continues, for one agent. */
   chatsByLocalId(provider: Provider): Map<string, string> {
@@ -607,9 +666,11 @@ export class Store {
     const cur = this.getMember(id);
     if (!cur) return null;
     const n: Member = { ...cur, ...patch, id };
+    // A permission, never part of config or a parked session. A copy starts with it off.
+    if (n.provider !== "codex" || n.permissionMode !== "full" || memberAccount(cur) !== memberAccount(n)) delete n.autoAcceptCommands;
     this.db
       .query(
-        `UPDATE members SET handle=$handle, model=$model, role=$role, permission_mode=$pm, status=$status,
+        `UPDATE members SET handle=$handle, model=$model, role=$role, permission_mode=$pm, auto_accept_commands=$accept, status=$status,
          status_detail=$sd, wait=$wait, held=$held, config=$config, position=$position WHERE id=$id`,
       )
       .run({
@@ -618,6 +679,7 @@ export class Store {
         model: n.model,
         role: n.role,
         pm: n.permissionMode,
+        accept: n.autoAcceptCommands === true ? 1 : 0,
         status: n.status,
         sd: n.statusDetail,
         wait: n.wait ? JSON.stringify(n.wait) : null,
@@ -627,7 +689,19 @@ export class Store {
       });
     return n;
   }
+  /** Which kind of agent a member is: only a switch changes it (switchAgent.ts), never a member's own settings. */
+  setMemberProvider(id: string, provider: Provider) {
+    this.db.query("UPDATE members SET provider = ?, auto_accept_commands = CASE WHEN provider = ? THEN auto_accept_commands ELSE 0 END WHERE id = ?").run(provider, provider, id);
+  }
+  /** The person started this member's conversation afresh after the message at this place: what came before isn't its to know. */
+  freshFrom(memberId: string): number {
+    return Number(this.kvGet(`freshFrom:${memberId}`)) || 0;
+  }
+  setFreshFrom(memberId: string, seq: number) {
+    this.kvSet(`freshFrom:${memberId}`, String(seq));
+  }
   deleteMember(id: string) {
+    this.kvDelete(`freshFrom:${id}`);
     this.db.query("DELETE FROM members WHERE id = ?").run(id);
   }
   getMemberSession<T = Record<string, unknown>>(id: string): T {
@@ -651,12 +725,35 @@ export class Store {
     this.db.query("UPDATE members SET held = NULL WHERE held IS NOT NULL").run();
   }
 
+  // ---------- conversations put away by a switch (switchAgent.ts) ----------
+  parkSession(p: Omit<ParkedSession, "id">): number {
+    const r = this.db
+      .query("INSERT INTO parked_sessions (member_id, provider, account, session, seen_seq, settings, parked_at) VALUES (?,?,?,?,?,?,?)")
+      .run(p.memberId, p.provider, p.account, JSON.stringify(p.session), p.seenSeq, JSON.stringify(p.settings), p.parkedAt);
+    return Number(r.lastInsertRowid);
+  }
+  /** The conversations put away for one member, newest first; without one, everybody's. */
+  parkedSessions(memberId?: string): ParkedSession[] {
+    const rows = memberId ? this.db.query("SELECT * FROM parked_sessions WHERE member_id = ? ORDER BY id DESC").all(memberId) : this.db.query("SELECT * FROM parked_sessions ORDER BY id DESC").all();
+    return (rows as any[]).map((r) => ({ id: r.id, memberId: r.member_id, provider: r.provider, account: r.account, session: j(r.session, {}), seenSeq: r.seen_seq, settings: j(r.settings, {}), parkedAt: r.parked_at }));
+  }
+  unparkSession(id: number) {
+    this.db.query("DELETE FROM parked_sessions WHERE id = ?").run(id);
+  }
+  setParkedSession(id: number, session: Record<string, unknown>) {
+    this.db.query("UPDATE parked_sessions SET session = ? WHERE id = ?").run(JSON.stringify(session), id);
+  }
+  /** Drops those that hold the message at `fromSeq` or a later one (it was taken back); with 0, all of them. */
+  dropParkedSessions(memberId: string, fromSeq = 0) {
+    this.db.query("DELETE FROM parked_sessions WHERE member_id = ? AND seen_seq >= ?").run(memberId, fromSeq);
+  }
+
   // ---------- messages ----------
   insertMessage(m: Message): number {
     const res = this.db
       .query(
-        `INSERT INTO messages (id,room_id,author_kind,member_id,author_name,text,mentions,turn_id,status,created_at,updated_at,via,copy)
-         VALUES ($id,$roomId,$ak,$memberId,$an,$text,$mentions,$turnId,$status,$createdAt,$updatedAt,$via,$copy)`,
+        `INSERT INTO messages (id,room_id,author_kind,member_id,author_name,text,mentions,turn_id,status,created_at,updated_at,via,copy,hidden_at,hidden_for)
+         VALUES ($id,$roomId,$ak,$memberId,$an,$text,$mentions,$turnId,$status,$createdAt,$updatedAt,$via,$copy,$hidden,$hiddenFor)`,
       )
       .run({
         id: m.id,
@@ -672,6 +769,8 @@ export class Store {
         updatedAt: m.updatedAt,
         via: m.via ? JSON.stringify(m.via) : null,
         copy: m.copy ? JSON.stringify(m.copy) : null,
+        hidden: m.hiddenAt ?? null,
+        hiddenFor: m.hiddenAt && m.hiddenFor ? JSON.stringify(m.hiddenFor) : null,
       });
     return Number(res.lastInsertRowid);
   }
@@ -687,6 +786,52 @@ export class Store {
   getMessage(id: string): Message | null {
     const r = this.db.query("SELECT * FROM messages WHERE id = ?").get(id);
     return r ? toMessage(r) : null;
+  }
+  /** A member's replies up to `upTo` that carry no name of their own were `copy`'s agent's (the chat was switched to another). Returns how many. */
+  nameReplies(roomId: string, memberId: string, upTo: number, copy: MessageCopy): number {
+    return this.db.query("UPDATE messages SET copy = ?, updated_at = ? WHERE room_id = ? AND member_id = ? AND author_kind = 'agent' AND copy IS NULL AND seq <= ?").run(JSON.stringify(copy), Date.now(), roomId, memberId, upTo).changes;
+  }
+  /** Keeps these messages from the chat's other models since `at`, or (null) shows them again. `saidTo`: Message.hiddenFor of each. */
+  hideMessages(ids: string[], at: number | null, saidTo: (id: string) => string[] | null = () => null) {
+    const now = Date.now();
+    this.db.transaction(() => {
+      for (const id of ids) {
+        const to = at === null ? null : saidTo(id);
+        this.db.query("UPDATE messages SET hidden_at = $at, hidden_for = $to, updated_at = $now WHERE id = $id").run({ at, to: to ? JSON.stringify(to) : null, now, id });
+      }
+    })();
+  }
+  /** What a chat keeps from its other models, in order. */
+  hiddenMessages(roomId: string): (Message & { seq: number })[] {
+    return this.db.query("SELECT * FROM messages WHERE room_id = ? AND hidden_at IS NOT NULL ORDER BY seq").all(roomId).map((r: any) => ({ ...toMessage(r), seq: r.seq }));
+  }
+  /** Imported chat titles can summarize the first prompt, even far back in the chat. */
+  firstPromptHidden(roomId: string): boolean {
+    const first = this.db.query("SELECT hidden_at FROM messages WHERE room_id = ? AND author_kind = 'human' ORDER BY seq LIMIT 1").get(roomId) as { hidden_at: number | null } | null;
+    return !!first?.hidden_at;
+  }
+  /** For "hide with its answers": include answers still being written and don't truncate the start of a long chat.
+   * No message text is needed to follow the links. */
+  afterForHide(roomId: string, seq: number) {
+    return this.db
+      .query(`SELECT m.id, m.author_kind, m.member_id, m.mentions, m.turn_id, m.hidden_at, t.chain_id
+              FROM messages m LEFT JOIN turns t ON t.id = m.turn_id
+              WHERE m.room_id = ? AND m.seq > ? AND m.author_kind != 'system' ORDER BY m.seq`)
+      .all(roomId, seq)
+      .map((r: any) => ({
+        id: r.id as string,
+        roomId,
+        authorKind: r.author_kind as Message["authorKind"],
+        memberId: r.member_id as string | null,
+        mentions: j<string[]>(r.mentions, []),
+        turnId: r.turn_id as string | null,
+        chainId: r.chain_id as string | null,
+        hiddenAt: r.hidden_at as number | null,
+      }));
+  }
+  /** The replies a turn wrote (several when a message came in while it worked), in order. */
+  repliesOf(turnId: string): (Message & { seq: number })[] {
+    return this.db.query("SELECT * FROM messages WHERE turn_id = ? AND author_kind = 'agent' ORDER BY seq").all(turnId).map((r: any) => ({ ...toMessage(r), seq: r.seq }));
   }
   /** Removes a room's messages from `fromSeq` on (a rewind); returns their ids. */
   deleteMessagesFrom(roomId: string, fromSeq: number): string[] {
@@ -740,6 +885,14 @@ export class Store {
       .query("SELECT * FROM (SELECT * FROM messages WHERE room_id = ? AND seq > ? AND status != 'streaming' ORDER BY seq DESC LIMIT ?) ORDER BY seq ASC")
       .all(roomId, afterSeq, limit)
       .map((r: any) => ({ ...toMessage(r), seq: r.seq }));
+  }
+  /** Whether anybody said anything after `afterSeq` (Crosstalk's own lines aside). */
+  saidAfter(roomId: string, afterSeq: number): boolean {
+    return !!this.db.query("SELECT 1 FROM messages WHERE room_id = ? AND seq > ? AND author_kind != 'system' LIMIT 1").get(roomId, afterSeq);
+  }
+  /** How many messages there are up to this one (Crosstalk's own lines aside). */
+  saidUpTo(roomId: string, seq: number): number {
+    return (this.db.query("SELECT COUNT(*) AS n FROM messages WHERE room_id = ? AND seq <= ? AND author_kind != 'system'").get(roomId, seq) as { n: number }).n;
   }
   countMessagesAfter(roomId: string, afterSeq: number): number {
     const r = this.db.query("SELECT COUNT(*) AS n FROM messages WHERE room_id = ? AND seq > ? AND status != 'streaming'").get(roomId, afterSeq) as { n: number };
@@ -849,6 +1002,17 @@ export class Store {
    * before it started (its message went into the running reply, Take back removed it) never ran: it's left
    * out, though it was made after the reply that was running.
    */
+  /** About how many tokens a member's conversation held at its last reply that said (only replies by the kind of agent it is now), or null. */
+  contextHeld(memberId: string): number | null {
+    const r = this.db
+      .query(
+        `SELECT json_extract(usage, '$.contextTokens') AS n FROM turns
+         WHERE member_id = $id AND usage IS NOT NULL AND provider = (SELECT provider FROM members WHERE id = $id) AND started_at IS NOT NULL
+         ORDER BY started_at DESC, rowid DESC LIMIT 20`,
+      )
+      .all({ id: memberId }) as { n: number | null }[];
+    return r.find((x) => typeof x.n === "number" && x.n > 0)?.n ?? null;
+  }
   lastEndedTurn(memberId: string): Turn | null {
     const r = this.db
       .query("SELECT * FROM turns WHERE member_id = ? AND status IN ('done','error','stopped') AND started_at IS NOT NULL ORDER BY started_at DESC, rowid DESC LIMIT 1")
@@ -906,6 +1070,27 @@ export class Store {
       .map(toActivity);
   }
 
+  /** A turn's steps with only the start and end of their details (`head` and `tail` characters), for telling another agent of them. */
+  turnSteps(turnId: string, head = 0, tail = 0): StepExcerpt[] {
+    return this.db
+      .query(
+        `SELECT id, kind, title, status, created_at AS at, length(detail) AS length, substr(detail, 1, $head) AS head,
+           CASE WHEN $tail > 0 AND length(detail) > $head THEN substr(detail, -MIN($tail, length(detail) - $head)) ELSE '' END AS tail
+         FROM activities WHERE turn_id = $turn ORDER BY created_at, rowid`,
+      )
+      .all({ turn: turnId, head, tail }) as StepExcerpt[];
+  }
+  /** One step's detail, the same way. */
+  stepExcerpt(id: string, head: number, tail: number): { head: string; tail: string; length: number } | null {
+    return this.db
+      .query(
+        `SELECT length(detail) AS length, substr(detail, 1, $head) AS head,
+           CASE WHEN $tail > 0 AND length(detail) > $head THEN substr(detail, -MIN($tail, length(detail) - $head)) ELSE '' END AS tail
+         FROM activities WHERE id = $id`,
+      )
+      .get({ id, head, tail }) as { head: string; tail: string; length: number } | null;
+  }
+
   // ---------- approvals ----------
   insertApproval(a: Approval) {
     this.db
@@ -937,6 +1122,10 @@ export class Store {
       .all(roomId, limit)
       .reverse()
       .map(toApproval);
+  }
+  /** What an agent asked the user in a room, and what they said no to, oldest first: decisions another agent has to know. */
+  decisionsIn(roomId: string): Approval[] {
+    return this.db.query("SELECT * FROM approvals WHERE room_id = ? AND (kind = 'question' OR status = 'denied') ORDER BY created_at").all(roomId).map(toApproval);
   }
   /**
    * A restart: what the agents were waiting for goes, except questions they didn't wait for (Approval.delivery

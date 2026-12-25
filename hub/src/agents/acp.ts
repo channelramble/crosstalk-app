@@ -110,7 +110,11 @@ export class AcpDriver implements AgentDriver {
     return { ok: false, error: msg, ...(limit ? { limit } : {}), ...(auth ? { auth } : {}) };
   }
 
-  private async ensure(sink: TurnSink, turn: { rpc: StdioRpc | null }) {
+  /** The saved session was gone and a new one was started, which hasn't been told anything yet. */
+  private startedOver = false;
+
+  /** `retells`: the reply that's starting can tell a new session the chat so far (TurnInput.forNew). */
+  private async ensure(sink: TurnSink, turn: { rpc: StdioRpc | null }, retells: boolean) {
     if (this.rpc?.alive && this.openOn === this.rpc) return;
     const { room } = this.ctx;
     sink.status(`Starting ${this.opts.name}`, "thinking");
@@ -161,7 +165,16 @@ export class AcpDriver implements AgentDriver {
     if (sink.signal.aborted) return;
     this.sessionId = res.sessionId;
     sink.saveSession({ acpSessionId: this.sessionId });
-    if (lost) sink.activity({ kind: "notice", title: `${this.opts.name} no longer remembers this chat's earlier messages`, detail: `${this.opts.name} couldn't find it (the chat's folder changed, or its files were deleted), so this reply starts a new one. The messages above are all still here, but it doesn't remember them: tell it anything it needs to know.`, status: "done" });
+    if (lost) {
+      this.startedOver = true;
+      sink.activity({
+        kind: "notice",
+        ...(retells
+          ? { title: `${this.opts.name} couldn't find its earlier conversation`, detail: "The chat's folder changed, or its files were deleted. So this reply starts a new one, and it's told what was said and done in this chat so far." }
+          : { title: `${this.opts.name} no longer remembers this chat's earlier messages`, detail: `${this.opts.name} couldn't find it (the chat's folder changed, or its files were deleted), so this reply starts a new one. The messages above are all still here, but it doesn't remember them: tell it anything it needs to know.` }),
+        status: "done",
+      });
+    }
     await this.sessionOpened(rpc, res, sink, true);
     this.openOn = rpc;
   }
@@ -229,7 +242,7 @@ export class AcpDriver implements AgentDriver {
     this.replyText = "";
     this.promptStart = 0;
     try {
-      await this.ensure(sink, turn);
+      await this.ensure(sink, turn, !!input.forNew);
     } catch (e) {
       settle();
       return await this.startFailed(e);
@@ -239,7 +252,9 @@ export class AcpDriver implements AgentDriver {
       return { ok: false, error: "stopped" };
     }
     turn.rpc = this.rpc;
-    let text = input.systemNote ? `${input.systemNote}\n\n---\n\n${input.prompt}` : input.prompt;
+    const told = this.startedOver && input.forNew ? input.forNew() : input.systemNote;
+    this.startedOver = false;
+    let text = told ? `${told}\n\n---\n\n${input.prompt}` : input.prompt;
     const onAbort = () => void this.interrupt();
     sink.signal.addEventListener("abort", onAbort, { once: true });
     sink.status("Thinking", "thinking");

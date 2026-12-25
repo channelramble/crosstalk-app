@@ -386,7 +386,7 @@ test("a reply stopped by the weekly limit of one family of models says so, and C
   await page.setViewportSize({ width: 390, height: 844 });
   const s = await scenario(page, request, token);
   // What the hub writes for Claude Code's weekly Fable limit (shared/protocol.ts limitGaveUpWords).
-  const words = `Claude Code's weekly Fable limit is used up. It comes back at Tue 8:00 AM. ${OTHER_MODELS_WORK}`;
+  const words = `Claude Code's weekly Fable limit is used up. It comes back at Thu 3:30 PM. ${OTHER_MODELS_WORK}`;
   Object.assign(s.member, { status: "error", statusDetail: words });
   const ask = s.message("human", "Rename the chat in settings");
   const failed = s.message("agent", `⚠️ ${words}`, "fable", "error");

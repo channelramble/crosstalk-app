@@ -25,6 +25,9 @@ export function ChatCostLine({ room, member }: { room: Room; member: Member }) {
   // New figures from the hub (after a reply): this chat's may have changed.
   const figures = useStore((s) => s.spend);
   const agents = useStore(useShallow(selectRoomMembers(roomId)));
+  // Switched from one agent or account to another (Message.copy): each part is said the way its own account is billed.
+  const switched = useStore((s) => !group && !!s.roomData[roomId]?.messages.some((m) => m.copy?.kind === "reply" && m.memberId === member.id));
+  const split = group || switched;
   const [cost, setCost] = useState<ChatSpend | null>(null);
   useEffect(() => {
     let current = true;
@@ -41,15 +44,15 @@ export function ChatCostLine({ room, member }: { room: Room; member: Member }) {
   // Whether the account is a plan sign-in — or a service charging one flat fee for the month, whose replies have no
   // price of their own — comes from its figures: the line waits for them, so a plan chat's figure is never shown as if
   // it were a bill.
-  const line = !figures ? null : group ? groupSpendLine(cost, member, agents, figures) : chatSpendLine(cost, plan, !!account?.flat);
+  const line = !figures ? null : split ? groupSpendLine(cost, member, agents, figures) : chatSpendLine(cost, plan, !!account?.flat);
   // In a group chat, what is no agent's part (asks to agents outside it, accounts its agents used before) has a line of its
   // own under it: no agent's line covers it. This popup's own agent counts as in the chat even before the store lists it,
   // so its part is never said twice.
   const everyone = agents.some((m) => m.id === member.id) ? agents : [...agents, member];
-  const rest = figures && group ? groupRestLine(cost, everyone, figures) : null;
+  const rest = figures && split ? groupRestLine(cost, everyone, figures) : null;
   if (!line && !rest) return null;
   // What the line's figure leaves out: of this agent's part of a group chat when the hub says it, else of the whole chat.
-  const unpriced = unpricedLine(lineFigures(cost, member, group)?.unpriced ?? 0);
+  const unpriced = unpricedLine(lineFigures(cost, member, split)?.unpriced ?? 0);
   const restUnpriced = rest ? unpricedLine(groupRestFigures(cost, everyone)?.unpriced ?? 0) : null;
   return (
     <>

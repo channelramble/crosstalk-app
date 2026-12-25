@@ -1,0 +1,208 @@
+// Switch agent, as plain functions (views/SwitchDialog.tsx draws them): who else can go on in a chat, how much of their
+// limits is used, what the one that goes on is told of the chat, and which model it starts on. The switch itself is the
+// hub's (hub/src/switchAgent.ts).
+
+import { DEFAULT_ACCOUNT, PROVIDER_INFO, SERVICE_AGENTS, isServiceOnlyAgent, limitModelScope, limitResetTime, limitWarnAt, type AccountSpend, type AgentAccount, type AgentDefaults, type LimitWait, type Member, type ModelOption, type Provider, type ServiceAgent, type SwitchPlan, type Unfinished, type UsageWindow } from "@crosstalk/shared";
+import { accountKey, memberAccount } from "./accounts";
+import { ApiError } from "./api";
+import { serviceWhere, serviceWhereWords, type ServiceWhere } from "./chatIdentity";
+import { groupAgentOptions } from "./groupChat";
+import { listedModel } from "./models";
+import { usedOfLimit } from "./spend";
+
+/** One that can answer in a chat: an agent on one of its accounts, or an AI service with the agent that runs it. */
+export interface SwitchTo {
+  /** The agent and the account: "codex:default". */
+  id: string;
+  provider: ServiceAgent;
+  account: string;
+  /** Its row's name: "Codex", "Claude Code · Work", or a service's own. */
+  title: string;
+  /** What a sentence calls it, as the chat's own line about the switch does: "Claude Code (Work)". */
+  name: string;
+  /** The line under its name: whose plan, an API key, or a service's model and where it runs. */
+  help: string;
+  /** Null for an agent's own accounts (its avatar); where a service of yours runs (its own avatar). */
+  where: ServiceWhere | null;
+  /** The model a service starts on (its first); null for an agent's own accounts. */
+  model: string | null;
+  /** Who gets the chat along with it: "OpenAI", or the address a service answers at. Null for a model on this machine. */
+  goesTo: string | null;
+  /** Why it can't go on here now, in a few words; null when it can. */
+  why: string | null;
+  /** It has nothing left to answer with: until when, or its spending limit. It can still be picked: figures can be old. */
+  out: string | null;
+  /** The limit nearest full, to show how much is left there. */
+  limit: UsageWindow | null;
+}
+
+export interface SwitchInput {
+  accounts: readonly AgentAccount[];
+  providers: Partial<Record<Provider, { installed?: boolean; signedIn?: boolean | null } | undefined>>;
+  /** What each account has used, by accountKey. */
+  usage?: Readonly<Record<string, { windows?: readonly UsageWindow[] } | undefined>>;
+  /** What each account has cost, with the limits set on it. */
+  spend?: readonly AccountSpend[] | null;
+  /** Every chat's agents: one that waits for a limit says its account is out of messages. */
+  members?: readonly Pick<Member, "wait">[];
+  /** A group chat takes Claude Code and Codex only. */
+  group?: boolean;
+  /** This machine's name, with more than one linked. */
+  machine?: string | null;
+  now?: number;
+}
+
+/** A limit on everything the account answers: not on one family of models ("Weekly (Fable)"), nor on money ("Extra usage"). */
+const forAll = (label: string | null | undefined) => !limitModelScope(label) && limitWarnAt(label ?? "").length > 0;
+
+/**
+ * Until when an account is out of messages: the time its last used-up limit resets, null when nothing says when, and
+ * undefined while it can answer. `waits`: replies that wait for a limit on this account right now.
+ */
+export function outUntil(windows: readonly UsageWindow[] | undefined, waits: readonly Pick<LimitWait, "kind" | "label" | "resetsAt">[], now = Date.now()): number | null | undefined {
+  const until = [
+    ...(windows ?? []).filter((w) => (w.usedPercent ?? 0) >= 100 && forAll(w.label)).map((w) => w.resetsAt),
+    ...waits.filter((w) => w.kind === "usage" && !limitModelScope(w.label)).map((w) => w.resetsAt),
+    // One that has reset since is over.
+  ].filter((at) => at === null || at > now);
+  if (!until.length) return undefined;
+  const known = until.filter((at): at is number => at !== null);
+  return known.length ? Math.max(...known) : null;
+}
+
+/** The limit nearest full of those that are for every model; null when none is reported. */
+export function fullestLimit(windows: readonly UsageWindow[] | undefined, now = Date.now()): UsageWindow | null {
+  const shown = (windows ?? []).filter((w) => w.usedPercent !== null && forAll(w.label) && (!w.resetsAt || w.resetsAt > now));
+  return shown.length ? shown.reduce((a, b) => (b.usedPercent! > a.usedPercent! ? b : a)) : null;
+}
+
+/**
+ * A limit on just the model picked, used up ("Fable's weekly limit there is used up until Thu 3:30 PM."): the account's
+ * other models still answer. Null when there's none.
+ */
+export function modelOut(windows: readonly UsageWindow[] | undefined, model: string, now = Date.now()): string | null {
+  for (const w of windows ?? []) {
+    const scope = limitModelScope(w.label);
+    if (!scope || (w.usedPercent ?? 0) < 100 || (w.resetsAt && w.resetsAt <= now) || !model.toLowerCase().includes(scope.toLowerCase())) continue;
+    const span = w.label.replace(/\s*\([^)]*\)\s*$/, "").trim().toLowerCase();
+    return `${scope}'s ${span ? `${span} ` : ""}limit there is used up${w.resetsAt ? ` until ${limitResetTime(w.resetsAt, now)}` : ""}. Its other models still answer.`;
+  }
+  return null;
+}
+
+/** Everyone that can be in a chat on this machine, the agents' own accounts first, then your AI services (this machine's first). */
+export function switchRows(input: SwitchInput): SwitchTo[] {
+  const { accounts, machine, now = Date.now() } = input;
+  const find = (provider: Provider, id: string) => accounts.find((a) => a.provider === provider && a.id === id);
+  const rows = groupAgentOptions({ accounts, providers: input.providers, machine }).options.map((o) => ({ provider: o.provider as ServiceAgent, account: o.account, title: o.title, help: o.help, where: o.where, model: o.model, why: o.why }));
+  // Services that only Crosstalk's own agent or OpenCode run: they answer in a chat of one agent.
+  if (!input.group)
+    for (const a of accounts) {
+      if (!isServiceOnlyAgent(a.provider) || a.kind !== "endpoint" || !a.endpoint || (a.provider !== "builtin" && input.providers[a.provider]?.installed === false)) continue;
+      const model = a.endpoint.models[0] ?? null;
+      rows.push({ provider: a.provider, account: a.id, title: a.label, help: [model ?? "No model yet", serviceWhereWords(a, machine), `with ${PROVIDER_INFO[a.provider].name}`].join(" · "), where: serviceWhere(a), model, why: !model ? "No model yet" : a.signedIn === false ? "Not answering" : null });
+    }
+  const own = rows.filter((r) => !r.where);
+  const services = rows.filter((r) => r.where).sort((x, y) => Number(x.where === "web") - Number(y.where === "web") || x.title.localeCompare(y.title) || SERVICE_AGENTS.indexOf(x.provider) - SERVICE_AGENTS.indexOf(y.provider));
+  return [...own, ...services].map((r) => {
+    const a = find(r.provider, r.account);
+    const kind = PROVIDER_INFO[r.provider].name;
+    const key = accountKey(r.provider, r.account);
+    const windows = input.usage?.[key]?.windows;
+    const waits = (input.members ?? []).flatMap((m) => (m.wait && m.wait.provider === r.provider && (m.wait.account || DEFAULT_ACCOUNT) === r.account ? [m.wait] : []));
+    const until = outUntil(windows, waits, now);
+    const budget = input.spend?.find((s) => s.provider === r.provider && s.account === r.account)?.budget;
+    const out = budget?.state === "stopped" ? `At its spending limit: ${usedOfLimit(budget)}` : until === undefined ? null : until === null ? "Out of messages for now" : `Out of messages until ${limitResetTime(until, now)}`;
+    // The same service can be there for two agents: then its name alone doesn't say which.
+    const twin = r.where && accounts.some((x) => x !== a && x.kind === "endpoint" && x.label === a?.label);
+    return {
+      ...r,
+      id: `${r.provider}:${r.account}`,
+      name: r.where ? (twin ? `${r.title} (${kind})` : r.title) : a && r.account !== DEFAULT_ACCOUNT ? `${kind} (${a.label})` : kind,
+      goesTo: r.where === "local" ? null : r.where === "web" && a ? serviceWhereWords(a) : PROVIDER_INFO[r.provider].vendor,
+      out,
+      limit: out ? null : fullestLimit(windows, now),
+    };
+  });
+}
+
+/** Who's answering now, as one of those rows (an agent that has gone from this machine isn't among them). */
+export const answeringNow = (rows: readonly SwitchTo[], member: Pick<Member, "provider" | "config">): SwitchTo | undefined => rows.find((r) => r.provider === member.provider && r.account === memberAccount(member));
+
+/** The ones to pick from: everyone but the one that answers now. Those that can answer right away first, then those out of messages, then those that can't. */
+export function whoCanGoOn(rows: readonly SwitchTo[], member: Pick<Member, "provider" | "config">): SwitchTo[] {
+  const rank = (r: SwitchTo) => (r.why ? 2 : r.out ? 1 : 0);
+  const now = answeringNow(rows, member);
+  return rows.filter((r) => r !== now).sort((a, b) => rank(a) - rank(b));
+}
+
+/**
+ * What it starts on: the model and effort it ran on when it last answered here; else, on another of the same agent's
+ * accounts, the chat's own model when that account lists it; else what new chats on that account start with. A service
+ * starts on its first model. "" is the agent's own default. `models`: the account's list, null while nobody knows it.
+ */
+export function startsOn(to: Pick<SwitchTo, "provider" | "account" | "where" | "model">, o: { ran: SwitchPlan["ran"]; member: Pick<Member, "provider" | "model" | "config">; defaults?: AgentDefaults | null; models: readonly ModelOption[] | null }): { model: string; effort: string } {
+  const { models } = o;
+  const text = (v: unknown) => (typeof v === "string" ? v : "");
+  const fit = (model: string, effort: string) => {
+    const at = models && (model ? listedModel(models, model) : models.find((m) => m.isDefault));
+    return { model, effort: at && !at.efforts.includes(effort) ? "" : effort };
+  };
+  if (o.ran && (!o.ran.model || !models?.length || listedModel(models, o.ran.model))) return fit(o.ran.model ?? "", o.ran.effort ?? "");
+  if (to.where) return fit(to.model ?? "", "");
+  const mine = text(o.member.model);
+  if (to.provider === o.member.provider && mine && models && listedModel(models, mine)) return fit(mine, text(o.member.config?.effort));
+  const d = o.defaults;
+  if (d && (d.account ?? DEFAULT_ACCOUNT) === to.account && (!d.model || !models?.length || listedModel(models, d.model))) return fit(d.model ?? "", d.effort ?? "");
+  return { model: "", effort: "" };
+}
+
+const count = (n: number, one: string) => `${n.toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`;
+
+/** What the one that goes on is told of the chat, a sentence or two for each line. `next`: what it's called; `model`: its model's name. */
+export function toldLines(p: SwitchPlan, next: string, model?: string | null): string[] {
+  const out: string[] = [];
+  const steps = p.steps ? ` and ${count(p.steps, "work step")}` : "";
+  if (p.same) return [`${next} will keep using the current conversation.`];
+  if (p.back) out.push(`${next} will resume its previous conversation.`);
+  if (p.messages) {
+    const size = `${count(p.messages, "message")}${steps}`;
+    out.push(`${next} will receive ${size}${p.back ? " since it last answered" : " from this chat"}.`);
+    if (p.whole < p.messages) out.push(`${count(p.messages - p.whole, "message")} will be shortened.${p.record ? " It can look up the full text as needed." : ""}`);
+  } else out.push(p.back ? "There are no new messages to share." : "There are no messages to share.");
+  if (p.window && p.tokens > 0) out.push(`This uses about ${Math.max(1, Math.round((p.tokens / p.window) * 100))}% of ${model || next}’s context window.`);
+  if (p.hidden) out.push(`${p.hidden.toLocaleString("en-US")} hidden ${p.hidden === 1 ? "message stays" : "messages stay"} out of the handoff.`);
+  return out;
+}
+
+/** Where the chat goes from now on, when that isn't where it goes already. `from`: who answers now (unknown once it's gone). */
+export function goesToLine(to: Pick<SwitchTo, "goesTo" | "where">, from: Pick<SwitchTo, "goesTo" | "where"> | undefined, machine?: string | null): string | null {
+  if (to.where === "local") return from?.where === "local" ? null : `It runs on ${machine ?? "this machine"}, so from here on the chat stays there.`;
+  return to.goesTo && to.goesTo !== from?.goesTo ? `${to.goesTo} will receive the handoff and new messages.` : null;
+}
+
+/** "Carry on right away" says what it's about: what the last one left, and who takes it up. */
+export function carryOnHelp(unfinished: Unfinished, was: string, next: string, on: boolean): string {
+  if (!on) return `${next} waits for your next message.`;
+  switch (unfinished) {
+    case "working":
+      return `${next} goes on with what ${was} is doing now.`;
+    case "limit":
+      return `${next} will pick up where the usage limit interrupted ${was}.`;
+    case "failed":
+      return `${next} will retry the request that failed.`;
+    case "stopped":
+      return `${next} goes on with the reply you stopped.`;
+    case "unanswered":
+      return `${next} answers your last message.`;
+  }
+}
+
+/** Whether it carries on unless you say otherwise: yes, but not with a reply you stopped yourself. */
+export const carriesOnFirst = (unfinished: Unfinished | null): boolean => !!unfinished && unfinished !== "stopped";
+
+/** A switch that didn't go through, in words. A machine on an older Crosstalk has no such route. */
+export function switchProblem(e: unknown, machine?: string | null): string {
+  if (e instanceof ApiError && e.status === 404 && /^not found$/i.test(e.message)) return `${machine ?? "This machine"} runs an older Crosstalk that can't switch agents in a chat. Update Crosstalk there, then try again.`;
+  return e instanceof Error ? e.message : String(e);
+}

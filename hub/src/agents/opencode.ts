@@ -80,6 +80,8 @@ export interface RuleFolders {
   data?: string;
   tmp?: string;
   cwd?: string;
+  /** Folders the chat may read without asking though they're outside its own (DriverContext.chat.readable). */
+  readable?: string[];
 }
 
 /**
@@ -106,6 +108,14 @@ export function actualPath(path: string, hops = 0): string {
 
 /** A folder by its name and, where they differ, by what a link in it resolves to. */
 const named = (dir: string) => [...new Set([dir, actualPath(dir)])];
+
+const isFolder = (path: string): boolean => {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+};
 
 /**
  * A chat's permission setting as OpenCode's rules, the last match winning. Below Full, reading the project doesn't ask (its
@@ -138,6 +148,9 @@ export function permissionRules(mode: PermissionMode, where: RuleFolders = {}): 
     // And the temporary folder its own prompt tells the model is approved, and to prefer.
     ...named(join(where.tmp ?? tmpdir(), "opencode")).map((d) => rule("external_directory", "allow", `${d}/*`)),
     ...named(hub).map((d) => rule("external_directory", "deny", `${d}/*`)),
+    // The record of what was said before the chat was switched to this agent, which is in the hub's folder. Only whole
+    // folders: OpenCode asks about a file's folder, so one file can't be let through without all that's beside it.
+    ...(where.readable ?? []).filter(isFolder).flatMap(named).map((d) => rule("external_directory", "allow", `${d}/*`)),
     rule("webfetch", "ask"),
     rule("shell", "ask"),
     rule("browseros_*", "ask"),
@@ -606,7 +619,7 @@ export class OpenCodeDriver extends AcpDriver {
       // Only what a one-agent chat has: the tools for the user's other chats, where that's on.
       crosstalk: crossChat ? { command: [ctx.mcp.command, ...ctx.mcp.args], environment: { ...ctx.mcp.env, CROSSTALK_TOOLSET: "chat", CROSSTALK_CHATS: "1" } } : null,
       browser: this.browserUrl,
-      folders: { hub: this.hub, data: ctx.env.XDG_DATA_HOME || join(ctx.env.HOME || homedir(), ".local", "share"), tmp: ctx.env.TMPDIR || tmpdir(), cwd: ctx.room.cwd },
+      folders: { hub: this.hub, data: ctx.env.XDG_DATA_HOME || join(ctx.env.HOME || homedir(), ".local", "share"), tmp: ctx.env.TMPDIR || tmpdir(), cwd: ctx.room.cwd, readable: ctx.chat?.readable },
       plugin,
     });
     // A file only this user can read: the service's key and the helper's aren't in the environment of what it runs, and

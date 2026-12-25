@@ -118,6 +118,8 @@ type Labelled = Message & { seq: number };
 function authorLabel(m: Message, members: Member[]): string {
   if (m.authorKind === "human") return `Human · ${m.authorName}`;
   if (m.authorKind === "system") return "Crosstalk";
+  // Written by the agent that was there before another took its place (or in the chat this one was copied from).
+  if (m.copy?.kind === "reply") return m.memberId ? `@${m.authorName} (${m.copy.agent})` : m.copy.agent;
   const mem = members.find((x) => x.id === m.memberId);
   return mem ? memberLabel(mem) : `@${m.authorName}`;
 }
@@ -140,7 +142,7 @@ export function buildTurnPrompt(opts: {
   unfetched?: number;
   /** Where the full text of a message too long for the digest can be read (a file the agent can open). */
   fullTextPath?: (m: Labelled) => string | null;
-}): { text: string; deferred: Labelled[] } {
+}): { text: string; deferred: Labelled[]; whole: Set<string> } {
   const { room, members, me } = opts;
   const msgs = opts.newMessages.filter((m) => m.memberId !== me.id && m.text.trim());
   // Instructions: the human's messages, messages that @mention this agent, and this turn's trigger.
@@ -188,7 +190,7 @@ export function buildTurnPrompt(opts: {
   out.push("");
   out.push("---");
   out.push(opts.reason);
-  return { text: out.join("\n"), deferred };
+  return { text: out.join("\n"), deferred, whole: new Set(blocks.filter((b, i) => keep[i] && b.text.length <= MESSAGE_CHAR_LIMIT).map((b) => b.m.id)) };
 }
 
 /**

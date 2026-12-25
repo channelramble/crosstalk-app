@@ -310,7 +310,7 @@ for await (const chunk of Bun.stdin.stream()) {
           out({ method: "item/started", params: { threadId: tid, turnId: id, item } });
           out({ method: "item/completed", params: { threadId: tid, turnId: id, item: { ...item, status: "completed", result: { isError: true, content: [{ type: "text", text: "Tool returned useful context " + "x".repeat(30000) }] } } } });
         }
-        if (text.includes("V2_HELPER")) out({ method: "item/completed", params: { threadId: tid, turnId: id, item: { type: "subAgentActivity", id: "v2", kind: "started", agentThreadId: "helper-1", agentPath: "/root/helper" } } });
+        if (text.includes("V2_HELPER")) out({ method: "item/completed", params: { threadId: tid, turnId: id, item: { type: "subAgentActivity", id: "v2", kind: "started", reasoningEffort: process.env.FAKE_CODEX_ACTIVITY_EFFORT, model: process.env.FAKE_CODEX_ACTIVITY_MODEL, agentThreadId: "helper-1", agentPath: "/root/helper" } } });
         // V2_MESSAGE_ROOT: a reply that uses Codex's newer helpers (multi_agent_v2, 0.160), in the order Codex sent it in
         // the stuck reply. The agent starts two helpers (a "started" subAgentActivity on its own thread; no thread/started
         // and no collabAgentToolCall for them) and waits; each helper tells it what it found with send_message to /root,

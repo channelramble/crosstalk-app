@@ -221,14 +221,14 @@ describe("Claude Code's permission prompt", () => {
 });
 
 describe("Codex's approvals", () => {
-  function codex() {
+  function codex(autoAcceptCommands?: () => boolean) {
     const dir = mkdtempSync(join(tmpdir(), "ct-always-codex-"));
     const room: Room = { id: "r1", name: "R", cwd: dir, mode: "direct", leadMemberId: null, maxHops: 6, rounds: 1, parallel: false, createdAt: 0, updatedAt: 0, archived: false };
     const member: Member = { id: "m1", roomId: "r1", handle: "codex", provider: "codex", model: null, role: "", permissionMode: "edits", status: "idle", statusDetail: null, config: {}, createdAt: 0, position: 0 };
     const session: Record<string, unknown> = {};
     const env = { PATH: process.env.PATH ?? "", CODEX_HOME: join(dir, "codex-home") };
     // The saved session as it is now, as the engine hands it over: a grant taken back there is gone at once.
-    const ctx = (): DriverContext => ({ room, member, session: { ...session }, latestSession: () => session, mcp: { command: "true", args: [], env: {} }, env, bin: "" });
+    const ctx = (): DriverContext => ({ room, member, session: { ...session }, latestSession: () => session, autoAcceptCommands, mcp: { command: "true", args: [], env: {} }, env, bin: "" });
     const asked: { kind: string; title: string; detail: string; always?: string | null }[] = [];
     const sink = quietSink((r) => (asked.push(r), "approve_always"), session);
     let text = "";
@@ -239,6 +239,27 @@ describe("Codex's approvals", () => {
     };
     return { dir, session, asked, run, driver: () => new CodexDriver(ctx(), join(FIX, "fake-codex-app")), close: () => rmSync(dir, { recursive: true, force: true }) };
   }
+
+  test("live command opt-in grants only plain commands, saves no rule, and can be revoked on the same driver", async () => {
+    let on = true;
+    const t = codex(() => on);
+    const d = t.driver();
+    try {
+      expect(await t.run(d, "ASK_RUN:make")).toBe("Decision: accept");
+      expect(t.asked).toHaveLength(0);
+      expect(t.session.allowCommands).toBeUndefined();
+      await t.run(d, "ASK_NET:make");
+      await t.run(d, "ASK_STDIN:make");
+      await t.run(d, "ASK_EDIT:delete:/work/config.ts");
+      expect(t.asked.map((a) => a.kind)).toEqual(["command", "command", "file_change"]);
+      on = false;
+      await t.run(d, "ASK_RUN:make");
+      expect(t.asked).toHaveLength(4);
+    } finally {
+      await d.dispose();
+      t.close();
+    }
+  });
 
   test("Always allow says it's that exact command; a later driver (a restarted app-server) runs it without asking again", async () => {
     const t = codex();

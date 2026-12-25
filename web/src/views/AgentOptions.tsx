@@ -42,7 +42,7 @@ const CUSTOM = "__custom__";
  * models it can say the cost and size of. `cards`: drawn with the same building blocks as a chat's settings sheet, under
  * its section names ("Answers with", "Helpers", "May do"), so a choice reads the same where a chat starts as where it runs.
  */
-export function AgentOptions({ provider, value, onChange, showPermissions = true, showAccount = true, showHelpers = true, cards = false, helpersOn = false, connection, accountList, onCatalog, unset, offer, starting = false, other = true }: { provider: Provider; value: AgentChoice; onChange: (v: AgentChoice) => void; showPermissions?: boolean; showAccount?: boolean; showHelpers?: boolean; /** The big choices a chat's settings sheet has (AgentChoices.tsx) instead of drop-downs: New chat and Settings → New chats. */ cards?: boolean; /** Offer "Helpers run on" (another account for helper work), with the helper model inside it. */ helpersOn?: boolean; connection?: Connection; accountList?: ReturnType<typeof useStore.getState>["accounts"]; onCatalog?: (c: ModelCatalog | null) => void; unset?: string; offer?: ModelOption[]; starting?: boolean; other?: boolean }) {
+export function AgentOptions({ provider, value, onChange, showPermissions = true, showAccount = true, showHelpers = true, cards = false, heading = true, helpersOn = false, connection, accountList, onCatalog, unset, offer, starting = false, other = true }: { provider: Provider; value: AgentChoice; onChange: (v: AgentChoice) => void; showPermissions?: boolean; showAccount?: boolean; showHelpers?: boolean; /** The big choices a chat's settings sheet has (AgentChoices.tsx) instead of drop-downs: New chat and Settings → New chats. */ cards?: boolean; /** With `cards`: said under a title of its own already, so "Answers with" isn't. */ heading?: boolean; /** Offer "Helpers run on" (another account for helper work), with the helper model inside it. */ helpersOn?: boolean; connection?: Connection; accountList?: ReturnType<typeof useStore.getState>["accounts"]; onCatalog?: (c: ModelCatalog | null) => void; unset?: string; offer?: ModelOption[]; starting?: boolean; other?: boolean }) {
   const accounts = useStore((s) => s.accounts);
   const list = Object.values(accountList ?? accounts).filter((a) => a.provider === provider);
   // Nothing to ask the hub about while the models are given (a server found running here, not added yet).
@@ -99,7 +99,7 @@ export function AgentOptions({ provider, value, onChange, showPermissions = true
   if (cards)
     return (
       <div className="cs-form">
-        <div className="cs-form-title">Answers with</div>
+        {heading && <div className="cs-form-title">Answers with</div>}
         {showAccount && list.length > 1 && (
           <Part title="Account">
             <AccountCards accounts={list} value={value.account} onChange={(id) => { setCustom(false); set({ account: id, model: "", effort: "", ...(value.helperModel !== undefined ? { helperModel: "" } : {}) }); }} />

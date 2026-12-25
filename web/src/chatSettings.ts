@@ -96,10 +96,11 @@ export const isBusy = (m: Pick<Member, "status">) => BUSY.includes(m.status);
 
 /**
  * What happens when a choice is made, said next to it before it's made. "settings": the model, effort and its extras;
- * "permissions"; "account": a switch starts the agent fresh.
+ * "permissions"; "account": a switch starts the agent fresh ("switch": the chat goes along, on machines that can do that).
  */
-export function whenWords(what: "settings" | "permissions" | "account", member: Pick<Member, "status">, agentName: string): string {
+export function whenWords(what: "settings" | "permissions" | "account" | "switch", member: Pick<Member, "status">, agentName: string): string {
   const busy = isBusy(member);
+  if (what === "switch") return "The chat goes along: another account knows what was said and done here.";
   if (what === "account") return `Switching accounts starts ${agentName} fresh: it forgets what was said so far. The messages stay.${busy ? ` It happens once ${agentName} finishes this reply.` : ""}`;
   if (busy) return `${agentName} is replying now. A change here applies once this reply ends.`;
   return what === "permissions" ? `A change applies from ${agentName}'s next reply.` : `A change applies from ${agentName}'s next reply. The chat carries on as it is.`;

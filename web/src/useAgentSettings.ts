@@ -1,22 +1,28 @@
-import { chatContextSize, PROVIDER_INFO, permissionInfo, wantsLongContext, type ChatContextSize, type Member, type ModelOption, type PermissionMode, type Room } from "@crosstalk/shared";
-import { api } from "./api";
+import { useContext } from "react";
+import { chatContextSize, isServiceAgent, PROVIDER_INFO, permissionInfo, wantsLongContext, type ChatContextSize, type Member, type ModelOption, type PermissionMode, type Room } from "@crosstalk/shared";
+import { api, ApiError } from "./api";
 import { accountKey, memberAccount } from "./accounts";
 import { chipWords, isBusy } from "./chatSettings";
 import { sameModelId } from "./models";
 import { useStore } from "./store";
 import { useCatalog } from "./useCatalog";
+import { SwitchOpener } from "./views/SwitchDialog";
 
 /** Agents whose helper agents Crosstalk holds to a model: Claude Code's subagents and workflows, Codex's spawned agents. */
 const WITH_HELPERS = ["claude", "codex"];
 
-/** The newest reading of how much of the chat its agent's model holds: from its last finished reply that reported one. */
+/**
+ * The newest reading of how much of the chat its agent's model holds: from its last finished reply that reported one. Not
+ * one of the agent that answered here before (Message.copy): the one that answers now holds a conversation of its own.
+ */
 function useContextReading(room: Room, member: Member) {
   return useStore((s) => {
     const turns = Object.values(s.roomData[room.id]?.turns ?? {});
+    const others = new Set((s.roomData[room.id]?.messages ?? []).flatMap((m) => (m.copy?.kind === "reply" && m.turnId ? [m.turnId] : [])));
     let best: { tokens: number; window: number | null; at: number } | null = null;
     for (const t of turns) {
       const tokens = t.usage?.contextTokens;
-      if (t.memberId !== member.id || typeof tokens !== "number" || tokens <= 0) continue;
+      if (t.memberId !== member.id || typeof tokens !== "number" || tokens <= 0 || others.has(t.id)) continue;
       const at = t.endedAt ?? t.startedAt ?? t.createdAt;
       if (!best || at > best.at) best = { tokens, window: t.usage?.contextWindow ?? null, at };
     }
@@ -88,11 +94,20 @@ export function useAgentSettings(room: Room, member: Member) {
   const longOffered = member.provider === "codex" && !!exact?.contextWindow && !!exact.maxContextWindow && exact.maxContextWindow > exact.contextWindow;
   const long = longOffered && wantsLongContext(member.config);
 
+  // Another agent, account or model that can't have the conversation as it is goes on through this (SwitchDialog.tsx).
+  const switchTo = useContext(SwitchOpener);
   const patch = async (body: Partial<Member>): Promise<boolean> => {
     try {
-      await api("PATCH", `/api/members/${member.id}`, body);
+      // `provider`: whose settings these are, so a chat switched to another agent meanwhile (on another device) refuses them.
+      await api("PATCH", `/api/members/${member.id}`, { ...body, provider: member.provider, ...(body.autoAcceptCommands ? { expectedAccount: account } : {}) });
       return true;
     } catch (e) {
+      // Something here is hidden from other models: another one is told the rest of the chat instead, which is asked first.
+      if (e instanceof ApiError && e.code === "hidden" && switchTo && isServiceAgent(member.provider)) {
+        const effort = (body.config ?? member.config)?.effort;
+        switchTo({ memberId: member.id, to: { provider: member.provider, account }, model: body.model ?? "", effort: typeof effort === "string" ? effort : "" });
+        return false;
+      }
       toast("error", e instanceof Error ? e.message : String(e));
       return false;
     }
@@ -149,6 +164,8 @@ export function useAgentSettings(room: Room, member: Member) {
     patch,
     setConfig,
     chooseModel,
+    /** Opens Switch agent; null on a machine that can't. */
+    switchTo,
     setEffort: (v: string) => setConfig("effort", v && v !== current?.defaultEffort ? v : ""),
     setFast: (on: boolean) => setConfig("fast", on),
     setUltracode: (on: boolean) => setConfig("ultracode", on),

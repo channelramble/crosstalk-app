@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.14.0
+
+- **Switch agents in the same chat.** At a usage limit, pick **Switch agent** and choose who should
+  continue. You can also switch from **Chat settings → Answers with**. Review what will be shared and
+  choose whether to continue the interrupted request right away. Long chats pass along recent work and
+  instructions first. When available, a searchable record lets the next agent look up older details.
+- **Hide from other models.** Tap a message to leave it and its replies out of future handoffs. You can
+  also hide an individual reply or show it again. Hiding cannot recall messages already received or
+  restrict access to files in a shared folder.
+- **Auto-accept commands.** In a Codex chat with Full access, turn this on under **Chat settings → May do**
+  to approve new shell command requests immediately, including during a running reply. This includes commands
+  that delete files. It starts off in every chat and resets when you leave Full access or change accounts or
+  providers. Separate requests for network access, terminal input or file changes still use their own rules.
+- **Codex helpers on Ultra.** A helper can report its effective reasoning level as `xhigh` while its selected
+  effort is Ultra. Crosstalk now checks the helper's configured effort before stopping the reply.
+
 ## 0.13.5
 
 - **Claude Code keeps itself up to date.** Claude Code updates itself only while it runs in a terminal, and Crosstalk

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Brain, ChevronDown, Copy, MessageSquare, Plus, RotateCcw, ShieldCheck, Sparkles, Trash2, Users, UsersRound, Zap } from "lucide-react";
-import { claudeModelName, PROVIDER_INFO, groupAnswers, groupMode, helpersOf, isServiceOnlyAgent, permissionInfo, serviceCompactPoint, slugHandle, turnOrder, type ChatProvider, type Member, type Message, type ModelOption, type PermissionMode, type Room, type RoomDefaults } from "@crosstalk/shared";
+import { ArrowLeftRight, Brain, ChevronDown, ChevronRight, Copy, MessageSquare, Plus, RotateCcw, ShieldCheck, Sparkles, Trash2, Users, UsersRound, Zap } from "lucide-react";
+import { claudeModelName, PROVIDER_INFO, groupAnswers, groupMode, helpersOf, isServiceAgent, isServiceOnlyAgent, permissionInfo, serviceCompactPoint, slugHandle, turnOrder, type ChatProvider, type Member, type Message, type ModelOption, type PermissionMode, type Room, type RoomDefaults } from "@crosstalk/shared";
 import { api } from "../api";
 import { accountKey, memberAccount } from "../accounts";
 import { chatIdentity, identityWhere } from "../chatIdentity";
@@ -11,12 +11,12 @@ import { contextSize } from "../models";
 import { isPinned, pinChat, pinFailed } from "../pins";
 import { settingsPath } from "../settingsTabs";
 import { deleteRoomHere, useMachines, useStore } from "../store";
-import { ChatAvatar, Dialog, MemberAvatar, Switch, formatTokens } from "../ui";
+import { ChatAvatar, Dialog, MemberAvatar, formatTokens } from "../ui";
 import { useGlide } from "../motion";
 import { useAgentSettings, useChatContext, type AgentSettings } from "../useAgentSettings";
 import { useCatalog } from "../useCatalog";
 import { olderThan } from "../version";
-import { AccountCards, EffortSteps, ModelPicker, Part, PermissionCards } from "./AgentChoices";
+import { AccountCards, EffortSteps, ModelPicker, Part, PermissionCards, SwitchRow } from "./AgentChoices";
 import { AgentDialog, ROLE_PRESETS } from "./AgentDialog";
 import { HelperSelect, helperHelp } from "./AgentOptions";
 import { AlwaysAllowedList } from "./AlwaysAllowed";
@@ -70,34 +70,6 @@ function Fold({ at, title, summary, icon, folds, children, level = 2 }: { at: st
         </div>
       )}
     </section>
-  );
-}
-
-/**
- * A switch with its name and a sentence about it. It shows the new side as soon as it's flipped, while the save is on
- * its way; what the chat says wins as soon as it says something, and a save that failed (`onChange` answers false)
- * puts it back.
- */
-function SwitchRow({ title, help, checked, onChange, icon, disabled }: { title: string; help?: ReactNode; checked: boolean; onChange: (v: boolean) => Promise<boolean> | void; icon?: ReactNode; disabled?: boolean }) {
-  const [flipped, setFlipped] = useState<boolean | null>(null);
-  useEffect(() => setFlipped(null), [checked]);
-  return (
-    <div className="cs-switch">
-      {icon}
-      <div className="cs-switch-text">
-        <div className="cs-switch-title">{title}</div>
-        {help && <div className="cs-note">{help}</div>}
-      </div>
-      <Switch
-        checked={flipped ?? checked}
-        label={title}
-        disabled={disabled}
-        onChange={(v) => {
-          setFlipped(v);
-          void Promise.resolve(onChange(v)).then((ok) => ok === false && setFlipped(null));
-        }}
-      />
-    </div>
   );
 }
 
@@ -187,6 +159,7 @@ function NewChatsToo({ member, s, too: { offered, defaults, setDefaults } }: { m
           <p className="cs-note">New {s.agentName} chats would start with {words}.</p>
         </>
       )}
+      {member.autoAcceptCommands && <p className="cs-note">Auto-accept commands stays off in new chats.</p>}
     </div>
   );
 }
@@ -225,12 +198,28 @@ function AnswersWith({ room, member, s, too }: { room: Room; member: Member; s: 
   // Where More models come from: the agent keeps them out of its usual list, or a model server lists more than were saved.
   const moreNote = s.endpoint ? `${s.endpoint} lists these too. They aren't saved with this account.` : member.provider === "claude" ? "Earlier versions, and models Claude Code doesn't show in its own list." : `${agentName} keeps these out of its usual list.`;
   const next = switching ? list.find((a) => a.id === switching) : undefined;
+  // Another agent, account or service goes on in this chat, told what was said and done here (SwitchDialog.tsx). On a
+  // machine that can't do that, another account of this agent starts fresh.
+  const { switchTo } = s;
+  const provider = member.provider;
   return (
     <>
+      {switchTo && (
+        <div className="cs-part">
+          <button type="button" className="cs-card" aria-haspopup="dialog" onClick={() => switchTo({ memberId: member.id })}>
+            <ArrowLeftRight size={17} aria-hidden="true" />
+            <span className="cs-card-text">
+              <span className="cs-card-title">Switch agent</span>
+              <span className="cs-card-help">Continue this chat with another agent, account or AI service.</span>
+            </span>
+            <ChevronRight size={16} className="muted" aria-hidden="true" />
+          </button>
+        </div>
+      )}
       {list.length > 1 && (
         <Part title="Account">
-          <AccountCards accounts={list} value={s.account} onChange={setSwitching} />
-          <p className="cs-note">{whenWords("account", member, agentName)}</p>
+          <AccountCards accounts={list} value={s.account} onChange={(id) => (switchTo && isServiceAgent(provider) ? switchTo({ memberId: member.id, to: { provider, account: id } }) : setSwitching(id))} />
+          <p className="cs-note">{whenWords(switchTo ? "switch" : "account", member, agentName)}</p>
         </Part>
       )}
       <Part title="Model">
@@ -289,11 +278,20 @@ function AnswersWith({ room, member, s, too }: { room: Room; member: Member; s: 
 function MayDo({ member, s, too }: { member: Member; s: AgentSettings; too: NewChatDefaults }) {
   const [full, setFull] = useState(false);
   const info = permissionInfo(member.provider, "full");
+  const autoAccept = useStore((st) => !!st.hub?.commandAutoAccept);
   const pick = (mode: PermissionMode) => (mode === "full" ? setFull(true) : void s.setPermission(mode));
   return (
     <>
       <PermissionCards provider={member.provider} value={member.permissionMode} onChange={pick} />
       <p className="cs-when">{whenWords("permissions", member, s.agentName)} This is access inside Crosstalk, separate from the machine's own privacy settings.</p>
+      {autoAccept && member.provider === "codex" && member.permissionMode === "full" && (
+        <SwitchRow
+          title="Auto-accept commands"
+          help="Approve new shell commands from Codex and its helpers in this chat immediately, even commands that delete files. Turning this off keeps Full access."
+          checked={member.autoAcceptCommands === true}
+          onChange={(on) => s.patch({ autoAcceptCommands: on })}
+        />
+      )}
       <AlwaysAllowedList member={member} agentName={s.agentName} />
       <NewChatsToo member={member} s={s} too={too} />
       {full && (

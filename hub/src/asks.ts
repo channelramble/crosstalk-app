@@ -704,6 +704,7 @@ export class Asks {
     if (!message || message.roomId !== room.id) throw new HttpError(404, "That message isn't in this chat any more.");
     if (message.status === "streaming") throw new HttpError(409, "That reply is still being written. Ask once it's done.", "busy");
     if (!askable(message)) throw new HttpError(400, "Ask about a message from you or from the agent, with some text in it.");
+    if (message.hiddenAt) throw new HttpError(409, "This is hidden from other models. Show it to them again first (the message's menu), then ask.", "hidden");
     const picks = Array.isArray(input.targets) ? input.targets : [];
     if (!picks.length) throw new HttpError(400, "Pick who to ask.");
     const note = (typeof input.note === "string" ? input.note.trim().slice(0, NOTE_MAX) : "") || null;
@@ -764,8 +765,9 @@ export class Asks {
       const limit = machine ? null : app.spend.checkBudget(provider, account);
       if (limit) return this.finish(ask, gave(), limit);
       if (!room || !member || !asked || !askable(asked)) return this.finish(ask, gave(), "That message was taken back before this could start.");
-      // The chat up to that message (not the steps), with the message itself last.
-      const messages = app.store.listMessages(room.id, { beforeSeq: app.store.messageSeq(asked.id) + 1, limit: 200 });
+      if (asked.hiddenAt) return this.finish(ask, gave(), "That message was hidden from other models before this could start.");
+      // The chat up to that message (not the steps), with the message itself last; without what's hidden from other models.
+      const messages = app.store.listMessages(room.id, { beforeSeq: app.store.messageSeq(asked.id) + 1, limit: 200 }).filter((m) => !m.hiddenAt);
       // Each reply is labelled with the agent that wrote it (a group chat has several).
       const agentOf = (m: Message) => {
         const who = members.find((x) => x.id === m.memberId) ?? member;

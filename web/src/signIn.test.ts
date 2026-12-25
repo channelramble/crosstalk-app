@@ -23,7 +23,7 @@ import {
 // the only fix used to be a terminal on that machine. The hub's side (hub/test/signin.test.ts) hands the phone a
 // SignInNeed and a SignInSession; these are what the phone makes of them.
 
-const NOW = Date.UTC(2026, 10, 1, 9, 40, 0);
+const NOW = Date.UTC(2025, 3, 15, 12, 0, 0);
 const MACHINE = { id: "h_mini", name: "Mac mini" };
 
 const need = (over: Partial<SignInNeed> = {}): SignInNeed => ({
@@ -32,7 +32,7 @@ const need = (over: Partial<SignInNeed> = {}): SignInNeed => ({
   accountLabel: null,
   machine: MACHINE,
   since: NOW - 60_000,
-  rooms: ["r_enmyh53k9w2s"],
+  rooms: ["r_demo"],
   words: "Claude Code is signed out on Mac mini, so it couldn't answer. Sign in to it again (Settings → Accounts → Claude Code → Sign in), then tap Try again.",
   ...over,
 });

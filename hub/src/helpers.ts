@@ -86,6 +86,7 @@ interface Run {
 }
 
 interface Kept {
+  turnId?: string | null;
   roomId: string;
   memberId: string;
   name: string;
@@ -177,6 +178,20 @@ export class Helpers {
 
   // ---------------------------------------------------------------------------------------------- starting one
 
+  /** A helper's title and report belong to the reply that started it, even if they arrive after a switch.
+   * Before this link was saved across restarts, there is no way to tell which hidden reply it came from. */
+  private hiddenReport(run: Pick<Kept, "roomId" | "turnId">): boolean {
+    const { store } = this.app;
+    if (!run.turnId) return !!store.hiddenMessages(run.roomId).length;
+    const replies = store.repliesOf(run.turnId);
+    return !replies.length || replies.some((m) => m.hiddenAt);
+  }
+
+  /** The helpers an agent started that still work, by name ("“check the tests” on Codex"). */
+  working(memberId: string): string[] {
+    return this.active().filter((r) => r.memberId === memberId && !this.hiddenReport(r)).map((r) => `${quoted(r.name)} on ${r.label}`);
+  }
+
   private active(roomId?: string): Run[] {
     return [...this.runs.values()].filter((r) => r.status === "running" && (!roomId || r.roomId === roomId));
   }
@@ -248,7 +263,7 @@ export class Helpers {
 
   /** The helper_result tool: waits for one helper (or all of this agent's still working) and hands over what isn't read yet. */
   async result(caller: Member, args: { id?: unknown; wait_minutes?: unknown }, signal?: AbortSignal): Promise<{ text: string; error?: boolean }> {
-    const mine = [...this.runs.values()].filter((r) => r.memberId === caller.id);
+    const mine = [...this.runs.values()].filter((r) => r.memberId === caller.id && (this.app.engine.runningTurnOf(caller.id)?.id === r.turnId || !this.hiddenReport(r)));
     const id = typeof args.id === "string" ? args.id.trim() : "";
     const which = id ? mine.filter((r) => r.id === id) : mine.filter((r) => r.status === "running" || !r.delivered);
     if (id && !which.length) return { text: `There's no helper ${id} in this chat. Leave id out to wait for every helper still working.`, error: true };
@@ -440,6 +455,10 @@ export class Helpers {
     const room = member ? app.store.getRoom(member.roomId) : null;
     for (const r of runs) this.handedOver(r);
     if (!member || !room) return;
+    // Never wake a new model with a report from a hidden answer. Its original agent can still read it with
+    // helper_result while that answer runs, but no separate, visible turn or system message quotes it afterwards.
+    runs = runs.filter((r) => !this.hiddenReport(r));
+    if (!runs.length) return;
     const reports = runs.map((r) => r.report ?? "").join("\n\n---\n\n");
     if (how === "carry") {
       app.engine.carry(member.id, `(While you weren't working: ${runs.length === 1 ? "a helper you started is over" : "helpers you started are over"}.)\n\n${reports}`);
@@ -507,7 +526,7 @@ export class Helpers {
     if (!ids.length) return;
     this.app.store.kvDelete(KEPT);
     const by = new Map<string, Kept[]>();
-    for (const k of Object.values(kept)) by.set(k.memberId, [...(by.get(k.memberId) ?? []), k]);
+    for (const k of Object.values(kept)) if (!this.hiddenReport(k)) by.set(k.memberId, [...(by.get(k.memberId) ?? []), k]);
     for (const [memberId, list] of by) {
       const member = this.app.store.getMember(memberId);
       const room = member ? this.app.store.getRoom(member.roomId) : null;
@@ -593,7 +612,7 @@ export class Helpers {
     try {
       if (run.delivered) return this.forget(run.id);
       const all = this.kept();
-      all[run.id] = { roomId: run.roomId, memberId: run.memberId, name: run.name, label: run.label, state: run.status === "running" ? "running" : "done", ...(run.report ? { report: run.report } : {}) };
+      all[run.id] = { roomId: run.roomId, memberId: run.memberId, turnId: run.turnId, name: run.name, label: run.label, state: run.status === "running" ? "running" : "done", ...(run.report ? { report: run.report } : {}) };
       this.app.store.kvSet(KEPT, JSON.stringify(all));
     } catch (e) {
       log.warn(`couldn't keep a helper for a restart: ${e instanceof Error ? e.message : e}`);

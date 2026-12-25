@@ -341,7 +341,7 @@ export const MessageRow = memo(function MessageRow({
   }
   // The same author again within 5 minutes: grouped under the first. Not after a reply that failed or was stopped: what
   // comes next (Try again's answer, say) is an answer of its own.
-  const cont = prev && prev.authorKind === m.authorKind && prev.memberId === m.memberId && prev.authorName === m.authorName && m.createdAt - prev.createdAt < 5 * 60_000 && !(prev.authorKind === "agent" && (prev.status === "error" || prev.status === "stopped"));
+  const cont = prev && prev.authorKind === m.authorKind && prev.memberId === m.memberId && prev.authorName === m.authorName && prev.copy?.agent === m.copy?.agent && m.createdAt - prev.createdAt < 5 * 60_000 && !(prev.authorKind === "agent" && (prev.status === "error" || prev.status === "stopped"));
   if (m.authorKind === "human") {
     return (
       <div className={`msg human ${cont ? "cont" : ""}${arriving}`} data-mid={m.id}>
@@ -359,8 +359,11 @@ export const MessageRow = memo(function MessageRow({
       </div>
     );
   }
-  // A reply a duplicated chat copied from a chat with another agent: shown as that agent's.
+  // A reply another agent wrote than the one that answers here now (from before the chat was switched, or copied from a
+  // chat with it): shown as that agent's.
   const copied = m.copy?.kind === "reply" ? m.copy : null;
+  // Its requests are that agent's too.
+  const author = copied?.provider && member ? { ...member, provider: copied.provider, handle: m.authorName } : member;
   const info = copied?.provider ? PROVIDER_INFO[copied.provider] : member ? PROVIDER_INFO[member.provider] : null;
   // A terminal turn event can arrive before the final message event. "waiting": a usage limit stopped the reply and the
   // chat carries on by itself once it resets (the row below it says when) — calm, not an error.
@@ -386,7 +389,7 @@ export const MessageRow = memo(function MessageRow({
       <div className="body">
         {!cont || failed || status === "stopped" || waiting ? (
           <div className="head">
-            <span className="who">@{member?.handle ?? m.authorName}</span>
+            <span className="who">@{copied ? m.authorName : member?.handle ?? m.authorName}</span>
             {copied ? <span className="vendor">{copied.agent}</span> : info && <span className="vendor">{info.name}</span>}
             <span className="time">{timeShort(m.createdAt)}</span>
             {!!text.trim() && status !== "streaming" && !quiet && <CopyReply text={text} icon />}
@@ -431,7 +434,7 @@ export const MessageRow = memo(function MessageRow({
         {steps && steps.length > 0 && <ActivityBlock activities={steps} live={streaming} statusUnknown={unknown} thinking={member?.status === "thinking"} />}
         {approvals?.map((a) => (
           <CardArrival key={a.id}>
-            <ApprovalCard approval={a} member={member} />
+            <ApprovalCard approval={a} member={author} />
           </CardArrival>
         ))}
       </div>

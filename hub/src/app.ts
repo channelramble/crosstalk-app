@@ -87,6 +87,7 @@ import { Templates } from "./templates";
 import { systemProbes } from "./setup/system";
 import { SignIns, isPersonDevice } from "./signin";
 import { BusyFile } from "./busyFile";
+import { Switches } from "./switchAgent";
 
 const log = logger("app");
 
@@ -122,6 +123,8 @@ export class App {
   readonly push: Push;
   readonly computers: Computers;
   readonly chats: Chats;
+  /** Another agent, account or service in the same chat (switchAgent.ts). */
+  readonly switches: Switches;
   readonly storage: Storage;
   readonly machines: Machines;
   readonly xchat: CrossChat;
@@ -183,6 +186,7 @@ export class App {
     this.store.normalizeRoomModes();
     this.computers = new Computers(this.store, opts.dbPath === ":memory:" ? scratchDir("crosstalk-ssh-") : join(dirname(opts.dbPath), "ssh"));
     this.chats = new Chats(this);
+    this.switches = new Switches(this);
     // Before the engine, which asks it about replies whose agent's sign-in stopped working.
     this.signIns = new SignIns(this);
     this.engine = new Engine({
@@ -229,7 +233,12 @@ export class App {
       turnNotice: () => this.storage.agentNotice(),
       crossChat: (room, member) => this.xchat.offered(room, member),
       resetMember: (id) => this.xchat.resetMember(id),
-      sessionOver: (id) => forgetConversation(id),
+      sessionOver: (id) => {
+        forgetConversation(id);
+        this.switches.forget(id);
+      },
+      takeoverNote: (room, member, takeover, prompted) => this.switches.note(room, member, takeover, prompted),
+      wentBack: (member, fromSeq) => this.switches.wentBack(member, fromSeq),
       endpointFor: (m) => this.endpointFor(m.provider, memberAccount(m), m.model),
       checkFolder: (room) => this.checkFolder(room),
       checkBudget: (_room, m) => this.spend.checkBudget(m.provider, memberAccount(m)),
@@ -440,6 +449,7 @@ export class App {
     for (const t of this.quietTimers) t.unref?.();
     // Watch free space and clear caches on a schedule (never in tests, which run against this Mac's real caches).
     if (this.opts.dbPath !== ":memory:") {
+      this.switches.start();
       this.storage.start();
       // Watch this machine's memory, so nothing heavy starts into a machine that is already thrashing.
       this.memory.start();
@@ -672,6 +682,9 @@ export class App {
       // Always, since 0.8 (the switch is gone): a message goes into a working agent's reply by itself, helpers or not.
       messagesFlow: true,
       flowsIn: true,
+      switches: true,
+      hides: true,
+      commandAutoAccept: true,
       screen: { ready: this.screen.ready(), agents: this.screen.agentsAllowed() },
       update: this.updater.status(),
       release: this.selfUpdate.brief(),
@@ -1147,6 +1160,8 @@ export class App {
     this.bus.emit({ t: "room", room });
     // A new folder, or being kept from other agents (its own agent loses or gets the tools): agents restart for it.
     if (allowed.cwd || patch.privateFromAgents !== undefined) for (const m of this.store.listMembers(id)) void this.engine.memberChanged(m.id);
+    // Its record for an agent it was switched to is a file other chats' agents on this machine could open.
+    if (patch.privateFromAgents !== undefined) for (const m of this.store.listMembers(id)) void this.switches.records.write(m.id);
     return room;
   }
 
@@ -1345,10 +1360,22 @@ export class App {
   }
 
   /** `by`: the device it was changed on (named in the chat when the model changes). */
-  updateMember(id: string, patch: Partial<Member>, by?: string | null): Member {
+  updateMember(id: string, patch: Partial<Member> & { expectedAccount?: string }, by?: string | null): Member {
     const cur = this.store.getMember(id);
     if (!cur) throw new HttpError(404, "agent not found");
+    // Settings made for the agent that was here before (a sheet left open on another device) aren't this one's.
+    if (patch.provider !== undefined && patch.provider !== cur.provider) throw new HttpError(409, "This chat was switched to another agent meanwhile. Look at its settings again.", "switched");
     const allowed: Partial<Member> = {};
+    if (patch.autoAcceptCommands !== undefined) {
+      if (typeof patch.autoAcceptCommands !== "boolean") throw new HttpError(400, "Choose whether to auto-accept commands.");
+      if (patch.autoAcceptCommands && (cur.provider !== "codex" || cur.permissionMode !== "full" || patch.provider !== "codex")) {
+        throw new HttpError(409, "Select Full access for Codex before turning on Auto-accept commands.");
+      }
+      if (patch.autoAcceptCommands && patch.expectedAccount !== memberAccount(cur)) {
+        throw new HttpError(409, "The Codex account changed. Check the account before turning on Auto-accept commands.", "switched");
+      }
+      allowed.autoAcceptCommands = patch.autoAcceptCommands;
+    }
     if (patch.handle !== undefined) {
       const h = slugHandle(String(patch.handle));
       // @all / @everyone address the whole room: an agent named that would be "mentioned" by every broadcast.
@@ -1386,11 +1413,20 @@ export class App {
     if (resetHelper) delete allowed.config!.helperModel;
     // A duplicated chat that hadn't forked the original's session yet starts fresh instead: nothing is left to fork.
     if (switchedAccount) delete allowed.config!.forkNext;
+    // Its conversation holds something the person keeps from other models: another one doesn't get it as it is. A switch
+    // (switchAgent.ts) starts it on a new one, told all the rest.
+    if (!switchedAccount && allowed.model !== undefined && this.switches.otherModel(cur, allowed.model ?? null)) {
+      const room = this.store.getRoom(cur.roomId);
+      if (room && this.switches.holdsHidden(room, cur)) throw new HttpError(409, "Something in this chat is hidden from other models, so another model can't go on in the same conversation. Switch to it instead: it's told the rest of the chat.", "hidden");
+    }
     const m = this.store.updateMember(id, allowed);
     // Stricter permissions take back what was always allowed under the looser ones ("Always allow"). A process that's
     // running keeps what it was allowed until it's replaced: that waits as a permission change, whatever comes after.
     const tightened = !!m && allowed.permissionMode !== undefined && PERMISSION_RANK[allowed.permissionMode] < PERMISSION_RANK[cur.permissionMode] && !switchedAccount;
-    if (tightened) this.clearAlwaysAllowed(id);
+    if (tightened) {
+      this.clearAlwaysAllowed(id);
+      this.switches.clearAllowed(id);
+    }
     /** What the chat says once a model change that had to wait applies (Engine.memberChanged). */
     let applied: string | undefined;
     // A model picked in the menu (or "Default" picked again) replaces the one "Default" was kept to.
@@ -1432,7 +1468,9 @@ export class App {
       dropForkCopies(this, id);
       this.store.setMemberSession(id, {});
       forgetConversation(id);
+      this.switches.forget(id);
       this.store.setLastSeen(id, this.store.maxSeq(m.roomId), 0);
+      this.store.setFreshFrom(id, this.store.maxSeq(m.roomId));
       const acct = this.providers.accounts().find((a) => a.provider === m.provider && a.id === memberAccount(m));
       this.engine.systemMessage(m.roomId, `@${m.handle} now uses the ${acct?.label ?? "selected"} account${acct?.account ? ` (${acct.account})` : ""} and will start a fresh session.${resetHelper ? " Helper agents now use this chat’s model because the previous helper model is unavailable on this server." : ""}`);
     }
@@ -1446,7 +1484,7 @@ export class App {
   }
 
   /** A chat's model as people say it: "Opus 5.5", the agent's own name for it, or "Default". */
-  private modelWords(member: Member, model: string | null): string {
+  modelWords(member: Pick<Member, "provider" | "config">, model: string | null): string {
     if (!model) return "Default";
     const said = modelName(model);
     if (said !== model) return said;

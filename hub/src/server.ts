@@ -14,6 +14,7 @@ import { startInternalServer } from "./internal-server";
 import { embeddedAsset } from "./web-assets";
 import { attachmentText, folderFile, getUpload, listFolder, projectFile, saveFolderFile, saveUpload, saveZipFolder } from "./uploads";
 import { NEW_CHAT } from "./chats";
+import { hideMessage } from "./hide";
 import { dropForkCopies, duplicateChat, exportChat, markDuplicated, receiveDuplicate } from "./duplicate";
 import { pinChat } from "./pins";
 import { json, JSON_HEADERS, peerRoute, readJson, route, SMALL_BODY, SMALL_BODY_MS, type Ctx, type Handler, type Route } from "./routes";
@@ -139,7 +140,8 @@ export function buildRoutes(app: App): Route[] {
     // Duplicate chat (duplicate.ts): on this machine in one go; to another machine, the app reads the chat here
     // (export), has that machine's hub make the copy (POST /api/chats/duplicate), then notes it here (duplicated).
     route("POST", "/api/chats/:id/duplicate", async ({ params, body }) => duplicateChat(app, params.id, await body())),
-    route("GET", "/api/chats/:id/export", ({ params }) => exportChat(app, params.id)),
+    // `hidden=1`: the machine it's for keeps what's hidden from other models hidden there too (HubInfo.hides); else those stay here.
+    route("GET", "/api/chats/:id/export", ({ params, url }) => exportChat(app, params.id, { hidden: url.searchParams.get("hidden") === "1" })),
     route("POST", "/api/chats/:id/duplicated", async ({ params, body }) => markDuplicated(app, params.id, await body())),
     route("POST", "/api/chats/duplicate", async ({ body }) => receiveDuplicate(app, await body())),
     // Older apps' "Continue in a copy" (before Duplicate chat): the chat itself goes on in a fork of its session.
@@ -264,6 +266,9 @@ export function buildRoutes(app: App): Route[] {
     route("POST", "/api/rooms/:id/pin", async ({ params, body }) => pinChat(app, params.id, await body().catch(() => ({})))),
     route("POST", "/api/rooms/:id/members", async ({ params, body }) => app.addMember(params.id, await body())),
     route("PATCH", "/api/members/:id", async ({ params, body, device }) => app.updateMember(params.id, await body(), device?.name)),
+    // Another agent, account or AI service goes on in the same chat (switchAgent.ts): what it would bring along, then the switch.
+    route("GET", "/api/members/:id/switch", ({ params, url }) => app.switches.plan(params.id, Object.fromEntries(url.searchParams))),
+    route("POST", "/api/members/:id/switch", async ({ params, body, device }) => app.switches.switch(params.id, await body(), device?.name)),
     // What's always allowed in a chat ("Always allow"), and taking one back.
     route("GET", "/api/members/:id/always", ({ params }) => app.alwaysAllowed(params.id)),
     route("DELETE", "/api/members/:id/always", async ({ params, body }) => app.removeAlwaysAllowed(params.id, ((await body()) as { id?: unknown } | null)?.id)),
@@ -294,6 +299,8 @@ export function buildRoutes(app: App): Route[] {
       if (b.ifUnread === true) stillUnread(app, params.id);
       return app.reviseMessage(params.id, null, device.name);
     }),
+    // "Hide from other models", and "Show to other models" (hide.ts).
+    route("POST", "/api/messages/:id/hide", async ({ params, body }) => hideMessage(app, params.id, await body())),
     // Back to just after one of the agent's replies: everything after it leaves the chat, and the agent forgets it.
     route("POST", "/api/messages/:id/rewind", async ({ params, device }) => app.rewindTo(params.id, device.name)),
     // "Send now", from an older app: a message waiting behind a chat's running reply goes into that reply. The hub does

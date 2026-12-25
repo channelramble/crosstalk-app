@@ -15,6 +15,7 @@ import { HOME } from "./config";
 import { settingsPath, DEFAULT_ACCOUNT, PROVIDER_INFO, type Member, type Message, type MessageVia, type PermissionMode, type Provider, type Room } from "@crosstalk/shared";
 import type { App } from "./app";
 import { HttpError } from "./engine/engine";
+import { chatNameFor } from "./chatName";
 import { hubCall } from "./machines";
 import { logger } from "./util/log";
 
@@ -89,6 +90,9 @@ interface Target {
   token?: string;
 }
 
+// Duplicate links quote a chat title that can come from a subsequently hidden first message.
+const visible = (m: Message) => !m.hiddenAt && m.copy?.kind !== "from" && m.copy?.kind !== "to";
+
 const clean = (s: unknown, max = 60) =>
   String(s ?? "")
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029"[\]]/g, "")
@@ -162,9 +166,14 @@ export class CrossChat {
   private room(id: string, opts: { forSending?: boolean } = {}): Room {
     const room = this.app.store.getRoom(id);
     if (!room || room.archived) throw new HttpError(404, "No such chat", "not_found");
-    if (room.privateFromAgents) throw new HttpError(404, `The user keeps "${clean(room.name)}" private from other agents.`, "private");
-    if (opts.forSending && (!room.chat || room.chat.group)) throw new HttpError(409, `"${clean(room.name)}" is a group chat: agents can read it but not message it.`, "room");
+    if (room.privateFromAgents) throw new HttpError(404, `The user keeps "${this.nameOf(room)}" private from other agents.`, "private");
+    if (opts.forSending && (!room.chat || room.chat.group)) throw new HttpError(409, `"${this.nameOf(room)}" is a group chat: agents can read it but not message it.`, "room");
     return room;
+  }
+
+  /** A chat's name as other agents may know it (one named after a hidden message isn't called by that). */
+  private nameOf(room: Room): string {
+    return clean(chatNameFor(this.app.store, room));
   }
 
   private from(m: Message, members: Member[]): string {
@@ -182,11 +191,11 @@ export class CrossChat {
     const queued = this.app.engine.queuedTurns(room.id);
     const approval = running.map((t) => this.app.engine.pendingApprovalFor(t.id)).find(Boolean) ?? null;
     const state: ChatState = approval ? "needs approval" : running.length ? "working" : queued.length ? "queued" : members.some((m) => m.status === "error") ? "error" : "idle";
-    const last = this.app.store.listMessages(room.id, { limit: 3 }).filter((m) => m.status !== "streaming").pop() ?? null;
+    const last = this.app.store.listMessages(room.id, { limit: 20 }).filter((m) => m.status !== "streaming" && visible(m)).pop() ?? null;
     const chatMember = room.chat && !room.chat.group ? members[0] : null;
     return {
       id: room.id,
-      name: room.name,
+      name: chatNameFor(this.app.store, room),
       kind: chatMember ? "chat" : "room",
       agent: chatMember ? PROVIDER_INFO[chatMember.provider]?.name ?? chatMember.handle : [...new Set(members.map((m) => PROVIDER_INFO[m.provider]?.name ?? m.handle))].join(", "),
       provider: chatMember?.provider ?? null,
@@ -233,11 +242,13 @@ export class CrossChat {
     };
     if (opts.seq) {
       const one = this.app.store.messagesBySeq(room.id, [Math.floor(Number(opts.seq))])[0];
-      if (!one) throw new HttpError(404, `No message #${opts.seq} in "${clean(room.name)}"`, "not_found");
+      if (!one) throw new HttpError(404, `No message #${opts.seq} in "${this.nameOf(room)}"`, "not_found");
+      if (!visible(one)) throw new HttpError(404, `The user keeps message #${opts.seq} from other agents.`, "private");
       return { hub: this.hub(), chat: this.summary(room), messages: [shape(one, READ_ONE)], older: null as number | null };
     }
     const limit = Math.max(1, Math.min(30, Math.floor(Number(opts.limit) || 10)));
-    const msgs = this.app.store.listMessages(room.id, { limit, beforeSeq: opts.before ? Math.floor(Number(opts.before)) : undefined }).filter((m) => m.text.trim() || m.status === "streaming");
+    const page = this.app.store.listMessages(room.id, { limit, beforeSeq: opts.before ? Math.floor(Number(opts.before)) : undefined });
+    const msgs = page.filter((m) => visible(m) && (m.text.trim() || m.status === "streaming"));
     const out: ReturnType<typeof shape>[] = [];
     let total = 0;
     for (const m of [...msgs].reverse()) {
@@ -246,7 +257,7 @@ export class CrossChat {
       total += s.text.length;
       out.unshift(s);
     }
-    const oldest = out[0]?.seq ?? null;
+    const oldest = (out[0] ?? page[0])?.seq ?? null;
     const older = oldest !== null && this.app.store.listMessages(room.id, { limit: 1, beforeSeq: oldest }).length ? oldest : null;
     return { hub: this.hub(), chat: this.summary(room), messages: out, older };
   }
@@ -285,20 +296,20 @@ export class CrossChat {
       return { hub: this.hub(), messageId: dup.messageId, seq: this.app.store.messageSeq(dup.messageId), state: this.reply(caller, room.id, dup.messageId).state, duplicate: true };
     }
     const member = this.app.store.listMembers(room.id)[0];
-    if (!member) throw new HttpError(409, `"${clean(room.name)}" has no agent.`, "not_ready");
+    if (!member) throw new HttpError(409, `"${this.nameOf(room)}" has no agent.`, "not_ready");
     // Decided here, not on the machine that sends: the approval its user gives there is that machine's word, and a
     // machine that was broken into, or runs a changed Crosstalk, would simply not ask. So a chat here that acts without
     // asking takes messages from another machine's agents only when this machine's own settings say so.
     if (this.fromElsewhere(caller) && rank(member.provider, member.permissionMode) > rank(member.provider, "ask") && !this.app.hubSettings().agentsFromMachinesAct) {
       throw new HttpError(
         403,
-        `"${clean(room.name)}" on ${this.app.machineName()} acts without asking (${MODE_NAME[member.permissionMode]}), and ${this.app.machineName()} doesn't take messages for such chats from other machines' agents. The user can allow it on ${this.app.machineName()}: Settings → Agents together.`,
+        `"${this.nameOf(room)}" on ${this.app.machineName()} acts without asking (${MODE_NAME[member.permissionMode]}), and ${this.app.machineName()} doesn't take messages for such chats from other machines' agents. The user can allow it on ${this.app.machineName()}: Settings → Agents together.`,
         "acts_without_asking",
       );
     }
     // That chat is waiting for this sender's answer: the answer goes back in the reply, not as a new message.
     if ([...this.waits.values()].some((w) => w.memberId === member.id && w.hubId === caller.hubId && w.chatId === fromChat)) {
-      throw new HttpError(409, `"${clean(room.name)}" on ${this.app.machineName()} is waiting for your answer to its message.`, "waiting_on_you");
+      throw new HttpError(409, `"${this.nameOf(room)}" on ${this.app.machineName()} is waiting for your answer to its message.`, "waiting_on_you");
     }
     this.rate(caller.hubId, "message", RATE_MESSAGES);
     const over = this.app.engine.overLimit(member.id);
@@ -326,7 +337,9 @@ export class CrossChat {
     const turnId = row?.turn_id ?? null;
     const running = this.app.engine.runningTurns(room.id);
     const busy = member ? this.app.engine.memberBusy(member.id) : false;
-    const approvalOf = (tid: string | undefined) => (tid ? this.app.engine.pendingApprovalFor(tid) : null);
+    // An approval or failure may quote the hidden answer or the command that was about to run.
+    const hidden = (tid: string) => this.app.store.repliesOf(tid).some((x) => x.hiddenAt);
+    const approvalOf = (tid: string | undefined) => (tid && !hidden(tid) ? this.app.engine.pendingApprovalFor(tid) : null);
     if (!turnId) {
       if (!busy) return { hub, state: "stopped", stateSince: null, approval: null, reply: null, error: null };
       const a = approvalOf(running[0]?.id);
@@ -338,7 +351,7 @@ export class CrossChat {
       const parts = this.app.store
         .messagesAfter(room.id, seq)
         .filter((x) => x.authorKind === "agent" && x.turnId === turnId && x.text.trim())
-        .map((x) => x.text.trim());
+        .map((x) => (x.hiddenAt ? "(The user keeps this answer from other agents.)" : x.text.trim()));
       return parts.length ? parts.join("\n\n") : null;
     };
     if (!turn) return { hub, state: "error", stateSince: null, approval: null, reply: null, error: "The reply that read it is gone." };
@@ -355,7 +368,7 @@ export class CrossChat {
     // Stopped or failed: a retry (after a stall or a restart) reads it again.
     const seen = member ? this.app.store.getLastSeen(member.id) : null;
     if (member && seen && seq > seen.seq && busy) return { hub, state: "working", stateSince: null, approval: null, reply: null, error: null };
-    return { hub, state: turn.status === "stopped" ? "stopped" : "error", stateSince: turn.endedAt ?? null, approval: null, reply: replyText(), error: turn.error ?? null };
+    return { hub, state: turn.status === "stopped" ? "stopped" : "error", stateSince: turn.endedAt ?? null, approval: null, reply: replyText(), error: turn.error && !hidden(turnId) ? turn.error : null };
   }
 
   /** A new chat started by another chat's agent: never more access than the sender has, in a folder that exists. */
@@ -718,7 +731,7 @@ export class CrossChat {
       if (refused) return refused;
       if (!this.active(member, first.turnId, signal)) return "Not sent: this reply stopped before the message was sent.";
       const room = this.app.store.getRoom(member.roomId);
-      const from = { chatId: member.roomId, chatName: room?.name ?? "a chat", agent: PROVIDER_INFO[member.provider]?.name ?? member.handle };
+      const from = { chatId: member.roomId, chatName: room ? chatNameFor(this.app.store, room) : "a chat", agent: PROVIDER_INFO[member.provider]?.name ?? member.handle };
       let posted: { messageId: string; duplicate?: boolean };
       try {
         posted = target.local
@@ -774,7 +787,7 @@ export class CrossChat {
         if (problem) return `Can't start a chat on ${clean(target.name)}: ${clean(problem, 250)}.`;
       }
       const room = this.app.store.getRoom(member.roomId);
-      const from = { chatId: member.roomId, chatName: room?.name ?? "a chat", agent: PROVIDER_INFO[member.provider]?.name ?? member.handle };
+      const from = { chatId: member.roomId, chatName: room ? chatNameFor(this.app.store, room) : "a chat", agent: PROVIDER_INFO[member.provider]?.name ?? member.handle };
       const title = clean(args.title) || "From another chat";
       const requestId = createHash("sha256").update([member.id, pre.anchor, target.hubId, "start", args.agent, title, args.folder ?? "", text.replace(/\s+/g, " ")].join("|")).digest("hex").slice(0, 40);
       const previous = this.outgoing(member, requestId);

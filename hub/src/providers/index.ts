@@ -601,6 +601,7 @@ export class Providers {
     }
     this.accountStatus.delete(`${p}:${id}`);
     this.forgetModels(`${p}:${id}`);
+    this.app.switches.accountGone(p, id);
     this.app.store.deleteUsage(p, id);
     writeSecret(apiKeySecret(p, id), null);
     rmSync(this.accountDir(p, id), { recursive: true, force: true });

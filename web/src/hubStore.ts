@@ -1,4 +1,5 @@
 import { withBookmark } from "./bookmarks";
+import { withHidden } from "./hidden";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { mergeTextDelta, type TextDelta } from "./stream";
 import { applyStepDelta, mergeStep, withFullDetail, type StepDelta } from "./steps";
@@ -17,6 +18,7 @@ import type {
   ImageEditorStatus,
   LoginFlow,
   MacDialog,
+  MessageCopy,
   MacStatus,
   Member,
   Message,
@@ -200,6 +202,14 @@ function newerMessage(snapshot: Message, live?: Message): Message {
   return live.updatedAt >= snapshot.updatedAt ? live : snapshot;
 }
 
+/**
+ * A chat's messages after it was switched to another agent (the `messages.author` event): the replies its member wrote
+ * until then keep the name of the agent that wrote them. One that has a name of its own already keeps that.
+ */
+export function withAuthor(messages: readonly Message[], e: { memberId: string; upTo: number; copy: MessageCopy }): Message[] {
+  return messages.map((m) => (m.authorKind === "agent" && m.memberId === e.memberId && !m.copy && typeof m.seq === "number" && m.seq <= e.upTo ? { ...m, copy: e.copy } : m));
+}
+
 const byId = <T extends { id: string }>(xs: T[]) => Object.fromEntries(xs.map((x) => [x.id, x]));
 
 /**
@@ -324,6 +334,8 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
   const pendingSteps = new Map<string, StepDelta[]>();
   /** Messages taken back while their room's history loaded, by room: a history answered before that doesn't bring them back. */
   const goneWhileLoading = new Map<string, Set<string>>();
+  /** What events said of messages while their room's history loaded, by room, in order: it may have been answered before. */
+  const changedWhileLoading = new Map<string, ((messages: Message[]) => Message[])[]>();
   /** Steps being fetched whole, with the changes that came meanwhile. */
   const stepFetches = new Map<string, { meanwhile: StepDelta[]; done: Promise<void> }>();
   const clearTextRecovery = () => {
@@ -500,6 +512,16 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
           // A message unsent or rewound away took its bookmark with it (no bookmark event says so).
           if (e.ids.some((id) => get().bookmarked?.[id] !== undefined)) set((s) => ({ bookmarked: e.ids.reduce<Record<string, number> | null>((b, id) => withBookmark(b, id, null), s.bookmarked) }));
           break;
+        case "messages.author":
+        case "messages.hidden": {
+          const change = (messages: Message[]) => (e.t === "messages.author" ? withAuthor(messages, e) : withHidden(messages, e.ids, e.hiddenAt));
+          changedWhileLoading.get(e.roomId)?.push(change);
+          set((s) => {
+            const rd = s.roomData[e.roomId];
+            return rd ? { roomData: { ...s.roomData, [e.roomId]: { ...rd, messages: change(rd.messages) } } } : s;
+          });
+          break;
+        }
         case "turns.removed":
           set((s) => {
             const rd = s.roomData[e.roomId];
@@ -843,6 +865,8 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
         set((s) => ({ roomData: { ...s.roomData, [roomId]: { ...cur, loading: true } } }));
         const gone = new Set<string>();
         goneWhileLoading.set(roomId, gone);
+        const changed: ((messages: Message[]) => Message[])[] = [];
+        changedWhileLoading.set(roomId, changed);
         try {
           const before = older ? (cur.messages[0] as Message & { seq?: number })?.seq : undefined;
           const res = await call<{
@@ -909,7 +933,7 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
               rooms: { ...s.rooms, [roomId]: keepPin(s.rooms[roomId], keepRead(s.rooms[roomId], (s.rooms[roomId]?.updatedAt ?? 0) > res.room.updatedAt ? s.rooms[roomId] : res.room)) },
               approvals,
               roomData: { ...s.roomData, [roomId]: {
-                messages: [...messages.values()].sort((a, b) => a.createdAt - b.createdAt),
+                messages: changed.reduce((list, change) => change(list), [...messages.values()].sort((a, b) => a.createdAt - b.createdAt)),
                 turns, activities: acts, loaded: true, loading: false, error: null, hasMore: res.hasMore, totals: res.totals,
               } },
             };
@@ -921,6 +945,7 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
           set((s) => ({ roomData: { ...s.roomData, [roomId]: { ...(s.roomData[roomId] ?? cur), loading: false, error } } }));
         } finally {
           if (goneWhileLoading.get(roomId) === gone) goneWhileLoading.delete(roomId);
+          if (changedWhileLoading.get(roomId) === changed) changedWhileLoading.delete(roomId);
           if (valid()) historyRequests.delete(roomId);
         }
       },
