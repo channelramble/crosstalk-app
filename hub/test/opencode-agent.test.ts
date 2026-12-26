@@ -710,7 +710,7 @@ describe("OpenCode's driver", () => {
   test("Always allow is read from the saved session each time: one taken back asks at once, and a later save doesn't bring it back", async () => {
     const saved: Record<string, unknown> = { opencodeAllowed: { commands: ["git status:*"] } };
     const shell = (id: string, command: string) => ({ ask: { toolCallId: id, title: command, kind: "execute", rawInput: { command } } });
-    const s = scripted({ prompts: [[shell("a", "git status"), { sleep: 60 }, shell("b", "git status -s"), shell("c", "ls -la"), text("Done.")]] });
+    const s = scripted({ prompts: [[shell("a", "git status"), text("Checked."), shell("b", "git status -s"), shell("c", "ls -la"), text("Done.")]] });
     const ctx = { ...ctxFor(s.env, s.dir, { mode: "ask", session: saved }), latestSession: () => saved } as DriverContext;
     const d = new OpenCodeDriver(ctx, FAKE, { browserUrl: async () => null, runDir: join(s.dir, "run"), settleMs: 0 });
     cleanups.push(() => d.dispose());
@@ -720,11 +720,14 @@ describe("OpenCode's driver", () => {
       Object.assign(saved, p);
       original(p);
     };
-    const running = d.runTurn(turn(), sink);
-    await Bun.sleep(30);
-    // Taken back in the middle of the reply.
-    saved.opencodeAllowed = {};
-    expect(await running).toEqual({ ok: true });
+    // Revoke after the first command has been allowed, before the next one. Starting the driver alone
+    // can take longer than a timer, which used to revoke the rule before the first command arrived.
+    const write = sink.text;
+    sink.text = (delta) => {
+      write(delta);
+      if (delta === "Checked.") saved.opencodeAllowed = {};
+    };
+    expect(await d.runTurn(turn(), sink)).toEqual({ ok: true });
     expect(out.approvals.map((a) => a.title)).toEqual(["git status -s", "ls -la"]);
     expect(saved.opencodeAllowed).toEqual({ commands: ["ls:*"] });
   });
