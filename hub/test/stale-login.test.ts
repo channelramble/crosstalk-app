@@ -690,6 +690,7 @@ describe("a stale sign-in, end to end", () => {
     await until(() => h.app.signIns.get(session.id).wantsCode, "the paste box");
     h.app.signIns.sendCode(session.id, `page-code-4e1b77c0#${readFileSync(process.env.FAKE_CLAUDE_LOGIN_STATE_OUT!, "utf8").trim()}`);
     await until(() => h.app.signIns.get(session.id).state === "done", "the sign-in");
+    await until(() => h.app.store.getUsage("claude")?.windows.some((w) => w.label === "Weekly" && w.usedPercent === 23) === true, "the plan check after sign-in");
     expect(h.app.signIns.needs()).toEqual([]);
     // The process that failed was doing nothing: it's gone, so the next reply's process reads the new sign-in at once.
     h.app.engine.retry(h.chat.id);
