@@ -23,6 +23,8 @@ export interface SpawnOptions {
   provider?: Provider | null;
   cwd?: string;
   env?: Record<string, string | undefined>;
+  /** False for a complete, already filtered environment (an isolated account's sign-in). */
+  inheritEnv?: boolean;
   cols?: number;
   rows?: number;
 }
@@ -66,7 +68,7 @@ export class PtyManager {
       },
     });
     const env: Record<string, string> = {};
-    for (const [k, v] of Object.entries({ ...process.env, TERM: "xterm-256color", COLORTERM: "truecolor", ...opts.env })) {
+    for (const [k, v] of Object.entries({ ...(opts.inheritEnv === false ? {} : process.env), TERM: "xterm-256color", COLORTERM: "truecolor", ...opts.env })) {
       if (v !== undefined) env[k] = v;
     }
     try {

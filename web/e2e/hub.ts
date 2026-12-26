@@ -33,6 +33,7 @@ process.env.CROSSTALK_REFUSELESS_URL = "http://127.0.0.1:9";
 // An API-key account's Claude models are never asked of Anthropic (its Models API) from a test hub.
 process.env.CROSSTALK_ANTHROPIC_API_URL = "http://127.0.0.1:9";
 process.env.CLAUDE_CONFIG_DIR = join(dir, "claude");
+process.env.FAKE_CLAUDE_MAIN_DIR = process.env.CLAUDE_CONFIG_DIR;
 process.env.CODEX_HOME = join(dir, "codex");
 process.env.CROSSTALK_HOME = join(dir, "home");
 mkdirSync(process.env.CROSSTALK_HOME);
@@ -41,6 +42,10 @@ const { App } = await import("../../hub/src/app");
 const { startServer } = await import("../../hub/src/server");
 const { registerDriver } = await import("../../hub/src/agents");
 const { ClaudeDriver } = await import("../../hub/src/agents/claude");
+// The phone login can run end to end against fake-claude. Only its local auth status check is needed.
+const { registerProvider } = await import("../../hub/src/providers");
+const { claudeProvider } = await import("../../hub/src/providers/claude");
+registerProvider({ id: "claude", binNames: [], extraPaths: [], versionArgs: [], installCommand: null, checkAuth: claudeProvider.checkAuth });
 const { CodexDriver } = await import("../../hub/src/agents/codex");
 registerDriver("claude", (ctx) => new ClaudeDriver(ctx, join(import.meta.dir, "../../hub/test/fixtures/fake-claude")));
 registerDriver("codex", (ctx) => new CodexDriver(ctx, join(import.meta.dir, "../../hub/test/fixtures/fake-codex-app")));

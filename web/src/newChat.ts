@@ -2,6 +2,7 @@
 // then the AI services you've added, then the model servers running on this machine that aren't added yet, so starting
 // a chat with a model of your own is one tap, like starting one with Claude Code.
 
+import { isClaudePlan } from "./accounts";
 import { CHAT_PROVIDERS, PROVIDER_INFO, SERVICE_AGENTS, isServiceAgent, serviceAgentFor, serviceModelPick, serviceModelsKept, serviceWorks, type AgentAccount, type ChatProvider, type ServiceAgent, type LocalServer, type ModelOption } from "@crosstalk/shared";
 import { serviceWhere, serviceWhereWords, type ServiceWhere } from "./chatIdentity";
 import type { Choice } from "./templates";
@@ -187,18 +188,22 @@ export function accountAnswers(accounts: AgentAccount[], provider: ServiceAgent,
   return a ? a.signedIn : id === "default" ? main ?? null : null;
 }
 
+/** Changing accounts also changes the model list. Keep permissions, but drop the old account's model settings. */
+export function newChatAccount<C extends Choice>(base: C, account: string): C {
+  return { ...base, account, model: "", effort: "", ...(base.helperModel !== undefined ? { helperModel: "" } : {}) };
+}
+
 /**
  * The choice New chat opens with for an agent: yours (`base`, from your saved defaults), unless its account is signed
- * out and another of the agent's accounts can answer — a second sign-in, an API key, a service of yours. Then the first
- * of those, so someone who has only added an AI service never starts on "Main · not signed in" and gets an error for a
- * first reply. The model, effort and helper model go, as they do when the account is switched by hand: they were
- * picked for the other account's models. With no account that can answer, yours stays and New chat offers the sign-in.
+ * out and another of the agent's accounts can answer. Prefer another Claude subscription over a metered key or
+ * service, even when the key was added first. Otherwise keep account order. With no account that can answer,
+ * yours stays and New chat offers the sign-in.
  */
 export function answeringChoice<C extends Choice>(base: C, provider: ServiceAgent, accounts: AgentAccount[], main?: boolean | null): C {
   if (accountAnswers(accounts, provider, base.account, main) !== false) return base;
-  const other = accounts.find((a) => a.provider === provider && a.signedIn === true);
-  if (!other) return base;
-  return { ...base, account: other.id, model: "", effort: "", ...(base.helperModel !== undefined ? { helperModel: "" } : {}) };
+  const ready = accounts.filter((a) => a.provider === provider && a.signedIn === true);
+  const other = ready.find(isClaudePlan) ?? ready[0];
+  return other ? newChatAccount(base, other.id) : base;
 }
 
 /**

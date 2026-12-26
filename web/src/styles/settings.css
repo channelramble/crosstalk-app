@@ -333,6 +333,20 @@
 .acct-row {
   padding: 14px 0 12px;
 }
+.add-claude {
+  margin-top: 10px;
+  min-height: 44px;
+}
+.acct-meter-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.acct-limits {
+  margin: 9px 0;
+}
+.acct-limits .usage-line {
+  grid-template-columns: minmax(56px, 30%) minmax(26px, 1fr) auto;
+}
 .acct-name {
   font-size: 16px;
 }

@@ -5,7 +5,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 import { useShallow } from "zustand/react/shallow";
 import { ArrowLeftRight, ChevronRight, Plus } from "lucide-react";
 import { permissionInfo, type Member, type ModelOption, type Room, type RoomDefaults, type ServiceAgent, type SwitchPlan, type SwitchRequest, type SwitchResult } from "@crosstalk/shared";
-import { accountKey, memberAccount } from "../accounts";
+import { accountKey, isClaudePlan, memberAccount } from "../accounts";
 import { api, ApiError } from "../api";
 import { effortInForce, effortWord, isBusy, modelWord } from "../chatSettings";
 import { listedModel } from "../models";
@@ -18,6 +18,9 @@ import { loadSpend } from "../useSpend";
 import { Part, SwitchRow } from "./AgentChoices";
 import { AgentOptions } from "./AgentOptions";
 import { UsageLine } from "./HomeScreen";
+import { AddClaudeAccountButton } from "./AddClaudeAccount";
+import { useMachineName } from "./MachinePicker";
+import { openSignIn } from "../signInSheet";
 import { openAiServices } from "./ServiceKey";
 
 /** What Switch agent opens for. */
@@ -236,6 +239,7 @@ export function SwitchDialog({ room, member, ask, machine, onClose, onDone }: { 
             ))}
           </div>
           {!list.length && <p className="small muted">Nobody else is set up on {machine ?? "this machine"} yet. Add an account or an AI service, and it can go on here.</p>}
+          <AddClaudeAccountButton />
           <button type="button" className="link-btn sw-add" onClick={() => (onDone(), openAiServices())}>
             <Plus size={13} aria-hidden="true" /> Add an account or AI service
           </button>
@@ -313,16 +317,22 @@ const RowAvatar = ({ row }: { row: SwitchTo }) => (row.where ? <ServiceAvatar wh
 
 /** One that can go on: who it is, and how much is left of its fullest limit. */
 function Row({ row, onPick }: { row: SwitchTo; onPick: () => void }) {
+  const machine = useMachineName();
+  const key = accountKey(row.provider, row.account);
+  const account = useStore((s) => s.accounts[key]);
+  const needsLogin = useStore((s) => row.provider === "claude" && s.signIns !== null && !!s.providers.claude?.installed)
+    && account && isClaudePlan(account) && account.signedIn === false;
   return (
-    <button type="button" className="choice-card dup-dest sw-row" disabled={!!row.why} onClick={onPick}>
+    <button type="button" className="choice-card dup-dest sw-row" data-switch-account={key} disabled={!!row.why && !needsLogin}
+      onClick={(e) => needsLogin ? openSignIn({ provider: "claude", account: row.account, accountLabel: account.label, machineKey: useStore.getState().active, machine, opener: e.currentTarget }) : onPick()}>
       <RowAvatar row={row} />
       <span className="dup-dest-text">
         <span className="choice-card-title">{row.title}</span>
-        <span className="choice-card-help">{row.why ?? row.help}</span>
+        <span className="choice-card-help">{needsLogin ? "Sign in to use this account" : row.why ?? row.help}</span>
         {!row.why && row.out && <span className="sw-out">{row.out}</span>}
         {!row.why && row.limit && <UsageLine w={row.limit} />}
       </span>
-      {!row.why && <ChevronRight size={16} className="muted" aria-hidden="true" />}
+      {(!row.why || needsLogin) && <ChevronRight size={16} className="muted" aria-hidden="true" />}
     </button>
   );
 }

@@ -500,11 +500,17 @@ export const claudeProvider: ProviderModule = {
       purpose: "login",
       provider: "claude",
       env: { ...app.providers.agentEnv(), BROWSER: "/bin/false" },
+      inheritEnv: false,
       cwd: homedir(),
       cols: 100,
       rows: 26,
     });
-    void app.pty.waitExit(pty.id).then(() => app.providers.refresh("claude"));
+    const account = app.providers.currentAccount("claude");
+    void app.pty.waitExit(pty.id).then(async (code) => {
+      if (!app.providers.hasAccount("claude", account)) return;
+      const status = await app.providers.refresh("claude");
+      if (code === 0 && status.signedIn) await app.providers.refreshClaudeUsage(account);
+    }).catch(() => {}); // Account removed while the terminal was closing.
     return {
       kind: "terminal",
       provider: "claude",
@@ -515,7 +521,8 @@ export const claudeProvider: ProviderModule = {
   },
 
   async logout(app, bin) {
-    await run([bin, "auth", "logout"], { env: app.providers.agentEnv(), timeoutMs: 20_000, cwd: homedir() });
+    const result = await run([bin, "auth", "logout"], { env: app.providers.agentEnv(), timeoutMs: 20_000, cwd: homedir() });
+    if (result.code !== 0) throw new Error("Claude Code couldn't sign out of this account. Try again.");
   },
 
   async listModels(app, bin) {
@@ -603,7 +610,10 @@ export const claudeProvider: ProviderModule = {
   async refreshUsage(app, bin) {
     // `/usage` is a local command: it reads plan usage without a model call. --no-session-persistence: a check
     // isn't a conversation, so it mustn't leave a session behind in the user's session list.
+    const accountId = app.providers.currentAccount("claude");
+    const profile = app.providers.claudeProfile(accountId);
     const r = await run([bin, "-p", "/usage", "--output-format", "json", "--no-session-persistence"], { env: app.providers.agentEnv(), timeoutMs: 45_000, cwd: checkFolder() });
+    if (profile.aborted || !app.providers.hasAccount("claude", accountId)) return;
     let text = r.stdout;
     try {
       const j = JSON.parse(r.stdout);
@@ -614,7 +624,6 @@ export const claudeProvider: ProviderModule = {
     }
     if (!text.trim()) return;
     const windows = parseClaudeUsage(text);
-    const accountId = app.providers.currentAccount("claude");
     const prev = app.store.getUsage("claude", accountId);
     const st = app.providers.get("claude");
     const snap: UsageSnapshot = {

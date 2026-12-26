@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { settingsPath, DEFAULT_ACCOUNT, MULTI_ACCOUNT_PROVIDERS, PROVIDER_INFO, isServiceOnlyAgent, noSignInWords, type AgentAccount, type EndpointInfo, type EndpointProbe, type LoginFlow, type ModelCatalog, type ModelOption, type Provider, type Protocol, type ProviderStatus } from "@crosstalk/shared";
+import { settingsPath, memberAccount, DEFAULT_ACCOUNT, MULTI_ACCOUNT_PROVIDERS, PROVIDER_INFO, isServiceOnlyAgent, noSignInWords, type AgentAccount, type EndpointInfo, type EndpointProbe, type LoginFlow, type ModelCatalog, type ModelOption, type Provider, type Protocol, type ProviderStatus } from "@crosstalk/shared";
 import type { App } from "../app";
 import { endpointOutputLimit } from "../agents/driver";
 import { HOME, HUB_VERSION, readSecrets, writeSecret } from "../config";
@@ -121,7 +121,7 @@ const accountScope = new AsyncLocalStorage<{ provider: Provider; account: string
 
 /** Credentials that would override an extra account's own sign-in if inherited from the hub's environment. */
 const INHERITED_AUTH: Partial<Record<Provider, string[]>> = {
-  claude: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"],
+  claude: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS", "CLAUDE_CODE_OAUTH_TOKEN"],
   codex: ["OPENAI_API_KEY", "CODEX_API_KEY"],
   gemini: ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_CLOUD_PROJECT"],
   antigravity: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
@@ -219,7 +219,51 @@ export class Providers {
   private modelsFailed = new Map<string, { at: number; catalog: ModelCatalog }>();
   private contextChecking = new Set<string>();
 
+  /** A pending CLI check belongs to one sign-in, even if the same profile gets another sign-in while it runs. */
+  private claudeChecks = new Map<string, AbortController>();
+  private claudeAuthSequence = 0;
+  private claudeAuthApplied = new Map<string, number>();
+
   constructor(private app: App) {}
+
+  claudeProfile(id: string): AbortSignal {
+    let current = this.claudeChecks.get(id);
+    if (!current) this.claudeChecks.set(id, current = new AbortController());
+    return current.signal;
+  }
+
+  private invalidateClaudeChecks(id: string) {
+    this.claudeChecks.get(id)?.abort();
+    this.claudeChecks.delete(id);
+    const key = `claude:${id}`;
+    this.modelsListing.delete(key);
+    this.contextChecking.delete(key);
+  }
+
+  /** The extra account's ID is stable across sign-ins. Its plan, entitlement and usage may all have changed. */
+  private claudeStatusChanged(id: string, prev: ProviderStatus | undefined, st: ProviderStatus): boolean {
+    if (st.signedIn === null) return false; // A failed check tells us nothing about who is signed in.
+    const usage = this.app.store.getUsage("claude", id);
+    const changed = prev && (prev.signedIn !== st.signedIn || prev.account !== st.account || prev.plan !== st.plan || prev.authMethod !== st.authMethod);
+    // A sign-in may also have changed while the hub was stopped.
+    // A live rate-limit update can arrive before /usage knows the email and plan.
+    const oldUsage = usage && (!st.signedIn || (usage.account && usage.account !== st.account) || (usage.plan && usage.plan !== st.plan));
+    if (!changed && !oldUsage) return false;
+    this.invalidateClaudeChecks(id);
+    // An idle CLI can still hold the previous login in memory. Leave other profiles and working chats alone.
+    this.app.engine.renewIdle((m) => m.provider === "claude" && memberAccount(m) === id);
+    const key = `claude:${id}`;
+    this.modelCache.delete(key);
+    this.modelsFailed.delete(key);
+    for (const kv of ["modelContext", "modelFirstSeen", "modelLookups"]) this.dropKv(kv, key);
+    if (usage) {
+      this.app.store.deleteUsage("claude", id);
+      this.app.bus.emit({ t: "usage", usage: { provider: "claude", accountId: id, account: st.account, plan: st.plan, windows: [], credits: null, note: null, updatedAt: Date.now() } });
+    }
+    // No old list should remain in an open picker if the new check fails.
+    if (this.modelsAsked.has(key)) this.app.bus.emit({ t: "models", catalog: { provider: "claude", accountId: id, models: [], live: false, error: null, checkedAt: Date.now() } });
+    return true;
+  }
 
   /** The folder an extra account's sign-in lives in. */
   accountDir(p: Provider, account: string): string {
@@ -370,7 +414,7 @@ export class Providers {
       this.saveAccounts(saved.map((a) => (a === cur ? next : a)));
     } else {
       const name = (input.label ?? "").trim().slice(0, 40) || models[0].split("/").pop()!.slice(0, 40);
-      if (saved.some((a) => a.provider === p && a.label.toLowerCase() === name.toLowerCase())) throw new HttpError(409, `There's already a ${PROVIDER_INFO[p].name} account called "${name}"`);
+      this.checkLabel(saved, p, name);
       id = crypto.randomUUID().slice(0, 8);
       this.saveAccounts([...saved, { provider: p, id, label: name, kind: "endpoint", ...fields, ...mergeEndpointFields(undefined, changed) }]);
     }
@@ -503,15 +547,23 @@ export class Providers {
     }
   }
 
+  private checkLabel(saved: SavedAccount[], p: Provider, name: string, id?: string) {
+    // Main has no saved row until it is renamed.
+    const main = p === "claude" && id !== DEFAULT_ACCOUNT && name.toLowerCase() === "main" && !saved.some((a) => a.provider === p && a.id === DEFAULT_ACCOUNT);
+    if (main || saved.some((a) => a.provider === p && a.id !== id && a.label.toLowerCase() === name.toLowerCase())) throw new HttpError(409, `There's already a ${PROVIDER_INFO[p].name} account called "${name}"`);
+  }
+
   addAccount(p: Provider, label: string): AgentAccount {
     noSignIn(p);
     if (!MULTI_ACCOUNT_PROVIDERS.includes(p)) throw new HttpError(400, `${PROVIDER_INFO[p]?.name ?? p} can only use one account on a hub`);
     const name = label.trim().slice(0, 40) || "Another account";
     const saved = this.saved();
-    if (saved.some((a) => a.provider === p && a.label.toLowerCase() === name.toLowerCase())) throw new HttpError(409, `There's already a ${PROVIDER_INFO[p].name} account called "${name}"`);
+    this.checkLabel(saved, p, name);
     const id = crypto.randomUUID().slice(0, 8);
     this.saveAccounts([...saved, { provider: p, id, label: name }]);
     mkdirSync(this.accountDir(p, id), { recursive: true, mode: 0o700 });
+    // A brand new Claude profile has no sign-in, even if someone cancels its first sign-in sheet.
+    if (p === "claude") this.accountStatus.set(`${p}:${id}`, { ...this.blank(p), signedIn: false });
     this.emitAccount(p, id);
     return this.account(p, id);
   }
@@ -545,7 +597,7 @@ export class Providers {
       }
     } else {
       const name = (opts.label ?? "").trim().slice(0, 40) || "API key";
-      if (saved.some((a) => a.provider === p && a.label.toLowerCase() === name.toLowerCase())) throw new HttpError(409, `There's already a ${PROVIDER_INFO[p].name} account called "${name}"`);
+      this.checkLabel(saved, p, name);
       id = crypto.randomUUID().slice(0, 8);
       this.saveAccounts([...saved, { provider: p, id, label: name, kind: "apikey", ...(workspaceId ? { workspaceId } : {}) }]);
     }
@@ -576,7 +628,7 @@ export class Providers {
     if (!name) throw new HttpError(400, "Give the account a name");
     if (!this.hasAccount(p, id)) throw new HttpError(404, "No such account");
     const saved = this.saved();
-    if (saved.some((a) => a.provider === p && a.id !== id && a.label.toLowerCase() === name.toLowerCase())) throw new HttpError(409, `There's already a ${PROVIDER_INFO[p].name} account called "${name}"`);
+    this.checkLabel(saved, p, name, id);
     const rest = saved.filter((a) => !(a.provider === p && a.id === id));
     const cur = saved.find((a) => a.provider === p && a.id === id);
     this.saveAccounts([...rest, { ...cur, provider: p, id, label: name }].sort((a, b) => saved.findIndex((x) => x.id === a.id) - saved.findIndex((x) => x.id === b.id)));
@@ -590,6 +642,12 @@ export class Providers {
     if (!this.hasAccount(p, id)) throw new HttpError(404, "No such account");
     const users = this.app.store.listRooms().flatMap((r) => this.app.store.listMembers(r.id).filter((m) => m.provider === p && m.config?.account === id).map((m) => `@${m.handle} in ${r.name}`));
     if (users.length) throw new HttpError(409, `Switch these agents to another account first: ${users.join(", ")}`);
+    if (p === "claude") {
+      this.app.signIns?.endFor(p, id, "This account was removed.");
+      this.endLogin(p, id);
+      this.invalidateClaudeChecks(id);
+      this.claudeAuthApplied.delete(id);
+    }
     this.saveAccounts(this.saved().filter((a) => !(a.provider === p && a.id === id)));
     // If new agents of this kind defaulted to it, they go back to the main account.
     const defaults = this.app.defaults();
@@ -642,6 +700,7 @@ export class Providers {
     }
     const mod = modules.get(p);
     const bin = this.which(p);
+    const check = p === "claude" ? ++this.claudeAuthSequence : 0;
     const st = { ...this.blank(p), checkedAt: Date.now(), installed: !!bin, binPath: bin, version: this.statuses.get(p)?.version ?? null };
     if (bin && mod?.checkAuth) {
       try {
@@ -650,9 +709,17 @@ export class Providers {
         st.error = e instanceof Error ? e.message : String(e);
       }
     }
+    // An overlapping check only wins once it has actually finished. A sign-in being confirmed needs a real answer.
+    if (p === "claude") {
+      if (!this.hasAccount(p, id)) throw new HttpError(404, "No such account");
+      if ((this.claudeAuthApplied.get(id) ?? 0) > check) return this.account(p, id);
+      this.claudeAuthApplied.set(id, check);
+    }
     const prev = this.accountStatus.get(`${p}:${id}`);
     this.accountStatus.set(`${p}:${id}`, st);
-    if (prev && (prev.version !== st.version || prev.signedIn !== st.signedIn)) this.agentChanged(p, id);
+    if (p === "claude" && this.claudeStatusChanged(id, prev, st)) {
+      if (st.signedIn) this.agentChanged(p, id);
+    } else if (prev && (prev.version !== st.version || prev.signedIn !== st.signedIn)) this.agentChanged(p, id);
     this.emitAccount(p, id);
     // Signed in: a sign-out recorded for it (signin.ts) is over.
     this.app.signIns?.statusChecked(p, id, st.signedIn);
@@ -723,6 +790,7 @@ export class Providers {
       return this.accountStatus.get(`${p}:${scoped}`) ?? this.blank(p);
     }
     const mod = modules.get(p);
+    const check = p === "claude" ? ++this.claudeAuthSequence : 0;
     const st = this.blank(p);
     st.checkedAt = Date.now();
     if (!mod) return st;
@@ -757,9 +825,15 @@ export class Providers {
     }
     // How the hub keeps Claude Code up to date (claudeUpdates.ts), for its line in Settings → Accounts.
     if (p === "claude") st.updates = this.app.claudeUpdates?.state() ?? null;
+    if (p === "claude") {
+      if ((this.claudeAuthApplied.get(DEFAULT_ACCOUNT) ?? 0) > check) return this.get(p);
+      this.claudeAuthApplied.set(DEFAULT_ACCOUNT, check);
+    }
     const prev = this.statuses.get(p);
     this.statuses.set(p, st);
-    if (prev && (prev.version !== st.version || prev.signedIn !== st.signedIn)) this.agentChanged(p, DEFAULT_ACCOUNT);
+    if (p === "claude" && this.claudeStatusChanged(DEFAULT_ACCOUNT, prev, st)) {
+      if (st.signedIn) this.agentChanged(p, DEFAULT_ACCOUNT);
+    } else if (prev && (prev.version !== st.version || prev.signedIn !== st.signedIn)) this.agentChanged(p, DEFAULT_ACCOUNT);
     this.app.bus.emit({ t: "provider", status: st });
     this.emitAccount(p, DEFAULT_ACCOUNT);
     // Signed in: a sign-out recorded for it (signin.ts) is over.
@@ -770,6 +844,20 @@ export class Providers {
   async refreshAll() {
     await Promise.all([...modules.keys()].map((p) => this.refresh(p).catch((e) => log.warn(`${p}: ${e}`))));
     await Promise.all(this.saved().filter((a) => a.id !== DEFAULT_ACCOUNT).map((a) => this.refreshAccount(a.provider, a.id).catch((e) => log.warn(`${a.provider}/${a.label}: ${e}`))));
+  }
+
+  /** A new plan sign-in gets its own numbers now, without asking every other account. */
+  async refreshClaudeUsage(id: string) {
+    try {
+      if (!this.hasAccount("claude", id)) return;
+      const a = this.account("claude", id);
+      if (!a.signedIn || a.kind !== "signin") return;
+      const mod = modules.get("claude");
+      const bin = this.which("claude");
+      if (mod?.refreshUsage && bin) await this.forAccount("claude", id, () => mod.refreshUsage!(this.app, bin));
+    } catch (e) {
+      log.debug(`usage claude/${id}: ${e}`);
+    }
   }
 
   async refreshUsage(p?: Provider) {
@@ -813,7 +901,9 @@ export class Providers {
     if (!opts.fresh && !hit && failed && Date.now() - failed.at < MODEL_LIST_RETRY) return failed.catalog;
     let job = this.modelsListing.get(key);
     if (!job) {
-      job = this.askForModels(p, id, hit?.catalog ?? null).finally(() => this.modelsListing.delete(key));
+      job = this.askForModels(p, id, hit?.catalog ?? null).finally(() => {
+        if (this.modelsListing.get(key) === job) this.modelsListing.delete(key);
+      });
       this.modelsListing.set(key, job);
     }
     // An older list is answered at once while the agent is asked again (clients hear of a change as an event).
@@ -834,20 +924,24 @@ export class Providers {
     const catalog: ModelCatalog = { provider: p, accountId: id, models: ep ? this.withToolCost(p, id, endpointModelOptions(ep, null)) : (mod?.modelHints ?? []), live: false, error: null, ...(ep ? {} : { checkedAt: Date.now() }) };
     if (!ep && (!mod?.listModels || !bin)) return catalog;
     // Everything the agent listed, with any More model left out for running another model: sizing checks those again.
+    const profile = p === "claude" ? this.claudeProfile(id) : null;
     let listed: ModelOption[] = [];
     try {
       if (ep) {
         const live = await this.app.services.endpointModels(ep);
+        if (profile?.aborted) return { ...catalog, models: [] };
         this.rememberContexts(p, id, live);
         catalog.models = this.withToolCost(p, id, endpointModelOptions(this.endpointOf(p, id) ?? ep, live));
       } else {
         listed = await this.forAccount(p, id, () => mod!.listModels!(this.app, bin!));
+        if (profile?.aborted) return { ...catalog, models: [] };
         catalog.models = this.withKnown(p, id, this.runnable(key, listed), before);
         catalog.gone = this.goneModels(key, catalog.models);
       }
       catalog.live = true;
       if (ep) catalog.checkedAt = Date.now();
     } catch (e) {
+      if (profile?.aborted) return { ...catalog, models: [] };
       catalog.error = e instanceof Error ? e.message : String(e);
       log.debug(`models ${p}: ${catalog.error}`);
       if (ep && before?.checkedAt) {
@@ -1004,9 +1098,11 @@ export class Providers {
     const saved = this.savedContext()[key];
     const unsized = !saved || models.some((m) => !(m.id in saved.models));
     if (!unsized && Date.now() - saved.at < MODEL_CONTEXT_TTL) return;
+    const profile = p === "claude" ? this.claudeProfile(id) : null;
     this.contextChecking.add(key);
     try {
       const found = await this.forAccount(p, id, () => mod.modelContext!(this.app, bin, models));
+      if (profile?.aborted) return;
       // A model the agent didn't size this time keeps what it had (a model not on this plan counts as asked, not as
       // unknown forever); full names learned before stay too, for helper agents.
       const sizes: Record<string, ModelContextInfo> = {};
@@ -1026,7 +1122,7 @@ export class Providers {
     } catch (e) {
       log.debug(`model context ${p}: ${e instanceof Error ? e.message : e}`);
     } finally {
-      this.contextChecking.delete(key);
+      if (!profile?.aborted) this.contextChecking.delete(key);
     }
   }
 
@@ -1122,6 +1218,13 @@ export class Providers {
   /** Sign-in terminals started from Settings (LoginFlow "terminal"), by agent and account, while they may be running. */
   private loginTerminals = new Map<string, string>();
 
+  private checkClaudeSignIn(id: string) {
+    // These two kinds use Main's config directory. A CLI logout there would sign Main out instead.
+    if (this.saved().some((a) => a.provider === "claude" && a.id === id && (a.kind === "apikey" || a.kind === "endpoint"))) {
+      throw new HttpError(409, "This Claude account uses a key or model server. Manage it in Accounts instead.", "not_signin");
+    }
+  }
+
   /**
    * The agent's own sign-in, the older way: a terminal every device of yours sees (or Codex's device code). One sign-in
    * per agent and account, whichever way it started: one from the phone's sheet (signin.ts) for the same account ends,
@@ -1131,6 +1234,7 @@ export class Providers {
     noSignIn(p);
     const mod = modules.get(p);
     if (!mod?.startLogin) throw new Error(`Sign-in for ${p} isn't available`);
+    if (p === "claude") this.checkClaudeSignIn(this.currentAccount(p));
     const bin = this.bin(p);
     const account = this.currentAccount(p);
     this.app.signIns?.endFor(p, account, "Another sign-in for this account started, so this one stopped.");
@@ -1161,6 +1265,12 @@ export class Providers {
     noSignIn(p);
     const mod = modules.get(p);
     if (!mod?.logout) throw new Error(`Sign-out for ${p} isn't available`);
+    if (p === "claude") {
+      const id = this.currentAccount(p);
+      this.checkClaudeSignIn(id);
+      this.app.signIns?.endFor(p, id, "Sign-in stopped because you signed out.");
+      this.endLogin(p, id);
+    }
     await mod.logout(this.app, this.bin(p));
     await this.refresh(p);
   }

@@ -4,7 +4,7 @@ import { ArrowLeftRight, Clock, Copy, FastForward, History, MonitorSmartphone, P
 import { EFFORT_LABELS, OTHER_MODELS_WORK, PROVIDER_INFO, helperAtWork, isNoReadNowAgent, isNoRewindAgent, isServiceKeyRefusal, turnOrder, type Approval, type ChatProvider, type Member, type Message, type Room, type SignInNeed, type Turn } from "@crosstalk/shared";
 import { olderThan } from "../version";
 import { ApiError, api } from "../api";
-import { memberAccount } from "../accounts";
+import { accountKey, isClaudePlan, memberAccount } from "../accounts";
 import { chatIdentity, identityWhere } from "../chatIdentity";
 import { machineName, pendingApprovals, selectRoomMembers, useMachines, usesApiKey, useStore } from "../store";
 import { machineTag } from "../chatList";
@@ -416,10 +416,12 @@ export function ChatScreen({ room }: { room: Room }) {
   const modelName = member && (member.resolvedModel ?? member.model) ? modelWord(member, headCatalog?.models ?? []) : null;
   // Which agent it is, the avatar and the message box say: the line has room for the model and the folder. A group
   // chat's line names its agents.
+  const login = !group && member?.provider === "claude" ? accounts[accountKey("claude", memberAccount(member))] : undefined;
+  const planLabel = login && isClaudePlan(login) && Object.values(accounts).some((a) => a.id !== login.id && isClaudePlan(a)) ? login.label : null;
   const sub = group
     ? [groupNames(members) || "No agents yet", folderName(room.cwd)].join(" · ")
     : // A chat on a service names the service first: its model alone wouldn't say what it runs on.
-      [identity.service ? identity.name : null, modelName, effort ? `${EFFORT_LABELS[effort] ?? effort} effort` : null, folderName(room.cwd)].filter(Boolean).join(" · ");
+      [identity.service ? identity.name : planLabel, modelName, effort ? `${EFFORT_LABELS[effort] ?? effort} effort` : null, folderName(room.cwd)].filter(Boolean).join(" · ");
   // What the messages' notes call the chat's agent; in a group chat, the agent that wrote a reply.
   const agentName = group ? "the agents" : identity.name;
   const nameOf = (memberId: string | null | undefined) => (group ? (memberId && memberById[memberId] ? `@${memberById[memberId].handle}` : "the agent") : identity.name);

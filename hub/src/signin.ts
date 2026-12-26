@@ -292,6 +292,9 @@ export class SignIns implements SignInHooks {
   firstLinkMs = FIRST_LINK_MS;
 
   constructor(private app: App) {
+    app.bus.on((e) => {
+      if (e.t === "account.deleted" && e.provider === "claude" && this.needMap.delete(key(e.provider, e.id))) this.saveNeeds();
+    });
     try {
       const saved = JSON.parse(app.store.kvGet("signInNeeds") ?? "[]") as SignInNeed[];
       for (const n of Array.isArray(saved) ? saved : []) if (n && typeof n.provider === "string" && typeof n.account === "string") this.needMap.set(key(n.provider, n.account), n);
@@ -698,6 +701,9 @@ export class SignIns implements SignInHooks {
       if (!userCode) return `Open the sign-in link on any device and sign in.`;
       return live.confirmCode ? `Open the sign-in link on any device, sign in, and check it shows this code: ${userCode}.` : `Open the sign-in link on any device, sign in, and enter this code: ${userCode}.`;
     }
+    if (url && s.provider === "claude" && s.account !== DEFAULT_ACCOUNT) {
+      return `Sign in with the Claude account you want to use for “${s.accountLabel}”. If the page shows a different email, open the link in a private tab. Copy the whole code and paste it here.`;
+    }
     const who = s.provider === "claude" ? "the Claude account that has your plan" : s.provider === "gemini" ? "your Google account" : "your account";
     return url ? `Open the sign-in link and sign in with ${who}. The page then shows a code: copy all of it and paste it here.` : `Starting ${agent}'s sign-in…`;
   }
@@ -733,6 +739,7 @@ export class SignIns implements SignInHooks {
     this.update(live, { state: "checking", wantsCode: false, words: `Checking ${agent}'s sign-in…` });
     // Its process has done its part (Gemini CLI goes on into its own screen: it's ended here).
     await live.stop?.().catch(() => {});
+    if (live.ended) return;
     let signedIn: boolean | null = null;
     let detail = "";
     try {
@@ -746,6 +753,7 @@ export class SignIns implements SignInHooks {
     if (signedIn) {
       this.end(live, "done", `${agent} is signed in on ${this.app.machineName()}${detail ? ` (${detail})` : ""}.`);
       this.over(s.provider, s.account, null);
+      if (s.provider === "claude") void this.app.providers.refreshClaudeUsage(s.account);
       // Agents on this account that are doing nothing start afresh with their next message, reading the new sign-in.
       this.app.engine.renewIdle((m) => m.provider === s.provider && memberAccount(m) === s.account);
     } else {
@@ -794,7 +802,7 @@ export class SignIns implements SignInHooks {
     live.raw = "";
     live.after = null;
     void live.stop?.().catch(() => {});
-    this.update(live, { state, wantsCode: false, words, endedAt: Date.now() });
+    this.update(live, { state, wantsCode: false, words, endedAt: Date.now(), ...(live.session.provider === "claude" ? { url: null } : {}) });
     log.info(`a sign-in for ${this.agentWords(live.session.provider, live.session.account)} on ${this.app.machineName()} ended: ${state}`);
     setTimeout(() => {
       if (this.live.get(live.session.id) === live) this.live.delete(live.session.id);

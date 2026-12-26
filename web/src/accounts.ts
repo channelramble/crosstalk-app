@@ -1,4 +1,7 @@
-import type { Provider } from "@crosstalk/shared";
+import type { AgentAccount, Provider } from "@crosstalk/shared";
+
+/** Older machines omit kind for a plan sign-in. API keys and model servers have separate billing. */
+export const isClaudePlan = (a: AgentAccount) => a.provider === "claude" && (a.kind ?? "signin") === "signin";
 
 /** Default sign-ins retain the old provider key; named accounts never overwrite it. */
 export function accountKey(provider: Provider, accountId?: string | null): string {

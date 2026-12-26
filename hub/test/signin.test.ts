@@ -276,6 +276,25 @@ describe("signing Claude Code in from the phone", () => {
     await Bun.sleep(300);
   });
 
+  test("two Claude phone sign-ins can be open together and removing one cancels only its link", async () => {
+    const h = hub();
+    h.app.providers.accountDir = (provider, account) => join(h.dir, provider, account);
+    const phone = await h.pair();
+    const extra = h.app.providers.addAccount("claude", "Editorial");
+    const start = async (account: string) => (await h.call(phone.token, "POST", "/api/signin", { provider: "claude", account })).body.id;
+    const main = await start("default");
+    await until(() => !!h.session(main)?.url, "the main sign-in");
+    const second = await start(extra.id);
+    await until(() => !!h.session(second)?.url, "the second sign-in");
+    expect(h.session(second)).toMatchObject({ account: extra.id, accountLabel: "Editorial", state: "open" });
+    expect(h.session(second)?.words).toContain("Editorial");
+    expect(h.session(main)).toMatchObject({ account: "default", state: "open" });
+    expect((await h.call(phone.token, "DELETE", `/api/accounts/claude/${extra.id}`)).status).toBe(200);
+    expect(h.session(second)).toMatchObject({ state: "cancelled", url: null, wantsCode: false });
+    expect(h.session(main)).toMatchObject({ state: "open", wantsCode: true });
+    h.app.signIns.cancel(main);
+  });
+
   test("starting again replaces the open one; stopping one ends it", async () => {
     const h = hub();
     const phone = await h.pair();

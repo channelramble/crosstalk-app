@@ -94,6 +94,10 @@ export function SignInSheet({ target, onClose, onTerminal }: { target: SignInTar
   const [id, setId] = useState<string | null>(() => (store ? liveSession(store.getState().signInSessions, target)?.id ?? null : null));
   const session = useSession(store, id);
   const connected = useConnected(store);
+  // A phone can miss the account event while the sign-in page is in front.
+  useEffect(() => {
+    if (target.provider === "claude" && session?.state === "done") void store?.getState().refreshAccounts().catch(() => {});
+  }, [target.provider, session?.id, session?.state, store]);
   const [problem, setProblem] = useState<SheetProblem | null>(null);
   const starting = useRef(false);
   /** Cancel was tapped: a sign-in still starting is stopped as soon as the hub has it. */

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { Check } from "lucide-react";
 import { PERMISSION_MODES, permissionInfo, type AgentAccount, type ModelOption, type PermissionMode, type Provider } from "@crosstalk/shared";
 import { effortHint, effortName, effortWord } from "../chatSettings";
+import { isClaudePlan } from "../accounts";
 import { Switch } from "../ui";
 import { ModelChoices } from "./ModelChoices";
 
@@ -123,6 +124,10 @@ export function PermissionCards({ provider, value, onChange, disabled }: { provi
 
 /** What an account is, in the line under its name. */
 export function accountHelp(a: AgentAccount): string {
+  if (isClaudePlan(a)) {
+    const status = a.signedIn === true ? a.plan || "Signed in" : a.signedIn === false ? "Not signed in" : "Sign-in status unknown";
+    return a.account ? `${a.account} · ${status}` : status;
+  }
   const kind = a.kind === "apikey" ? "API key, billed per use" : a.kind === "endpoint" ? "Your own model or service" : a.account || "Signed in";
   return a.signedIn === false ? `${kind} · not signed in` : kind;
 }

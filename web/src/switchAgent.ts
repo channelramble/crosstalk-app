@@ -3,7 +3,7 @@
 // hub's (hub/src/switchAgent.ts).
 
 import { DEFAULT_ACCOUNT, PROVIDER_INFO, SERVICE_AGENTS, isServiceOnlyAgent, limitModelScope, limitResetTime, limitWarnAt, type AccountSpend, type AgentAccount, type AgentDefaults, type LimitWait, type Member, type Message, type ModelOption, type Provider, type ServiceAgent, type SwitchPlan, type Unfinished, type UsageWindow } from "@crosstalk/shared";
-import { accountKey, memberAccount } from "./accounts";
+import { accountKey, isClaudePlan, memberAccount } from "./accounts";
 import { ApiError } from "./api";
 import { serviceWhere, serviceWhereWords, type ServiceWhere } from "./chatIdentity";
 import { groupAgentOptions } from "./groupChat";
@@ -113,12 +113,14 @@ export function switchRows(input: SwitchInput): SwitchTo[] {
     const until = outUntil(windows, waits, now);
     const budget = input.spend?.find((s) => s.provider === r.provider && s.account === r.account)?.budget;
     const out = budget?.state === "stopped" ? `At its spending limit: ${usedOfLimit(budget)}` : until === undefined ? null : until === null ? "Out of messages for now" : `Out of messages until ${limitResetTime(until, now)}`;
+    const namedMain = a && isClaudePlan(a) && r.account === DEFAULT_ACCOUNT && accounts.some((x) => x.id !== DEFAULT_ACCOUNT && isClaudePlan(x));
     // The same service can be there for two agents: then its name alone doesn't say which.
     const twin = r.where && accounts.some((x) => x !== a && x.kind === "endpoint" && x.label === a?.label);
     return {
       ...r,
       id: `${r.provider}:${r.account}`,
-      name: r.where ? (twin ? `${r.title} (${kind})` : r.title) : a && r.account !== DEFAULT_ACCOUNT ? `${kind} (${a.label})` : kind,
+      title: namedMain ? `${kind} · ${a.label}` : r.title,
+      name: r.where ? (twin ? `${r.title} (${kind})` : r.title) : a && (namedMain || r.account !== DEFAULT_ACCOUNT) ? `${kind} (${a.label})` : kind,
       goesTo: r.where === "local" ? null : r.where === "web" && a ? serviceWhereWords(a) : PROVIDER_INFO[r.provider].vendor,
       out,
       limit: out ? null : fullestLimit(windows, now),

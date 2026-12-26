@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ArrowLeftRight, Brain, ChevronDown, ChevronRight, Copy, MessageSquare, Plus, RotateCcw, ShieldCheck, Sparkles, Trash2, Users, UsersRound, Zap } from "lucide-react";
 import { claudeModelName, PROVIDER_INFO, groupAnswers, groupMode, helpersOf, isServiceAgent, isServiceOnlyAgent, permissionInfo, serviceCompactPoint, slugHandle, turnOrder, type ChatProvider, type Member, type Message, type ModelOption, type PermissionMode, type Room, type RoomDefaults } from "@crosstalk/shared";
 import { api } from "../api";
-import { accountKey, memberAccount } from "../accounts";
+import { accountKey, isClaudePlan, memberAccount } from "../accounts";
 import { chatIdentity, identityWhere } from "../chatIdentity";
 import { ANSWER_OPTIONS, hopsOf, moreLine, roundsOf } from "../groupChat";
 import { SECTION_TITLES, effortName, agentLine, agentSections, asDefaults, foldKey, hasDefaults, heldLine, isBusy, memoryWords, openAt, startsLikeThis, whenWords, type SectionId, type SheetAt, limitWords } from "../chatSettings";
@@ -26,6 +26,9 @@ import { GroupAvatar } from "./GroupAvatar";
 import { GroupHow } from "./GroupHow";
 import { HelpersOnControl, cleanHelpersOn, helpersOnLabel } from "./HelpersOn";
 import { UsageLine } from "./HomeScreen";
+import { AddClaudeAccountButton } from "./AddClaudeAccount";
+import { useMachineName } from "./MachinePicker";
+import { openSignIn } from "../signInSheet";
 import { MenuItem } from "./ModelChoices";
 import { TwoStepDialog } from "./TwoStepDialog";
 
@@ -202,6 +205,15 @@ function AnswersWith({ room, member, s, too }: { room: Room; member: Member; s: 
   // machine that can't do that, another account of this agent starts fresh.
   const { switchTo } = s;
   const provider = member.provider;
+  const machine = useMachineName();
+  const chooseAccount = (id: string) => {
+    const a = list.find((x) => x.id === id);
+    const { active, signIns } = useStore.getState();
+    if (a && isClaudePlan(a) && a.signedIn === false && signIns !== null) {
+      openSignIn({ provider: "claude", account: id, accountLabel: a.label, machineKey: active, machine });
+    } else if (switchTo && isServiceAgent(provider)) switchTo({ memberId: member.id, to: { provider, account: id } });
+    else setSwitching(id);
+  };
   return (
     <>
       {switchTo && (
@@ -216,9 +228,10 @@ function AnswersWith({ room, member, s, too }: { room: Room; member: Member; s: 
           </button>
         </div>
       )}
+      {provider === "claude" && switchTo && <AddClaudeAccountButton />}
       {list.length > 1 && (
         <Part title="Account">
-          <AccountCards accounts={list} value={s.account} onChange={(id) => (switchTo && isServiceAgent(provider) ? switchTo({ memberId: member.id, to: { provider, account: id } }) : setSwitching(id))} />
+          <AccountCards accounts={list} value={s.account} onChange={chooseAccount} />
           <p className="cs-note">{whenWords(switchTo ? "switch" : "account", member, agentName)}</p>
         </Part>
       )}

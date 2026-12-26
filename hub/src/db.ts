@@ -1146,9 +1146,11 @@ export class Store {
       .run(key, JSON.stringify(u), u.updatedAt);
     // Keep a coarse history (one point per account per 10 minutes) for the chart.
     const last = this.db
-      .query("SELECT ts FROM usage_history WHERE provider = ? ORDER BY ts DESC LIMIT 1")
-      .get(key) as { ts: number } | null;
-    if (!last || u.updatedAt - last.ts > 10 * 60_000) {
+      .query("SELECT ts, json FROM usage_history WHERE provider = ? ORDER BY ts DESC, rowid DESC LIMIT 1")
+      .get(key) as { ts: number; json: string } | null;
+    // A new login in the same Claude profile should get its first point immediately.
+    const prior: UsageSnapshot | null = u.provider === "claude" && last ? JSON.parse(last.json) : null;
+    if (!last || u.updatedAt - last.ts > 10 * 60_000 || (prior && (prior.account !== u.account || prior.plan !== u.plan))) {
       this.db.query("INSERT INTO usage_history (provider, ts, json) VALUES (?,?,?)").run(key, u.updatedAt, JSON.stringify(u));
     }
   }
@@ -1164,9 +1166,11 @@ export class Store {
     return (this.db.query("SELECT json FROM usage").all() as any[]).map((r) => JSON.parse(r.json));
   }
   usageHistory(provider: Provider, sinceMs: number, accountId?: string): UsageSnapshot[] {
-    return (this.db.query("SELECT json FROM usage_history WHERE provider = ? AND ts >= ? ORDER BY ts").all(usageKey(provider, accountId), sinceMs) as any[]).map(
-      (r) => JSON.parse(r.json),
-    );
+    const current = provider === "claude" ? this.getUsage(provider, accountId) : null;
+    if (provider === "claude" && !current) return [];
+    const rows = this.db.query("SELECT json FROM usage_history WHERE provider = ? AND ts >= ? ORDER BY ts").all(usageKey(provider, accountId), sinceMs) as { json: string }[];
+    // Keep historical measurements, but don't show a previous login's email or limits on this plan's chart.
+    return rows.map((r): UsageSnapshot => JSON.parse(r.json)).filter((u) => !current || (u.account === current.account && u.plan === current.plan));
   }
 
   // ---------- devices & pairing ----------

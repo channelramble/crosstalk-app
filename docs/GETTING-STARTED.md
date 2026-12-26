@@ -126,6 +126,17 @@ The app opens on a **Welcome** card with three steps.
 Don't have a Claude or ChatGPT plan? **Use another kind of account** adds one with an API key (OpenRouter, DeepSeek, Kimi,
 Gemini and more).
 
+### Use more than one Claude account
+
+In **Settings → Accounts**, tap **Add Claude account** under Claude Code. Name it, open the sign-in page,
+and check the email before approving. If the browser uses the wrong login, copy the link into a private tab.
+Paste the code back into Crosstalk. Each sign-in has its own profile on that machine.
+
+Choose an account above **Folder** in a new Claude chat. To keep working in a chat you already have, open
+**Chat settings → Answers with → Switch agent** and select the other Claude account. You can also add an
+account there or switch directly from a usage-limit notice. Review what carries over before confirming.
+Other chats keep their accounts. Signing into the same plan twice doesn't give it a second allowance.
+
 ## 5. Make it yours (optional)
 
 - **Notifications**: Settings → This device → Notifications → turn notifications on for this device.

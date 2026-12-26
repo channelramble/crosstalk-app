@@ -12,6 +12,8 @@ import { CodexDriver } from "../src/agents/codex";
 import type { DriverContext } from "../src/agents/driver";
 import { OpenCodeDriver } from "../src/agents/opencode";
 import { App } from "../src/app";
+import { registerProvider } from "../src/providers";
+import { claudeProvider } from "../src/providers/claude";
 import type { NewChat } from "../src/chats";
 import { claudeProjectDirName } from "../src/local-sessions";
 import { buildRoutes } from "../src/server";
@@ -139,6 +141,9 @@ describe("another account of the same agent", () => {
     const h = hub();
     const work = h.app.providers.addAccount("claude", "Work").id;
     const workHome = h.app.providers.accountDir("claude", work);
+    registerProvider(claudeProvider);
+    expect(h.app.providers.account("claude", work).signedIn).toBe(false);
+    expect((await h.app.providers.refreshAccount("claude", work)).signedIn).toBe(true);
     const c = h.chat();
     await c.ask("Fix the importer");
     c.transcript(h.home.claude);

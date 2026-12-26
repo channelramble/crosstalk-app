@@ -1,5 +1,5 @@
 // Settings → Accounts: every account once, in one list, grouped under plain headings (Claude Code, Codex, Other
-// services, Your own models), each row with its state in words and its own actions, and one "Add an account" button.
+// services, Your own models), each row with its state in words and its own actions, and direct access to a second Claude login.
 // Before this an account showed twice (a row under "AI services" saying "Press Sign in under Claude Code below", and
 // the agent card's own Accounts row a long scroll lower), with four different add buttons. What the rows say is
 // accountsList.ts; the dialogs and the hub calls behind every action are the ones Settings always had.
@@ -7,7 +7,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { ChevronRight, Cpu, Download, KeyRound, Loader2, LogIn, Plus, RefreshCw } from "lucide-react";
 import { CHAT_PROVIDERS, MULTI_ACCOUNT_PROVIDERS, PROVIDER_INFO, memberAccount, type AccountSpend, type AgentAccount, type ChatProvider, type LoginFlow, type Provider, type ProviderStatus, type ServicePlan, type ServiceTestResult } from "@crosstalk/shared";
 import { api, ApiError } from "../api";
-import { accountDescription, accountKey } from "../accounts";
+import { accountDescription, accountKey, isClaudePlan } from "../accounts";
 import { accountAbout, accountGroups, accountState, agentLine, canLimit, limitButton, type AccountGroup } from "../accountsList";
 import { loadCatalog } from "../catalogs";
 import { isFeatherless } from "../featherless";
@@ -19,6 +19,8 @@ import { useStore } from "../store";
 import { Dialog, ProviderAvatar } from "../ui";
 import { useCatalog } from "../useCatalog";
 import { loadSpend } from "../useSpend";
+import { AddClaudeAccount, AddClaudeAccountButton } from "./AddClaudeAccount";
+import { UsageLine } from "./HomeScreen";
 import { AddServiceSheet, type SheetStart } from "./AddServiceSheet";
 import { InstallBox, noteStatus, useAgentInstall } from "./AgentInstall";
 import { FeatherlessPlanLine, FoundOnThisMachine, FundsLine } from "./AiServices";
@@ -109,6 +111,7 @@ function Group({ group: g, status, onUse }: { group: AccountGroup; status: Provi
       ) : (
         <p className="help acct-empty">{EMPTY[g.id === "services" || g.id === "own" ? g.id : "agent"](g.title)}</p>
       )}
+      {g.agent === "claude" && <AddClaudeAccountButton />}
       {g.id === "own" && <FoundOnThisMachine onUse={(s) => onUse({ preset: "local", baseUrl: s.baseUrl, label: s.label, test: true })} />}
       {g.id === "own" && <ByAddress />}
     </section>
@@ -223,6 +226,12 @@ export function AccountRow({ account: a, agentInstalled = true }: { account: Age
   const endpoint = a.kind === "endpoint";
   const apikey = a.kind === "apikey";
   const plan = !endpoint && !apikey;
+  const usage = useStore((s) => s.usage[key]);
+  const claudePlan = isClaudePlan(a) && a.signedIn;
+  const windows = claudePlan ? usage?.windows.filter((w) => w.usedPercent !== null && (!w.resetsAt || w.resetsAt > Date.now())).slice(0, 2) : null;
+  const same = claudePlan && a.account?.includes("@") && Object.values(accounts).find((x) =>
+    isClaudePlan(x) && x.id !== a.id && x.signedIn && x.account?.toLowerCase() === a.account?.toLowerCase()
+  );
   // What a check found is about the address and key it used: changing them takes it away.
   const about = `${a.endpoint?.baseUrl}|${a.endpoint?.hasKey}|${a.endpoint?.protocol}`;
   useEffect(() => setOutcome(null), [about]);
@@ -349,6 +358,8 @@ export function AccountRow({ account: a, agentInstalled = true }: { account: Age
         <span className={`svc-dot ${state.tone}`} aria-hidden="true" />
         {state.text}
       </div>
+      {same && <p className="help acct-need">This email also appears on {same.label}. The two sign-ins may share usage limits.</p>}
+      {!!windows?.length && <div className="agent-card-usage acct-limits">{windows.map((w) => <UsageLine key={w.label} w={w} />)}</div>}
       {need && <p className="help acct-need">{settingsPromptLine(need)}</p>}
       {a.error && <p className="svc-problem">{a.error}</p>}
       {names.length > 0 && <div className="help svc-names">{modelsLine(names)}</div>}
@@ -578,6 +589,7 @@ function AddSignIn({ provider, onClose }: { provider: ChatProvider; onClose: () 
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (login) return <LoginDialog provider={provider} accountId={login.account.id} label={login.account.label} flow={login.flow} onClose={() => (void refreshAccounts(), onClose())} />;
   if (!another) return null;
+  if (provider === "claude" && sheet) return <AddClaudeAccount onClose={onClose} />;
   if (!MULTI_ACCOUNT_PROVIDERS.includes(provider)) {
     return (
       <Dialog title={`${name} is signed in`} onClose={onClose} footer={<button className="btn primary" onClick={onClose}>Done</button>}>

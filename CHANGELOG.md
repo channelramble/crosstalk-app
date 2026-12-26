@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.15.3
+
+- **Multiple Claude accounts.** Add a named Claude sign-in from Settings or an open chat, even if Main has
+  signed out. Compare usage by account, pick a plan when starting a chat, or switch accounts in place.
+  If your default Claude login is unavailable, a signed-in Claude plan takes priority over a pay-per-use key.
+- **Separate sign-ins.** Each Claude plan keeps its own login and sessions. Signing out or removing an account
+  closes its pending sign-in. A change of identity clears stale usage and model information.
+
 ## 0.15.2
 
 - **Drafts and sending.** Returning to an Ask others request while it sends keeps it from going twice.

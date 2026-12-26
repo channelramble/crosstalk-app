@@ -390,7 +390,9 @@ async function turn(text: string, takenUp = false) {
   }
   // PLAN_LIMIT: a plan limit, as Claude Code reports one — the window is rejected, and the result carries the API's 429.
   // PLAN_LIMIT_NO_RESET: the same with nothing anywhere saying when it comes back.
-  if (text.includes("PLAN_LIMIT") || limitRun) {
+  // A handoff includes the original request. For this case only the first profile is out of messages.
+  const mainLimit = text.includes("MAIN_ACCOUNT_LIMIT") && !!process.env.FAKE_CLAUDE_MAIN_DIR && process.env.CLAUDE_CONFIG_DIR === process.env.FAKE_CLAUDE_MAIN_DIR;
+  if (text.includes("PLAN_LIMIT") || limitRun || mainLimit) {
     const noReset = text.includes("PLAN_LIMIT_NO_RESET");
     out({ type: "rate_limit_event", session_id: sessionId, rate_limit_info: { status: "rejected", utilization: 1, ...(noReset ? {} : { resetsAt: Math.floor(Date.now() / 1000) + 1800 }), rateLimitType: "five_hour" } });
     out({ type: "result", subtype: "success", is_error: true, api_error_status: 429, api_error: null, result: noReset ? "You've hit your session limit · progress saved" : "You've hit your session limit · resets 11pm · progress saved", session_id: sessionId, usage: { input_tokens: 10, output_tokens: 0 }, total_cost_usd: 0 });

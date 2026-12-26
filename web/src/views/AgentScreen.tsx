@@ -4,18 +4,19 @@ import { ChevronRight, Laptop, Plus, RefreshCw, Settings } from "lucide-react";
 import { settingsPath, PROVIDER_INFO, isServiceOnlyAgent, slugHandle, type ChatProvider, type ServiceAgent, type LocalSession, type PromptTemplate, type Room, type RoomDefaults } from "@crosstalk/shared";
 import { agentReady, usesApiKey, useMachines, useStore } from "../store";
 import { MachinePicker, useMachineName } from "./MachinePicker";
-import { accountKey } from "../accounts";
+import { accountKey, isClaudePlan } from "../accounts";
 import { useCatalog } from "../useCatalog";
 import { choiceWords } from "./AppSettings";
 import { serviceWhere, serviceWhereWords } from "../chatIdentity";
 import { showInSettings } from "../navigation";
-import { accountAnswers, agentStarters, answeringChoice, serverModelOptions, targetChoice, type NewChatTarget } from "../newChat";
+import { accountAnswers, agentStarters, answeringChoice, newChatAccount, serverModelOptions, targetChoice, type NewChatTarget } from "../newChat";
 import { StarterList, useChatStarters } from "./NewChatMenu";
 import { agentCanRun, noDot, openCodeUnusable, routeMissing } from "../services";
 import { api, ApiError } from "../api";
-import { UsageLine } from "./HomeScreen";
+import { usePlanMeters } from "./HomeScreen";
 import { ApiBadge, Dialog, ProviderAvatar, ServiceAvatar, timeAgo } from "../ui";
 import { AgentOptions, cleanChoice, type AgentChoice } from "./AgentOptions";
+import { AccountCards, Part } from "./AgentChoices";
 import { cleanHelpersOn } from "./HelpersOn";
 import { SidebarButton } from "./ChatSidebar";
 import { TemplatePick, type Picked } from "./TemplatePick";
@@ -89,8 +90,7 @@ export function AgentScreen({ provider }: { provider: ChatProvider }) {
   const apiSet = new Set(apiChats);
   const busyIn = (r: Room) => Object.values(members).find((m) => m.roomId === r.id && ["thinking", "working", "approval", "queued"].includes(m.status));
   const ready = status?.installed && signedIn;
-  const usage = useStore((s) => s.usage[accountKey(provider, "default")]);
-  const windows = (usage?.windows ?? []).filter((w) => w.usedPercent !== null).slice(0, 2);
+  const { plan, meters } = usePlanMeters(provider);
 
   return (
     <>
@@ -111,17 +111,11 @@ export function AgentScreen({ provider }: { provider: ChatProvider }) {
                 <div className="agent-card-name">{info.name}</div>
                 <div className="muted small">
                   {info.vendor}
-                  {usage?.plan ? ` · ${usage.plan}` : ""}
+                  {plan ? ` · ${plan}` : ""}
                 </div>
               </div>
             </div>
-            {windows.length > 0 && (
-              <div className="agent-card-usage">
-                {windows.map((w) => (
-                  <UsageLine key={w.label} w={w} />
-                ))}
-              </div>
-            )}
+            {meters}
             {!ready && status?.checkedAt ? (
               <div role="note">
                 <p className="small" style={{ margin: "0 0 10px" }}>
@@ -404,10 +398,14 @@ export function NewChatDialog({ target, folders = [], onClose }: { target: NewCh
   // only answer with an error, so Start gives way to the way to sign it in. A service or a server is its own account,
   // with nothing to sign in to.
   const chosen = choice && target.kind === "agent" ? selected?.accounts[accountKey(agent, choice.account)] : undefined;
+  // With multiple Claude plans, make the account visible even when More options is closed. Keep keys and services
+  // selectable here too, but never change the account of a chat opened directly from a service.
+  const claudeAccounts = agent === "claude" && target.kind === "agent" ? Object.values(selected?.accounts ?? {}).filter((a) => a.provider === agent) : [];
+  const showPlans = claudeAccounts.filter(isClaudePlan).length > 1;
   // What More options holds now, said on its closed row: the name you gave, then the account (when it isn't the main
   // one), model, effort and permissions the chat starts with.
   const { catalog: moreCatalog } = useCatalog(agent, choice?.account ?? "default", selected?.conn);
-  const moreAccount = choice && choice.account !== "default" && !service && !server ? selected?.accounts[accountKey(agent, choice.account)]?.label ?? null : null;
+  const moreAccount = !showPlans && choice && choice.account !== "default" && !service && !server ? selected?.accounts[accountKey(agent, choice.account)]?.label ?? null : null;
   const moreWords = [named || null, choice ? choiceWords(agent as ChatProvider, choice, moreCatalog?.models ?? [], { permissions: true, account: moreAccount }) : defaultsError ? null : "Loading your defaults…"].filter(Boolean).join(" · ");
   const moreOpen = more || !!picked || !!defaultsError;
   const toggleMore = (open: boolean) => {
@@ -574,6 +572,11 @@ export function NewChatDialog({ target, folders = [], onClose }: { target: NewCh
           <span className="help">{ready ? `${shownName} runs on this machine, in its folders.` : unusable ? `${noDot(unusable)}. Install is under ${info.name} in Settings, with this machine picked.` : onlyOnServices ? `${info.name} isn't installed on this machine yet: install it from Settings with this machine picked.` : `${info.name} isn't signed in on this machine yet: sign it in from Settings with this machine picked.`}</span>
         </label>
       )}
+      {showPlans && choice && (
+        <Part title="Account">
+          <AccountCards accounts={claudeAccounts} value={choice.account} onChange={(id) => setChoice(newChatAccount(choice, id))} disabled={busy} />
+        </Part>
+      )}
       <FolderPicker
         folder={folder}
         path={path}
@@ -621,14 +624,14 @@ export function NewChatDialog({ target, folders = [], onClose }: { target: NewCh
         </label>
         {choice ? (
           <AgentOptions
-            key={`${active}|${agent}|${target.kind}`}
+            key={`${active}|${agent}|${target.kind}|${showPlans ? choice.account : ""}`}
             provider={agent}
             value={choice}
             onChange={setChoice}
             connection={selected?.conn}
             accountList={selected?.accounts}
             // A service is the chat's identity: changing the account here would make it another chat. Its own settings can.
-            showAccount={!service && !server}
+            showAccount={!service && !server && !showPlans}
             offer={server ? serverModelOptions(server.models) : undefined}
             starting
             cards

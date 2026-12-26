@@ -487,3 +487,107 @@ for (const width of [390, 320]) {
     await noHorizontalOverflow(page);
   });
 }
+
+test("a separate Claude login is available when Main has expired and cancelling never replaces Main", async ({ page }) => {
+  const played = await signInPlayed(page, () => ({ method: "paste", accountLabel: "Writing", wantsCode: true, words: "Use the other Claude account." }));
+  for (const path of ["state", "accounts"]) {
+    await page.route(`**/api/${path}`, async (route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      const data = await (await route.fetch()).json();
+      for (const a of data.accounts ?? data) if (a.provider === "claude" && a.id === "default") Object.assign(a, { signedIn: false, account: null });
+      await route.fulfill({ json: data });
+    });
+  }
+  await page.goto("/#/settings/accounts");
+  const region = page.getByRole("region", { name: "Claude Code accounts" });
+  await expect(region.getByRole("group", { name: "Claude Code · Main" }).getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+  await region.getByRole("button", { name: "Add Claude account" }).click();
+  const name = page.getByRole("textbox", { name: "Account name", exact: true });
+  await name.fill("Main");
+  await page.getByRole("button", { name: "Save and sign in" }).click();
+  await expect(page.getByText(/Couldn't save/)).toBeVisible();
+  await name.fill("Writing");
+  await page.getByRole("button", { name: "Save and sign in" }).click();
+  const sheet = page.getByRole("dialog", { name: /^Sign in to Claude Code \(Writing\)/ });
+  await sheet.getByRole("button", { name: "Cancel", exact: true }).click();
+  const work = region.getByRole("group", { name: "Claude Code · Writing" });
+  await expect(work).toBeVisible();
+  await work.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect.poll(() => played.sessions.length).toBe(2);
+  const id = played.sessions[0].account;
+  expect(id).not.toBe("default");
+  expect(played.sessions.map((s) => [s.provider, s.account])).toEqual([["claude", id], ["claude", id]]);
+  await sheet.getByRole("button", { name: "Cancel", exact: true }).click();
+  await noHorizontalOverflow(page);
+});
+
+test("add a Claude login at a usage limit, sign in, continue the same chat and pick it for a new chat", async ({ page, request, token }) => {
+  const headers = { authorization: `Bearer ${token}` };
+  const room = await (await request.post(`${HUB}/api/chats`, { headers, data: { provider: "claude", name: "Review the draft" } })).json();
+  const current = async (roomId: string) => (await (await request.get(`${HUB}/api/state`, { headers })).json()).members.find((m: { roomId: string }) => m.roomId === roomId)?.config?.account ?? "default";
+  await page.goto(`/#/room/${room.id}`);
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill("Check the outline. MAIN_ACCOUNT_LIMIT");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: "Switch agent", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "Switch agent", exact: true });
+  await picker.getByRole("button", { name: "Add Claude account" }).click();
+  await page.getByRole("textbox", { name: "Account name", exact: true }).fill("Work");
+  await page.getByRole("button", { name: "Save and sign in" }).click();
+  const sheet = page.getByRole("dialog", { name: /^Sign in to Claude Code \(Work\)/ });
+  // The local fake CLI printed the link. Never open it or send a code to any outside service.
+  const link = sheet.getByRole("link", { name: "Open the sign-in page" });
+  await expect(link).toHaveAttribute("href", /fake-client/);
+  const state = new URL((await link.getAttribute("href"))!).searchParams.get("state");
+  await sheet.getByRole("textbox", { name: "Code from the sign-in page" }).fill(`fake-auth-code-123456#${state}`);
+  await sheet.getByRole("button", { name: "Sign in", exact: true }).click();
+  await sheet.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(picker).toBeVisible();
+  expect(await current(room.id)).toBe("default");
+  const row = picker.getByRole("button", { name: /Claude Code · Work/ });
+  await expect(row).toContainText("person@example.com");
+  await noHorizontalOverflow(page);
+  await row.click();
+  await page.getByRole("button", { name: "Switch and carry on" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(room.id));
+  const account = await current(room.id);
+  expect(account).not.toBe("default");
+  await expect(page.locator(".msg.system").last()).toContainText("Claude Code (Work)");
+  await expect(page.locator(".msg.agent").last()).toContainText("Done.");
+  await expect(page.locator(".chat-sub")).toContainText("Work");
+  await page.reload();
+  await expect(page.locator(".chat-sub")).toContainText("Work");
+  await page.goto("/#/agent/claude");
+  await page.getByRole("button", { name: "New chat", exact: true }).last().click();
+  const dialog = page.getByRole("dialog", { name: "New chat with Claude Code", exact: true });
+  const list = dialog.getByRole("radiogroup", { name: "Account", exact: true });
+  await list.locator(`[role="radio"][data-value="${account}"]`).click();
+  await dialog.getByRole("button", { name: "Start chat", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
+  const id = new URL(page.url()).hash.split("/").pop()!;
+  expect(id).not.toBe(room.id);
+  expect(await current(id)).toBe(account);
+  await expect(page.locator(".chat-sub")).toContainText("Work");
+  await noHorizontalOverflow(page);
+});
+
+test("Claude usage meters follow their named plans across Settings and the agent page", async ({ page }) => {
+  const accounts = ["default", "work"].map((id, i) => ({ provider: "claude", id, label: i ? "Work" : "Personal", kind: "signin", signedIn: true, account: i ? "work@example.com" : "personal@example.com", plan: i ? "Claude Pro" : "Claude Max", error: null, checkedAt: Date.now() }));
+  await page.route("**/api/accounts", (route) => route.fulfill({ json: accounts }));
+  await page.route("**/api/state", async (route) => {
+    const snap = await (await route.fetch()).json();
+    snap.accounts = accounts;
+    snap.usage = accounts.map((a, i) => ({ provider: "claude", accountId: a.id, account: a.account, plan: a.plan, windows: [{ label: "Session", usedPercent: i ? 8 : 93, resetsAt: null }, { label: "Weekly", usedPercent: i ? 18 : 67, resetsAt: null }], updatedAt: Date.now() }));
+    await route.fulfill({ json: snap });
+  });
+  await page.goto("/#/settings/accounts");
+  const region = page.getByRole("region", { name: "Claude Code accounts" });
+  await expect(region.getByRole("group", { name: "Claude Code · Personal" })).toContainText("93%");
+  await expect(region.getByRole("group", { name: "Claude Code · Work" })).toContainText("18%");
+  await noHorizontalOverflow(page);
+  if (process.env.CT_SHOTS && test.info().project.name === "chromium-390") await region.screenshot({ path: `${process.env.CT_SHOTS}/claude-accounts.png`, animations: "disabled" });
+  await page.goto("/#/agent/claude");
+  await expect(page.locator(".agent-hero .agent-card-usage").filter({ hasText: "Work" })).toContainText("18%");
+  await expect(page.locator(".agent-hero .agent-card-usage").filter({ hasText: "Personal" })).toContainText("93%");
+  await noHorizontalOverflow(page);
+});

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { CODEX_LEAN_TOOLS_BELOW, leanToolsWords, smallWindowWords, type AgentAccount, type LocalServer, type ModelOption } from "@crosstalk/shared";
-import { accountAnswers, agentStarters, answeringChoice, chatStarters, firstChatTarget, foldStarters, noToolsWords, serverModelOptions, STARTERS_SHOWN, targetChoice } from "./newChat";
+import { isClaudePlan } from "./accounts";
+import { accountAnswers, agentStarters, answeringChoice, chatStarters, firstChatTarget, foldStarters, newChatAccount, noToolsWords, serverModelOptions, STARTERS_SHOWN, targetChoice } from "./newChat";
 
 const account = (over: Partial<AgentAccount> = {}): AgentAccount => ({ provider: "codex", id: "default", label: "Main", signedIn: true, account: null, plan: null, authMethod: null, error: null, checkedAt: 0, ...over });
 const endpoint = (label: string, baseUrl: string, models: string[], over: Partial<AgentAccount> = {}): AgentAccount =>
@@ -222,6 +223,31 @@ test("New chat for an agent never opens on a signed-out account while another of
   expect(answeringChoice(mine, "codex", [out, account({ id: "second", label: "Second", signedIn: false }), key, venice]).account).toBe("key");
   // Another agent's accounts are no help.
   expect(answeringChoice(mine, "codex", [out, account({ provider: "claude", id: "c", label: "Claude key", kind: "apikey" })])).toBe(mine);
+});
+
+test("New chat prefers a signed-in Claude plan to an earlier key or service when Main is signed out", () => {
+  const main = account({ provider: "claude", signedIn: false });
+  const key = account({ provider: "claude", id: "key", kind: "apikey" });
+  const service = endpoint("Server", "http://localhost:8080", ["other"], { provider: "claude" });
+  const work = account({ provider: "claude", id: "work", kind: "signin", label: "Work" });
+  const mine = { account: "default", model: "opus", effort: "high", permissionMode: "ask", helperModel: "sonnet" };
+  const accounts = [main, key, service, account(), { ...work, id: "pending", signedIn: null }, work];
+  expect(accounts.filter(isClaudePlan).map((a) => a.id)).toEqual(["default", "pending", "work"]);
+  expect(answeringChoice(mine, "claude", accounts)).toEqual({ account: "work", model: "", effort: "", permissionMode: "ask", helperModel: "" });
+  // A saved, working key remains an explicit choice. A key is still useful if no plan can answer.
+  const billed = { ...mine, account: "key" };
+  expect(answeringChoice(billed, "claude", accounts)).toBe(billed);
+  expect(answeringChoice(mine, "claude", [main, key, { ...work, signedIn: false }]).account).toBe("key");
+  // Earlier machines omitted the kind for a plan. Order is unchanged for other providers.
+  expect(answeringChoice(mine, "claude", [main, key, { ...work, kind: undefined }]).account).toBe("work");
+  expect(answeringChoice(mine, "codex", [main, key, work].map((a) => ({ ...a, provider: "codex" }))).account).toBe("key");
+});
+
+test("choosing a Claude account resets model selections without changing permissions or saved defaults", () => {
+  const defaults = { account: "work", model: "opus", effort: "high", permissionMode: "edits" };
+  expect(newChatAccount(defaults, "default")).toEqual({ account: "default", model: "", effort: "", permissionMode: "edits" });
+  expect(defaults.account).toBe("work");
+  expect(defaults.model).toBe("opus");
 });
 
 test("an account that can answer, or isn't known not to, is left as you saved it", () => {

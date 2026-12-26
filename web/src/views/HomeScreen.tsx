@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { ChevronRight, Settings, Users } from "lucide-react";
 import { CHAT_PROVIDERS, PROVIDER_INFO, type ChatProvider, type UsageWindow } from "@crosstalk/shared";
-import { accountKey } from "../accounts";
+import { accountKey, isClaudePlan } from "../accounts";
 import { isUnread, membersByRoom } from "../chatList";
 import { groupNames } from "../groupChat";
 import { chatIdentity } from "../chatIdentity";
@@ -137,11 +137,10 @@ function AgentCard({ provider }: { provider: ChatProvider }) {
   const openAgent = useStore((s) => s.openAgent);
   const status = useStore((s) => s.providers[provider]);
   const signedIn = useStore((s) => Object.values(s.accounts).some((a) => a.provider === provider && a.signedIn)) || !!status?.signedIn;
-  const usage = useStore((s) => s.usage[accountKey(provider, "default")]);
+  const { plan, meters } = usePlanMeters(provider);
   const working = useStore((s) => Object.values(s.members).filter((m) => m.provider === provider && s.rooms[m.roomId]?.chat && !s.rooms[m.roomId]?.chat?.group && ["thinking", "working", "approval"].includes(m.status)).length);
   const info = PROVIDER_INFO[provider];
   const state = !status?.checkedAt ? "Checking…" : !status.installed ? "Not installed" : signedIn ? null : "Sign in needed";
-  const windows = (usage?.windows ?? []).filter((w) => w.usedPercent !== null).slice(0, 2);
   return (
     <button className="agent-card" onClick={() => openAgent(provider)} style={{ ["--c" as string]: info.color }}>
       <div className="row" style={{ gap: 12 }}>
@@ -150,22 +149,38 @@ function AgentCard({ provider }: { provider: ChatProvider }) {
           <div className="agent-card-name">{info.name}</div>
           <div className="muted small">
             {info.vendor}
-            {usage?.plan ? ` · ${usage.plan}` : ""}
+            {plan ? ` · ${plan}` : ""}
           </div>
         </div>
         <ChevronRight size={20} className="muted" />
       </div>
       {state && <div className="pill orange" style={{ alignSelf: "flex-start" }}>{state}</div>}
       {working > 0 && <div className="pill blue" style={{ alignSelf: "flex-start" }}>{working === 1 ? "Working in 1 chat" : `Working in ${working} chats`}</div>}
-      {windows.length > 0 && (
-        <div className="agent-card-usage">
-          {windows.map((w) => (
-            <UsageLine key={w.label} w={w} />
-          ))}
-        </div>
-      )}
+      {meters}
     </button>
   );
+}
+
+/** If several Claude plans are set up, keep each limit next to the name the user picked for it. */
+export function usePlanMeters(provider: ChatProvider) {
+  const accounts = useStore((s) => s.accounts);
+  const usage = useStore((s) => s.usage);
+  const plans = provider === "claude" ? Object.values(accounts).filter(isClaudePlan) : [];
+  const multi = plans.length > 1;
+  const main = usage[accountKey(provider)];
+  const shown = multi ? plans.filter((a) => a.signedIn) : [{ id: "default", label: "" }];
+  const meters = shown.map((a) => {
+    const snapshot = usage[accountKey(provider, a.id)];
+    const windows = (snapshot?.windows ?? []).filter((w) => w.usedPercent !== null && (!multi || !w.resetsAt || w.resetsAt > Date.now())).slice(0, 2);
+    if (!windows.length) return null;
+    return (
+      <div key={a.id} className="agent-card-usage">
+        {multi && <div className="small acct-meter-name">{a.label}{snapshot.plan ? ` · ${snapshot.plan}` : ""}</div>}
+        {windows.map((w) => <UsageLine key={w.label} w={w} />)}
+      </div>
+    );
+  });
+  return { plan: multi ? null : main?.plan, meters };
 }
 
 export function UsageLine({ w }: { w: UsageWindow }) {
