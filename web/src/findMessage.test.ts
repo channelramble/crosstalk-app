@@ -118,7 +118,7 @@ describe("paging back to a message", () => {
 });
 
 describe("the target", () => {
-  const f = (messageId: string): Find => ({ roomId: "r1", messageId, query: "x", at: 1 });
+  const f = (messageId: string): Find => ({ machineKey: "", roomId: "r1", messageId, query: "x", at: 1 });
   test("a newer target isn't cleared by finishing the older one", () => {
     const [a, b] = [f("a"), f("b")];
     useFind.getState().set(a);

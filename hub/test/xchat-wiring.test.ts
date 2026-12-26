@@ -9,6 +9,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { testHome } from "./test-home";
 import { dirname, join } from "node:path";
 import type { Member, Room } from "@crosstalk/shared";
 import type { AgentDriver, DriverContext, TurnInput, TurnSink } from "../src/agents/driver";
@@ -16,8 +17,7 @@ import type { AgentDriver, DriverContext, TurnInput, TurnSink } from "../src/age
 // The Claude driver writes its MCP config into the hub's run folder, which config.ts fixes when it first loads: point
 // it at a temp folder before loading anything from the hub, so these tests never touch ~/.crosstalk.
 const HOME_DIR = mkdtempSync(join(tmpdir(), "ct-xwire-home-"));
-const savedHome = process.env.CROSSTALK_HOME;
-process.env.CROSSTALK_HOME = HOME_DIR;
+process.env.CROSSTALK_HOME = testHome;
 const { RUN_DIR } = await import("../src/config");
 const { App } = await import("../src/app");
 const { startServer } = await import("../src/server");
@@ -29,8 +29,6 @@ const { Engine } = await import("../src/engine/engine");
 const { Store } = await import("../src/db");
 const { Bus } = await import("../src/bus");
 const { askHelper } = await import("../src/teamwork");
-if (savedHome === undefined) delete process.env.CROSSTALK_HOME;
-else process.env.CROSSTALK_HOME = savedHome;
 
 /** Another test file may have loaded config.ts first (one module registry per run): never write into a real run folder. */
 const RUN_DIR_IS_TEMP = RUN_DIR.startsWith(HOME_DIR) || RUN_DIR.startsWith(tmpdir()) || RUN_DIR.startsWith("/tmp/");

@@ -314,7 +314,8 @@ test("a restarted hub finds the server it started (on, still starting, or still 
   await resumed.until("off");
 
   // Restarted while the model loads: that warm-up is waited for (it's no one's edit), then its history entry goes.
-  inst.configure({ warmMs: 1500 });
+  // Hold the fake warm-up until the new hub has observed it, even on a slow runner.
+  inst.configure({ warmMs: 60_000 });
   const loading = editor(inst);
   await loading.ed.start();
   await loading.ed.set(true);
@@ -325,6 +326,7 @@ test("a restarted hub finds the server it started (on, still starting, or still 
   const waited = editor(inst);
   await waited.ed.start();
   expect(waited.states()).toEqual(["loading"]);
+  inst.configure({ warmMs: 0 });
   expect((await waited.until("ready")).busy).toBe(false);
   expect(prompts()).toBe(3);
   const deleted = () => inst.requests().filter((r) => r.path === "/history").length;
@@ -339,7 +341,7 @@ test("a restarted hub finds the server it started (on, still starting, or still 
   await rebooted.ed.start();
   expect((await rebooted.ed.status()).state).toBe("off");
   expect(existsSync(inst.pidFile)).toBe(false);
-// Three restart scenarios, two 1.5 s configured waits and real process starts and stops: more than bun's 5 s
+// Three restart scenarios, a 1.5 s startup wait and real process starts and stops: more than bun's 5 s
 // default once the machine is busy (it timed out at 5,091 ms during the 0.6.1 run).
 }, 30_000);
 

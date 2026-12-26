@@ -5,6 +5,7 @@ import { create } from "zustand";
 
 /** The message a search hit points at. */
 export interface Find {
+  machineKey: string;
   roomId: string;
   messageId: string;
   /** The words that found it (the chat scrolls to where they show in it). */

@@ -274,7 +274,7 @@ test("saving one setting in the agent dialog doesn't undo what changed meanwhile
     await pickPermission(await openFold(dialog, "May do"), "edits");
     await expect.poll(() => patches.length).toBe(1);
     // Only what was changed is sent: nothing here can write the helper model back to what it was.
-    expect(patches.at(-1)).toEqual({ provider: "claude", permissionMode: "edits" });
+    expect(patches.at(-1)).toEqual({ provider: "claude", expectedAccount: "default", permissionMode: "edits" });
   } finally {
     await request.delete(`${hub}/api/rooms/${room.id}`, { headers });
   }

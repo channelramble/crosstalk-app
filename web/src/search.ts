@@ -120,3 +120,10 @@ export async function searchMachine(conn: Connection, term: string): Promise<{ h
   const res = await api<SearchResponse>("GET", `/api/search?q=${encodeURIComponent(term)}&limit=${SEARCH_MAX_HITS}`, undefined, conn, 10_000);
   return { hits: Array.isArray(res?.results) ? res.results : [], truncated: !!res?.truncated };
 }
+
+/** Search replies are only for the words and pairing that asked, even if that machine has since gone offline. */
+export type SearchSlot = Pick<MachineHits, "answer" | "problem" | "busy"> & { term: string; conn: Connection };
+
+export function currentSearch(slot: SearchSlot | undefined, term: string | null, conn: Connection) {
+  return slot?.term === term && slot.conn === conn ? slot : undefined;
+}

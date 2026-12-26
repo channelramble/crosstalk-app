@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { testHome } from "./test-home";
 import { join } from "node:path";
 
-process.env.CROSSTALK_HOME = mkdtempSync(join(tmpdir(), "ct-push-"));
+process.env.CROSSTALK_HOME = testHome;
 const { Store } = await import("../src/db");
 const { Push } = await import("../src/push");
 

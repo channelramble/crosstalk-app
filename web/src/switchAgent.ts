@@ -2,7 +2,7 @@
 // limits is used, what the one that goes on is told of the chat, and which model it starts on. The switch itself is the
 // hub's (hub/src/switchAgent.ts).
 
-import { DEFAULT_ACCOUNT, PROVIDER_INFO, SERVICE_AGENTS, isServiceOnlyAgent, limitModelScope, limitResetTime, limitWarnAt, type AccountSpend, type AgentAccount, type AgentDefaults, type LimitWait, type Member, type ModelOption, type Provider, type ServiceAgent, type SwitchPlan, type Unfinished, type UsageWindow } from "@crosstalk/shared";
+import { DEFAULT_ACCOUNT, PROVIDER_INFO, SERVICE_AGENTS, isServiceOnlyAgent, limitModelScope, limitResetTime, limitWarnAt, type AccountSpend, type AgentAccount, type AgentDefaults, type LimitWait, type Member, type Message, type ModelOption, type Provider, type ServiceAgent, type SwitchPlan, type Unfinished, type UsageWindow } from "@crosstalk/shared";
 import { accountKey, memberAccount } from "./accounts";
 import { ApiError } from "./api";
 import { serviceWhere, serviceWhereWords, type ServiceWhere } from "./chatIdentity";
@@ -205,4 +205,21 @@ export const carriesOnFirst = (unfinished: Unfinished | null): boolean => !!unfi
 export function switchProblem(e: unknown, machine?: string | null): string {
   if (e instanceof ApiError && e.status === 404 && /^not found$/i.test(e.message)) return `${machine ?? "This machine"} runs an older Crosstalk that can't switch agents in a chat. Update Crosstalk there, then try again.`;
   return e instanceof Error ? e.message : String(e);
+}
+
+/** A newer member event (including a removal) wins over the switch response, which may arrive after a reply starts. */
+export function withSwitchResult(members: Record<string, Member>, before: Member | undefined, saved: Member) {
+  return before && members[saved.id] === before ? { ...members, [saved.id]: saved } : members;
+}
+
+/** Refresh a handoff preview for a changed history or visibility, without starting a request for each token. */
+export function switchHistoryKey(messages: readonly Message[] | undefined) {
+  const last = messages?.at(-1);
+  let edit = 0;
+  const hidden: [string, number][] = [];
+  for (const m of messages ?? []) {
+    if (m.authorKind === "human") edit = Math.max(edit, m.updatedAt);
+    if (m.hiddenAt) hidden.push([m.id, m.hiddenAt]);
+  }
+  return JSON.stringify([messages?.length, last?.id, last?.status, edit, hidden]);
 }

@@ -4,10 +4,9 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Bookmark as BookmarkIcon, BookmarkX, MessageSquareText, Search } from "lucide-react";
-import type { Bookmark } from "@crosstalk/shared";
 import { PROVIDER_INFO } from "@crosstalk/shared";
 import { ApiError } from "../api";
-import { allBookmarks, bookmarkWho, bookmarksProblem, listBookmarks, saveBookmark, withBookmark, type FoundBookmark } from "../bookmarks";
+import { allBookmarks, bookmarkWho, bookmarksProblem, finishBookmarks, listBookmarks, saveBookmark, showBookmarkFilter, withBookmark, type BookmarkSlot, type FoundBookmark } from "../bookmarks";
 import { hitTime } from "../search";
 import { hubStore, useMachines, useStore } from "../store";
 import { CopyReply } from "./RoomView";
@@ -15,46 +14,53 @@ import { SidebarButton } from "./ChatSidebar";
 import { MachineTag } from "./MachinePicker";
 import { openHit } from "./useFindMessage";
 
-type Slot = { bookmarks: Bookmark[] | null; problem: string | null; busy: boolean };
-/** Past this many, a field to find one by its words. */
-const FILTER_FROM = 6;
-
 export function BookmarksPage() {
   const machines = useMachines((m) => m.list);
-  const [slots, setSlots] = useState<Record<string, Slot>>({});
+  const [slots, setSlots] = useState<Record<string, BookmarkSlot>>({});
+  type Machine = (typeof machines)[number];
+  const slot = (m: Machine) => slots[m.key]?.conn === m.conn ? slots[m.key] : undefined;
   const [filter, setFilter] = useState("");
   // What each machine's list was loaded for: a machine is asked again when its bookmarks change (any device's), or once
   // it's back.
-  const asked = useRef(new Map<string, unknown>());
+  const asked = useRef(new Map<string, Pick<Machine, "conn" | "bookmarked">>());
 
   const ask = (key: string) => {
     const m = useMachines.getState().list.find((x) => x.key === key);
     if (!m) return;
-    asked.current.set(key, m.bookmarked);
-    setSlots((s) => ({ ...s, [key]: { bookmarks: s[key]?.bookmarks ?? null, problem: null, busy: true } }));
+    const request = { conn: m.conn, bookmarked: m.bookmarked };
+    asked.current.set(key, request);
+    setSlots((s) => ({ ...s, [key]: { conn: m.conn, request, bookmarks: s[key]?.conn === m.conn ? s[key].bookmarks : null, problem: null, busy: true } }));
     listBookmarks(m.conn).then(
-      (bookmarks) => setSlots((s) => ({ ...s, [key]: { bookmarks, problem: null, busy: false } })),
-      (e) => setSlots((s) => ({ ...s, [key]: { bookmarks: s[key]?.bookmarks ?? null, problem: bookmarksProblem(e), busy: false } })),
+      (bookmarks) => setSlots((s) => finishBookmarks(s, key, request, { bookmarks })),
+      (e) => setSlots((s) => finishBookmarks(s, key, request, { problem: bookmarksProblem(e) })),
     );
   };
   useEffect(() => {
+    for (const key of asked.current.keys()) {
+      if (!machines.some((m) => m.key === key && m.status === "open")) asked.current.delete(key);
+    }
     for (const m of machines) {
       if (m.status !== "open") continue;
-      if (asked.current.has(m.key) && asked.current.get(m.key) === m.bookmarked) continue;
+      const previous = asked.current.get(m.key);
+      if (previous?.conn === m.conn && previous.bookmarked === m.bookmarked) continue;
       ask(m.key);
     }
   }, [machines]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const multi = machines.length > 1;
   // A chat deleted since its machine was asked took its bookmarks with it (no bookmark event says so).
-  const kept = (m: (typeof machines)[number]) => slots[m.key]?.bookmarks?.filter((b) => m.loadedAt === null || !!m.rooms[b.roomId]) ?? null;
+  const kept = (m: Machine) => slot(m)?.bookmarks?.flatMap((b) => {
+    const room = m.rooms[b.roomId];
+    if (m.loadedAt !== null && !room) return [];
+    return room && room.name !== b.roomName ? [{ ...b, roomName: room.name }] : [b];
+  }) ?? null;
   const all = useMemo(() => allBookmarks(machines.map((m) => ({ key: m.key, name: m.name, bookmarks: kept(m) }))), [machines, slots]); // eslint-disable-line react-hooks/exhaustive-deps
   const q = filter.trim().toLowerCase();
   const shown = q ? all.filter((b) => `${b.text}\n${b.roomName}\n${b.agent ?? ""}`.toLowerCase().includes(q)) : all;
-  const loading = machines.some((m) => m.status === "open" && !slots[m.key]?.bookmarks && !slots[m.key]?.problem);
+  const loading = machines.some((m) => m.status === "open" && !slot(m)?.bookmarks && !slot(m)?.problem);
   const problems = machines.flatMap((m) => {
-    const p = slots[m.key]?.problem ?? (m.status !== "open" && m.downSince !== null ? "It isn't answering." : null);
-    return p ? [{ key: m.key, name: m.name, problem: p, busy: !!slots[m.key]?.busy }] : [];
+    const p = slot(m)?.problem ?? (m.status !== "open" && m.downSince !== null ? "It isn't answering." : null);
+    return p ? [{ key: m.key, name: m.name, problem: p, busy: !!slot(m)?.busy }] : [];
   });
 
   const remove = async (b: FoundBookmark) => {
@@ -66,9 +72,17 @@ export function BookmarksPage() {
         if (e instanceof ApiError && e.code === "no_message") return { at: null };
         throw e;
       });
-      setSlots((s) => ({ ...s, [b.machineKey]: { ...s[b.machineKey]!, bookmarks: (s[b.machineKey]?.bookmarks ?? []).filter((x) => x.messageId !== b.messageId) } }));
-      hubStore(b.machineKey)?.setState((s) => ({ bookmarked: withBookmark(s.bookmarked, b.messageId, r.at) }));
-      asked.current.set(b.machineKey, hubStore(b.machineKey)?.getState().bookmarked);
+      // A remove can finish after the same message was bookmarked again on another device.
+      const store = hubStore(b.machineKey);
+      if (!store || store.getState().conn !== m.conn) return;
+      const at = store.getState().bookmarked?.[b.messageId];
+      if (at !== undefined && at !== b.bookmarkedAt) return;
+      setSlots((s) => {
+        const current = s[m.key];
+        if (current?.conn !== m.conn) return s;
+        return { ...s, [m.key]: { ...current, bookmarks: current.bookmarks?.filter((x) => x.messageId !== b.messageId || x.bookmarkedAt !== b.bookmarkedAt) ?? null } };
+      });
+      if (at !== undefined) store.setState((s) => ({ bookmarked: withBookmark(s.bookmarked, b.messageId, r.at) }));
     } catch (e) {
       useStore.getState().toast("error", e instanceof Error ? e.message : String(e));
     }
@@ -85,7 +99,7 @@ export function BookmarksPage() {
       </header>
       <div className="page">
         <div className="page-inner bookmarks">
-          {all.length >= FILTER_FROM && (
+          {showBookmarkFilter(all.length, filter) && (
             <label className="bookmarks-filter">
               <Search size={15} aria-hidden="true" />
               <input className="input" type="search" placeholder="Find a bookmark" aria-label="Find a bookmark" value={filter} onChange={(e) => setFilter(e.target.value)} />

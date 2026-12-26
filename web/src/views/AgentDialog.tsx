@@ -88,7 +88,7 @@ export function AgentDialog({ room, member, onClose }: { room: Room; member: Mem
     // Filling in defaults isn't an edit: don't ask "Discard changes?" for a dialog the user hasn't touched.
     if (!baselined.current) {
       baselined.current = true;
-      setInitialValues(JSON.stringify({ provider, handle, model: next.model, effort: next.effort, helperModel, role, perm: next.perm, lead, account: next.account }));
+      setInitialValues(JSON.stringify({ provider, handle, model: next.model, effort: next.effort, helperModel: next.helperModel, role, perm: next.perm, lead, account: next.account }));
     }
   }, [defaults, provider, member]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -151,7 +151,7 @@ export function AgentDialog({ room, member, onClose }: { room: Room; member: Mem
       const settings = { model: model.trim() || null, role, permissionMode: perm, config };
       let saved: Member | null = null;
       if (member) {
-        saved = await api<Member>("PATCH", `/api/members/${member.id}`, { handle: handle || member.handle, ...settings });
+        saved = await api<Member>("PATCH", `/api/members/${member.id}`, { provider: member.provider, expectedAccount: memberAccount(member), handle: handle || member.handle, ...settings, permissionMode: perm === member.permissionMode ? undefined : perm });
       } else {
         const m = await api<Member>("POST", `/api/rooms/${room.id}/members`, { provider, handle: handle || undefined, ...settings });
         id = m.id;
@@ -159,7 +159,7 @@ export function AgentDialog({ room, member, onClose }: { room: Room; member: Mem
       const isLead = room.leadMemberId === id;
       if (lead !== isLead) await api("PATCH", `/api/rooms/${room.id}`, { leadMemberId: lead ? id : null });
       // The hub's own @name, not the words typed in: it slugs them ("Build Bot" becomes @build-bot).
-      if (member) toast("info", `Saved. @${saved?.handle || handleNow} is now "${permissionInfo(provider, perm).short}" from its next reply.`);
+      if (member) toast("info", `Saved. @${saved?.handle || handleNow} is now "${permissionInfo(provider, saved?.permissionMode ?? perm).short}" from its next reply.`);
       onClose();
     } catch (e) {
       toast("error", e instanceof Error ? e.message : String(e));

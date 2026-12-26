@@ -1,8 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Quote, RotateCcw, Square } from "lucide-react";
 import type { Ask, Room } from "@crosstalk/shared";
-import { api } from "../api";
-import { keepAsk, postAsks, removeAsk } from "../askApi";
+import { postAsks, removeAsk, stopAsk } from "../askApi";
 import { askActions, askCardText, askEffortWords, askProblem, asksByMessage, quotedAnswer } from "../asks";
 import { useStore } from "../store";
 import { useEntrance } from "../motion";
@@ -39,6 +38,8 @@ function AskCard({ ask, asked }: { ask: Ask; asked: boolean }) {
   // Asked while the chat was up (and not part of a catch-up): it comes in. Decided once, as it first shows.
   const entrance = useEntrance();
   const [arriving] = useState(() => asked && !!entrance);
+  // Keep retry notices and the second half of Try again tied to this card's machine.
+  const machine = useStore((s) => s.active);
   const toast = useStore((s) => s.toast);
   const [busy, setBusy] = useState(false);
   const text = askCardText(ask);
@@ -50,7 +51,7 @@ function AskCard({ ask, asked }: { ask: Ask; asked: boolean }) {
   const stop = async () => {
     setBusy(true);
     try {
-      keepAsk(await api<Ask>("POST", `/api/asks/${encodeURIComponent(ask.id)}/stop`));
+      await stopAsk(ask, machine);
     } catch (e) {
       failed(e, () => void stop());
     } finally {
@@ -59,7 +60,7 @@ function AskCard({ ask, asked }: { ask: Ask; asked: boolean }) {
   };
   const remove = async () => {
     try {
-      await removeAsk(ask);
+      await removeAsk(ask, machine);
     } catch (e) {
       failed(e, () => void remove());
     }
@@ -68,8 +69,8 @@ function AskCard({ ask, asked }: { ask: Ask; asked: boolean }) {
   const again = async () => {
     setBusy(true);
     try {
-      await postAsks({ roomId: ask.roomId, messageId: ask.messageId, targets: [ask.target], note: ask.note });
-      await removeAsk(ask).catch(() => {});
+      await postAsks({ roomId: ask.roomId, messageId: ask.messageId, targets: [ask.target], note: ask.note }, machine);
+      await removeAsk(ask, machine).catch(() => {});
     } catch (e) {
       failed(e, () => void again());
     } finally {

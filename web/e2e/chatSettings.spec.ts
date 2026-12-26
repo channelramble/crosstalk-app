@@ -277,7 +277,7 @@ test("a group chat agent renamed on another device keeps that name: nothing to s
   await name.getByRole("textbox", { name: "Role instructions", exact: true }).fill("Checks the work, then the tests.");
   const saved = page.waitForRequest((r) => r.method() === "PATCH" && r.url().endsWith(`/api/members/${checker.id}`));
   await name.getByRole("button", { name: "Save name and role", exact: true }).click();
-  expect((await saved).postDataJSON()).toEqual({ handle: "reviewer", role: "Checks the work, then the tests." });
+  expect((await saved).postDataJSON()).toEqual({ provider: "codex", expectedAccount: "default", handle: "reviewer", role: "Checks the work, then the tests." });
   await expect(name.getByRole("button", { name: "Save name and role", exact: true })).toHaveCount(0);
 });
 

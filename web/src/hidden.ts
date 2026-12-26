@@ -28,6 +28,24 @@ export function hiddenWords(m: Pick<Message, "authorKind" | "text">, done: HideR
   const what = human ? answers === 1 ? "Message and reply" : answers > 1 ? `Message and ${answers} replies` : "Message" : "Reply";
   if (!hidden) return { level: "info", text: `${what} visible to other models again.` };
   const knows = done.knows.length ? ` ${listed(done.knows)} already received it.` : "";
-  const files = hasFiles(m.text) ? " Files in the shared folder are still accessible." : "";
+  const files = hasFiles(m.text) || done.messages.some((x) => hasFiles(x.text)) ? " Files in the shared folder are still accessible." : "";
   return { level: knows || files ? "warn" : "info", text: `${what} hidden from future handoffs.${knows}${files}` };
+}
+
+/**
+ * A hide or show request can return after the socket has already delivered that change and another one.
+ * Apply its visibility only to rows untouched since the tap. Object identity catches hide → show as well.
+ */
+export function withHideResult(before: readonly Message[], messages: Message[], saved: readonly Message[]): Message[] {
+  const initial = new Set(before);
+  const updates = new Map(saved.map((m) => [m.id, m]));
+  let changed = false;
+  const next = messages.map((m) => {
+    const update = updates.get(m.id);
+    if (!update || !initial.has(m) || (m.hiddenAt ?? null) === (update.hiddenAt ?? null)) return m;
+    changed = true;
+    const { hiddenAt: _at, hiddenFor: _for, ...rest } = m;
+    return update.hiddenAt ? { ...rest, hiddenAt: update.hiddenAt, ...(update.hiddenFor ? { hiddenFor: update.hiddenFor } : {}) } : rest;
+  });
+  return changed ? next : messages;
 }

@@ -5,7 +5,7 @@ import { useEffect, useRef, type RefObject } from "react";
 import { loadUntil, useFind, type Find } from "../findMessage";
 import type { FoundHit } from "../search";
 import { isDrawn } from "../scrollPlace";
-import { useStore } from "../store";
+import { hubStore, useStore } from "../store";
 
 /** A target is forgotten after this long (the person went somewhere else before it was found). */
 const FRESH_MS = 60_000;
@@ -13,13 +13,12 @@ const FRESH_MS = 60_000;
 /** Opens the chat a hit is in, on its machine, at that message. */
 export function openHit(h: Pick<FoundHit, "machineKey" | "roomId" | "messageId" | "query">) {
   const app = useStore.getState();
-  const target: Find = { roomId: h.roomId, messageId: h.messageId, query: h.query, at: Date.now() };
+  const target: Find = { machineKey: h.machineKey, roomId: h.roomId, messageId: h.messageId, query: h.query, at: Date.now() };
   useFind.getState().set(target);
-  if (app.active !== h.machineKey) app.activate(h.machineKey);
-  app.openRoom(h.roomId);
+  app.openRoom(h.roomId, h.machineKey);
   // Refused (a message with files waiting to be sent, and the person chose to stay): nothing to find then.
   const now = useStore.getState();
-  if (now.view !== "room" || now.roomId !== h.roomId) useFind.getState().clear(target);
+  if (now.active !== h.machineKey || now.view !== "room" || now.roomId !== h.roomId) useFind.getState().clear(target);
 }
 
 /** The first place `query` shows in the message's own text, as the element holding it (null: not as plain text). */
@@ -42,6 +41,7 @@ const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done
 async function reveal(scroller: HTMLElement, f: Find, alive: () => boolean): Promise<void> {
   for (let tries = 0; tries < 30 && alive(); tries++) {
     await frame();
+    if (!alive()) return;
     const msg = scroller.querySelector<HTMLElement>(`[data-mid="${CSS.escape(f.messageId)}"]`);
     if (!msg || !isDrawn(msg)) continue;
     const spot = matchIn(msg, f.query) ?? msg;
@@ -58,15 +58,17 @@ async function reveal(scroller: HTMLElement, f: Find, alive: () => boolean): Pro
  * that wouldn't load, is said, and the chat stays at its newest message.
  */
 export function useFindMessage(roomId: string, scroller: RefObject<HTMLElement | null>, stopFollowing: () => void) {
-  const find = useFind((s) => (s.find?.roomId === roomId ? s.find : null));
+  const active = useStore((s) => s.active);
+  const find = useFind((s) => (s.find?.machineKey === active && s.find.roomId === roomId ? s.find : null));
   const stop = useRef(stopFollowing);
   stop.current = stopFollowing;
   useEffect(() => {
     if (!find) return;
-    if (Date.now() - find.at > FRESH_MS) return useFind.getState().clear(find);
+    const store = hubStore(find.machineKey);
+    if (!store || Date.now() - find.at > FRESH_MS) return useFind.getState().clear(find);
     let alive = true;
     void (async () => {
-      const result = await loadUntil(roomId, find.messageId, useStore);
+      const result = await loadUntil(roomId, find.messageId, store);
       if (!alive) return;
       if (result === "found") {
         stop.current();
@@ -74,7 +76,7 @@ export function useFindMessage(roomId: string, scroller: RefObject<HTMLElement |
       } else if (result === "gone") {
         useStore.getState().toast("info", "That message isn't in this chat any more: it was edited or taken back. The chat is open at its newest message.");
       } else {
-        useStore.getState().toast("error", "Couldn't get back to that message. The chat is open at its newest message.", { action: { label: "Try again", run: () => useFind.getState().set({ ...find, at: Date.now() }) } });
+        useStore.getState().toast("error", "Couldn't get back to that message. The chat is open at its newest message.", { action: { label: "Try again", run: () => openHit(find) } });
       }
       useFind.getState().clear(find);
     })();

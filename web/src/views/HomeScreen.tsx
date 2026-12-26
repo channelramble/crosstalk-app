@@ -36,7 +36,7 @@ export function HomeScreen() {
           // What each chat is: its AI service and model, or its agent (chatIdentity.ts); a group chat lists its agents.
           return Object.values(m.rooms)
             .filter((r) => r.chat)
-            .map((r) => ({ r, machine: m.name, group: r.chat?.group ? byRoom.get(r.id) ?? [] : null, identity: chatIdentity(r, r.chat?.group ? undefined : byRoom.get(r.id)?.[0], m.accounts) }));
+            .map((r) => ({ r, machine: m, group: r.chat?.group ? byRoom.get(r.id) ?? [] : null, identity: chatIdentity(r, r.chat?.group ? undefined : byRoom.get(r.id)?.[0], m.accounts) }));
         })
         .sort((a, b) => b.r.updatedAt - a.r.updatedAt)
         .slice(0, 4),
@@ -92,7 +92,7 @@ export function HomeScreen() {
               {approvals.map(({ a, machine }) => (
                 <div key={`${machine.key}/${a.id}`} className="waiting-item">
                   <div className="waiting-chat">
-                    <button className="link-btn small ellipsis" onClick={() => openRoom(a.roomId)}>
+                    <button className="link-btn small ellipsis" onClick={() => openRoom(a.roomId, machine.key)}>
                       {machine.rooms[a.roomId]?.name ?? "Chat"}
                     </button>
                     {multi && <MachineTag name={machine.name} />}
@@ -110,7 +110,7 @@ export function HomeScreen() {
                 {recent.map(({ r, machine, group, identity }) => {
                   const unread = isUnread(r);
                   return (
-                    <div key={r.id} className={`list-row ${unread ? "unread" : ""}`} role="button" tabIndex={0} onClick={() => openRoom(r.id)} onKeyDown={(e) => e.key === "Enter" && openRoom(r.id)}>
+                    <div key={`${machine.key}/${r.id}`} className={`list-row ${unread ? "unread" : ""}`} role="button" tabIndex={0} onClick={() => openRoom(r.id, machine.key)} onKeyDown={(e) => e.key === "Enter" && openRoom(r.id, machine.key)}>
                       {group ? <GroupAvatar members={group} size="sm" /> : <ChatAvatar identity={identity} size="sm" />}
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div className="title ellipsis">{r.name}</div>
@@ -118,7 +118,7 @@ export function HomeScreen() {
                           {group ? groupNames(group) || "Group chat" : identity.name} · {timeAgo(r.updatedAt)}
                         </div>
                       </div>
-                      {multi && <MachineTag name={machine} />}
+                      {multi && <MachineTag name={machine.name} />}
                       {unread && <span className="reply-dot" aria-label="New reply" title="New reply" />}
                       <ChevronRight size={18} className="muted" />
                     </div>

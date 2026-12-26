@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { testHome } from "./test-home";
 import { join } from "node:path";
 import type { ChatOrigin, Member, Message, MessageVia, PermissionMode, Provider, Room, Turn } from "@crosstalk/shared";
 import type { AgentDriver, DriverContext, TurnInput, TurnSink } from "../src/agents/driver";
@@ -14,7 +15,7 @@ import type { PushNote } from "../src/push";
 
 // The hub's own folder (secrets, extra accounts' sign-ins) is a temp one here, so nothing touches ~/.crosstalk. It's
 // read when the hub's modules load: they're imported after this line.
-process.env.CROSSTALK_HOME = mkdtempSync(join(tmpdir(), "ct-xchat-home-"));
+process.env.CROSSTALK_HOME = testHome;
 const { App } = await import("../src/app");
 const { startServer } = await import("../src/server");
 const { MockDriver } = await import("../src/agents/mock");

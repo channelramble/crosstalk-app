@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import type { HideResult, Message } from "@crosstalk/shared";
 import { api } from "../api";
-import { hiddenWords, withHidden } from "../hidden";
+import { hiddenWords, withHideResult } from "../hidden";
 import { hubStore, useStore } from "../store";
 
 /** Hides a message or an answer from the chat's other models, or shows it to them again. Nothing on a machine that can't. */
@@ -18,14 +18,26 @@ export function HideButton({ message: m }: { message: Message }) {
     if (saving) return;
     setSaving(true);
     const { active, toast } = useStore.getState();
+    const store = hubStore(active);
+    const before = store?.getState().roomData[m.roomId]?.messages ?? [];
     try {
       const done = await api<HideResult>("POST", `/api/messages/${m.id}/hide`, { hidden: hide });
-      // At once, not when the machine's event comes in.
-      const at = done.messages.find((x) => x.id === m.id)?.hiddenAt ?? null;
-      hubStore(active)?.setState((s) => {
+      if (!store || hubStore(active) !== store) return;
+      store.setState((s) => {
         const here = s.roomData[m.roomId];
-        return here ? { roomData: { ...s.roomData, [m.roomId]: { ...here, messages: withHidden(here.messages, done.messages.map((x) => x.id), at) } } } : s;
+        if (!here) return s;
+        const messages = withHideResult(before, here.messages, done.messages);
+        return messages === here.messages ? s : { roomData: { ...s.roomData, [m.roomId]: { ...here, messages } } };
       });
+      // A newer change may also have made the old confirmation misleading.
+      const current = store.getState().roomData[m.roomId]?.messages;
+      if (current) {
+        const ids = new Set(done.messages.map((x) => x.id));
+        if (current.some((x) => ids.has(x.id) && !!x.hiddenAt !== hide)) {
+          toast("warn", "Visibility changed again. Check which messages are marked hidden.");
+          return;
+        }
+      }
       const said = hiddenWords(m, done, hide);
       toast(said.level, said.text);
     } catch (e) {

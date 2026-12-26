@@ -554,7 +554,7 @@ function NameAndRole({ room, member, lead }: { room: Room; member: Member; lead:
         <textarea className="textarea" placeholder="What should this agent focus on? (optional)" value={role} onChange={(e) => setRole(e.target.value)} aria-label="Role instructions" />
       </div>
       {dirty && (
-        <button className="btn primary" disabled={busy} onClick={() => run(async () => { const saved = await api<Member>("PATCH", `/api/members/${member.id}`, { handle: handle.trim() || member.handle, role }); setHandle(saved.handle); toast("info", `Saved. It's @${saved.handle} from its next reply.`); })}>
+        <button className="btn primary" disabled={busy} onClick={() => run(async () => { const saved = await api<Member>("PATCH", `/api/members/${member.id}`, { provider: member.provider, expectedAccount: memberAccount(member), handle: handle.trim() || member.handle, role }); setHandle(saved.handle); toast("info", `Saved. It's @${saved.handle} from its next reply.`); })}>
           {busy ? "Saving…" : "Save name and role"}
         </button>
       )}

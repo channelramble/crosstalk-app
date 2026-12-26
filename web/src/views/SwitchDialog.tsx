@@ -10,9 +10,10 @@ import { api, ApiError } from "../api";
 import { effortInForce, effortWord, isBusy, modelWord } from "../chatSettings";
 import { listedModel } from "../models";
 import { hubStore, useStore } from "../store";
-import { answeringNow, carriesOnFirst, carryOnHelp, goesToLine, modelOut, startsOn, switchProblem, switchRows, toldLines, whoCanGoOn, type SwitchTo } from "../switchAgent";
+import { answeringNow, carriesOnFirst, carryOnHelp, goesToLine, modelOut, startsOn, switchHistoryKey, switchProblem, switchRows, toldLines, whoCanGoOn, withSwitchResult, type SwitchTo } from "../switchAgent";
 import { Dialog, ProviderAvatar, ServiceAvatar } from "../ui";
 import { useCatalog } from "../useCatalog";
+import { useReconnected } from "../useReconnected";
 import { loadSpend } from "../useSpend";
 import { Part, SwitchRow } from "./AgentChoices";
 import { AgentOptions } from "./AgentOptions";
@@ -58,16 +59,19 @@ function useSwitchRows(group: boolean, machine: string | null): SwitchTo[] {
 }
 
 /** What the switch would bring along, asked of the machine again when the model changes or the agent stops or starts. */
-function usePlan(member: Member, to: SwitchTo | undefined, model: string, problem: (e: unknown) => string): { plan: SwitchPlan | null; error: string | null } {
+function usePlan(room: Room, member: Member, to: SwitchTo | undefined, model: string, retry: number, problem: (e: unknown) => string): { plan: SwitchPlan | null; error: string | null } {
   const [got, setGot] = useState<{ of: string; key: string; plan: SwitchPlan | null; error: string | null } | null>(null);
   const stands = isBusy(member) ? "working" : member.status;
   // An earlier preview may have used a different window, or allowed a session containing hidden messages.
-  const key = JSON.stringify([member.id, member.provider, member.model, memberAccount(member), to?.id, model, stands]);
+  const conn = useStore((s) => s.conn);
+  const messages = useStore((s) => s.roomData[room.id]?.messages);
+  const history = useMemo(() => switchHistoryKey(messages), [messages]);
+  const key = JSON.stringify([conn?.baseUrl, member.id, member.provider, member.model, member.resolvedModel, memberAccount(member), member.config?.longContext, to?.id, model, stands, room.privateFromAgents, history, retry]);
   useEffect(() => {
-    if (!to) return;
+    if (!to || !conn) return;
     let live = true;
     const ask = () =>
-      api<SwitchPlan>("GET", `/api/members/${member.id}/switch?${new URLSearchParams({ provider: to.provider, account: to.account, ...(model ? { model } : {}) })}`).then(
+      api<SwitchPlan>("GET", `/api/members/${member.id}/switch?${new URLSearchParams({ provider: to.provider, account: to.account, ...(model ? { model } : {}) })}`, undefined, conn).then(
         (plan) => live && setGot({ of: to.id, key, plan, error: null }),
         (e) => live && setGot({ of: to.id, key, plan: null, error: problem(e) }),
       );
@@ -77,7 +81,7 @@ function usePlan(member: Member, to: SwitchTo | undefined, model: string, proble
       live = false;
       clearTimeout(timer);
     };
-  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [key, conn]); // eslint-disable-line react-hooks/exhaustive-deps
   return to && got?.key === key ? got : { plan: null, error: null };
 }
 
@@ -133,7 +137,9 @@ export function SwitchDialog({ room, member, ask, machine, onClose, onDone }: { 
   const defaults = useDefaults();
   const [choice, setChoice] = useState<{ of: string; model: string; effort: string } | null>(null);
   const chosen = to && choice?.of === to.id ? choice : null;
-  const { plan, error: noPlan } = usePlan(member, to, chosen ? savedModel(models, chosen.model) : "", (e) => switchProblem(e, machine));
+  const [retry, setRetry] = useState(0);
+  useReconnected(() => setRetry((n) => n + 1));
+  const { plan, error: noPlan } = usePlan(room, member, to, chosen ? savedModel(models, chosen.model) : "", retry, (e) => switchProblem(e, machine));
   const listed = !!catalog || failed;
   useEffect(() => {
     if (!to || !plan || !listed || defaults === undefined || choice?.of === to.id) return;
@@ -146,8 +152,7 @@ export function SwitchDialog({ room, member, ask, machine, onClose, onDone }: { 
   const unchanged = sameOne && !!chosen && savedModel(models, chosen.model) === (member.model ?? "") && chosen.effort === (typeof member.config?.effort === "string" ? member.config.effort : "");
 
   // ---- making it
-  const [refused, setRefused] = useState(false);
-  const busy = isBusy(member) || refused || plan?.unfinished === "working";
+  const busy = isBusy(member) || plan?.unfinished === "working";
   const [carry, setCarry] = useState<boolean | null>(null);
   const unfinished = plan?.unfinished ?? null;
   const carryOn = !!unfinished && (carry ?? carriesOnFirst(unfinished));
@@ -167,16 +172,19 @@ export function SwitchDialog({ room, member, ask, machine, onClose, onDone }: { 
     if (!to || !chosen || !plan || sending) return;
     setSending(true);
     setError("");
-    const key = useStore.getState().active;
+    const store = hubStore(useStore.getState().active);
+    const before = store?.getState().members[member.id];
     try {
       const body: SwitchRequest = { provider: to.provider, account: to.account, model: savedModel(models, chosen.model).trim() || null, effort: chosen.effort || null, carryOn, ...(busy ? { stop: true } : {}) };
       const done = await api<SwitchResult>("POST", `/api/members/${member.id}/switch`, body);
-      // At once, before the machine's own word of it comes in.
-      hubStore(key)?.setState((s) => ({ members: { ...s.members, [done.member.id]: done.member } }));
+      store?.setState((s) => {
+        const members = withSwitchResult(s.members, before, done.member);
+        return members === s.members ? s : { members };
+      });
       onDone();
     } catch (e) {
-      // It started working meanwhile: that's said, and the next tap stops it.
-      if (e instanceof ApiError && e.code === "busy") setRefused(true);
+      // "busy" may also mean another device switched agents or hid a message. Check again before offering to stop work.
+      if (e instanceof ApiError && e.code === "busy") setRetry((n) => n + 1);
       setError(switchProblem(e, machine));
     } finally {
       setSending(false);

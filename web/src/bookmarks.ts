@@ -58,3 +58,21 @@ export function withBookmark(bookmarked: Record<string, number> | null, messageI
   else next[messageId] = at;
   return next;
 }
+
+/** A filter must stay clearable even after removing the sixth bookmark. */
+export const showBookmarkFilter = (count: number, filter: string) => count >= 6 || filter.length > 0;
+
+export interface BookmarkSlot {
+  conn: Connection;
+  request: object;
+  bookmarks: Bookmark[] | null;
+  problem: string | null;
+  busy: boolean;
+}
+
+/** A slow response (including a failure) must never replace a newer list, even after pairing the same address again. */
+export function finishBookmarks(slots: Record<string, BookmarkSlot>, key: string, request: object, result: { bookmarks: Bookmark[] } | { problem: string }) {
+  const current = slots[key];
+  if (current?.request !== request) return slots;
+  return { ...slots, [key]: { ...current, busy: false, ...result } };
+}

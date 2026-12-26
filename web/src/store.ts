@@ -86,7 +86,7 @@ interface State extends Omit<HubData, "conn"> {
   stopMacAsker(id: string): Promise<void>;
   fixOnMac(what: "autologin" | "power"): Promise<PtyInfo>;
   dismissMacCrash(): Promise<MacStatus>;
-  openRoom(id: string | null): void;
+  openRoom(id: string | null, machine?: string): void;
   openAgent(p: ChatProvider): void;
   setView(v: View): void;
   setShowAgents(v: boolean): void;
@@ -170,8 +170,10 @@ export function machineName(conn: Connection, hub: HubInfo | null): string {
   }
 }
 
-/** The machine a chat is on, if any machine has it. */
+/** Two machines can share chat ids after a restore. Keep reading and writing on the selected machine. */
 export function machineOfRoom(roomId: string): string | null {
+  const active = useStore.getState().active;
+  if (hubs.get(active)?.getState().rooms[roomId]) return active;
   for (const [key, store] of hubs) if (store.getState().rooms[roomId]) return key;
   return null;
 }
@@ -243,11 +245,12 @@ const deletingHere = new Set<string>();
 
 /** Deletes a chat on the active machine, from this device. */
 export async function deleteRoomHere(roomId: string): Promise<void> {
-  deletingHere.add(roomId);
+  const target = `${useStore.getState().active}/${roomId}`;
+  deletingHere.add(target);
   try {
     await api("DELETE", `/api/rooms/${roomId}`);
   } catch (e) {
-    deletingHere.delete(roomId);
+    deletingHere.delete(target);
     throw e;
   }
 }
@@ -268,6 +271,9 @@ export const useStore = create<State>((set, get) => {
     saveMachines({ list: [...hubs.values()].map((s) => s.getState().conn), active: get().active });
   };
 
+  // Once found, a disappearing chat is a deletion, not a reason to open another machine's copy of it.
+  let located: string | null = null;
+
   /** Keeps the sidebar's view of every machine current (only when something it shows changed). */
   const summarize = () => {
     const prev = useMachines.getState().list;
@@ -280,18 +286,24 @@ export const useStore = create<State>((set, get) => {
     if (list.length !== prev.length || list.some((m, i) => m !== prev[i])) useMachines.setState({ list });
     // A chat opened by its address (a reload, a notification) may be on a machine other than the active one.
     const { view, roomId, active } = get();
-    if (view === "room" && roomId && !hubs.get(active)?.getState().rooms[roomId]) {
+    if (view === "room" && roomId && located !== roomId && !get().goneRoom) {
+      // A faster reply from another machine must not claim the chat before the selected one has answered.
+      const here = hubs.get(active)?.getState();
+      if (here && !here.rooms[roomId] && here.loadedAt === null && here.downSince === null) return;
       const key = machineOfRoom(roomId);
-      if (key !== null && key !== active) get().activate(key);
+      if (key !== null) {
+        located = roomId;
+        if (key !== active) get().activate(key);
+      }
     }
   };
 
   const hooksFor = (key: string): HubHooks => ({
     toast: (level, text) => get().toast(level, text),
-    openRoomId: () => (get().view === "room" ? get().roomId : null),
+    openRoomId: () => (get().active === key && get().view === "room" ? get().roomId : null),
     roomGone: (roomId) => {
-      const here = deletingHere.delete(roomId);
-      if (get().roomId !== roomId) return;
+      const here = deletingHere.delete(`${key}/${roomId}`);
+      if (get().active !== key || get().roomId !== roomId) return;
       // Deleted from Settings or another screen: nothing to say there.
       if (get().view !== "room") set({ roomId: null });
       // Deleted on this device: off to Home (its dialog then goes on to the agent's page).
@@ -473,12 +485,13 @@ export const useStore = create<State>((set, get) => {
       return store ? store.getState().dismissMacCrash() : Promise.reject(new Error("No machine is connected. Pair one first."));
     },
 
-    openRoom(id) {
-      if ((get().view !== (id ? "room" : "rooms") || get().roomId !== id) && !canNavigate()) return;
-      if (id) {
-        const key = machineOfRoom(id);
-        if (key !== null && key !== get().active) get().activate(key);
-      }
+    openRoom(id, machine) {
+      // Ask before activating a different machine. Doing it earlier can discard unsaved settings on Cancel.
+      if (machine !== undefined && !hubs.has(machine)) return;
+      if ((get().view !== (id ? "room" : "rooms") || get().roomId !== id || (machine !== undefined && machine !== get().active)) && !canNavigate()) return;
+      const key = id ? machine ?? machineOfRoom(id) : null;
+      located = key !== null ? id : null;
+      if (key !== null && key !== get().active) get().activate(key);
       set({ roomId: id, view: id ? "room" : "rooms", goneRoom: null });
       wentTo(hashFor(id ? "room" : "rooms", id, null));
       if (id && !get().roomData[id]?.loaded) void get().loadHistory(id);
@@ -513,7 +526,7 @@ export const useStore = create<State>((set, get) => {
     toast(level, text, opts = {}) {
       set((s) => {
         // The same notice again (a retry that failed the same way, say): one notice, counted, its time started over.
-        const same = s.toasts.find((t) => t.level === level && t.text === text && t.approval?.id === opts.approval?.id && t.action?.label === opts.action?.label);
+        const same = s.toasts.find((t) => t.level === level && t.text === text && t.approval?.id === opts.approval?.id && t.approval?.machine === opts.approval?.machine && t.action?.label === opts.action?.label);
         if (same) return { toasts: s.toasts.map((t) => (t === same ? { ...t, ...opts, count: t.count + 1 } : t)) };
         return { toasts: [...s.toasts.slice(-3), { id: toastSeq++, level, text, count: 1, ms: toastMs(level, text), ...opts }] };
       });
@@ -570,7 +583,7 @@ function remember(v: LastScreen) {
 }
 useStore.subscribe((s) => {
   if (s.view === "room" && s.roomId) {
-    const machine = machineOfRoom(s.roomId);
+    const machine = s.rooms[s.roomId] ? s.active : null;
     if (machine !== null) remember({ view: "room", roomId: s.roomId, machine });
   } else if (s.view === "agent" && s.agent) remember({ view: "agent", agent: s.agent });
   else if (s.view === "rooms") remember({ view: "rooms" });
@@ -609,8 +622,8 @@ function announceRequest(key: string, a: Approval, s: HubData) {
   if (document.visibilityState === "visible") {
     const app = useStore.getState();
     // The chat on screen shows it already.
-    if (app.view === "room" && app.roomId === a.roomId) return;
-    app.toast("warn", text, { action: { label: "Open", run: () => useStore.getState().openRoom(a.roomId) }, approval: { machine: key, id: a.id } });
+    if (app.active === key && app.view === "room" && app.roomId === a.roomId) return;
+    app.toast("warn", text, { action: { label: "Open", run: () => useStore.getState().openRoom(a.roomId, key) }, approval: { machine: key, id: a.id } });
     return;
   }
   if (!("Notification" in window) || Notification.permission !== "granted") return;
@@ -618,7 +631,7 @@ function announceRequest(key: string, a: Approval, s: HubData) {
     const n = new Notification(text, { body: a.kind === "question" ? (a.questions?.[0]?.question ?? a.title) : a.title, tag: a.id });
     n.onclick = () => {
       window.focus();
-      useStore.getState().openRoom(a.roomId);
+      useStore.getState().openRoom(a.roomId, key);
     };
   } catch {
     // some platforms only allow notifications from a service worker

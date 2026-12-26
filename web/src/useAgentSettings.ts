@@ -99,7 +99,7 @@ export function useAgentSettings(room: Room, member: Member) {
   const patch = async (body: Partial<Member>): Promise<boolean> => {
     try {
       // `provider`: whose settings these are, so a chat switched to another agent meanwhile (on another device) refuses them.
-      await api("PATCH", `/api/members/${member.id}`, { ...body, provider: member.provider, ...(body.autoAcceptCommands ? { expectedAccount: account } : {}) });
+      await api("PATCH", `/api/members/${member.id}`, { ...body, provider: member.provider, expectedAccount: account });
       return true;
     } catch (e) {
       // Something here is hidden from other models: another one is told the rest of the chat instead, which is asked first.

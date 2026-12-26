@@ -2,9 +2,8 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Butt
 import { CornerDownLeft, FolderUp, Loader2, Mic, Plus, ShieldAlert, Square, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { MESSAGE_MAX, PROVIDER_INFO, isServiceOnlyAgent, messageTooLongWords, type AskChoice, type Member, type Message, type Room, type Upload } from "@crosstalk/shared";
-import { api, uploadFile } from "../api";
-import { hubStore, machineOfRoom, pendingApprovals, useStore, type RoomData } from "../store";
-import { withSent } from "../sent";
+import { uploadFile } from "../api";
+import { hubStore, pendingApprovals, useMachines, useStore } from "../store";
 import { STOP_FAILED, stopChat, useStopping } from "../stop";
 import { Dialog, MemberAvatar, useAutosize, useIsMobile, useTouchScreen, useMedia } from "../ui";
 import { ApprovalCard } from "./ApprovalCard";
@@ -17,14 +16,13 @@ import { ChatControls } from "./ChatControls";
 import type { SheetAt } from "../chatSettings";
 import { useDictation } from "../dictation";
 import { caretPlan, withMention, withQuote, type CaretWish } from "../caret";
-import { afterAsked, askButtonLabel, askButtonName, askProblem, copiedUntil, hasMention, insertQuote, mentionedChoices, sendPlan, withoutMention, withoutMentions, type SendAction, type SendPlan } from "../asks";
+import { askButtonLabel, askButtonName, askProblem, copiedUntil, hasMention, insertQuote, mentionedChoices, sendPlan, withoutMention, withoutMentions, type SendAction, type SendPlan } from "../asks";
 import { postAsks } from "../askApi";
 import { AskChips, AskMentionPop, useAskCompose, useQuoteInsert, type AskNotice } from "./AskCompose";
 import { answersLine, sendLabel, sendName, whoAnswers } from "../groupChat";
 import { Users } from "lucide-react";
 import { FlipGroup, leave, useEntrance } from "../motion";
-
-const DRAFT_KEY = (id: string) => `crosstalk.draft.${id}`;
+import { deliveredDraft, draftId, readDraft, remainingDraft, writeDraft } from "../drafts";
 
 /** Where an attachment's background upload has got to, in words (it starts as soon as the file is attached). */
 function jobLabel(j: Job | undefined): string {
@@ -52,18 +50,18 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
   const approvals = useStore(useShallow((s) => pendingApprovals(s, room.id)));
   const [reviewing, setReviewing] = useState(false);
   const toast = useStore((s) => s.toast);
+  // The app keys this screen by both machine and chat. Keep that pair through asynchronous work as well.
+  const machineKey = useStore((s) => s.active);
+  const id = draftId(machineKey, room.id);
   const [text, setText] = useState(() => {
-    try {
-      return localStorage.getItem(DRAFT_KEY(room.id)) ?? "";
-    } catch {
-      return "";
-    }
+    const shared = useMachines.getState().list.some((m) => m.key !== machineKey && m.rooms[room.id]);
+    return readDraft(id, shared ? undefined : room.id);
   });
   const [sending, setSending] = useState(false);
   // This chat's waiting attachments live on its own desk, so leaving the chat and coming back finds them still here
   // (and still uploading). The box only mirrors them for drawing.
   const deskRef = useRef<AttachmentDesk | null>(null);
-  if (!deskRef.current?.jobs.alive) deskRef.current = deskFor(room.id);
+  if (!deskRef.current?.jobs.alive) deskRef.current = deskFor(id);
   const desk = deskRef.current;
   const jobs = desk.jobs;
   const [files, setFiles] = useState<PendingFile[]>(desk.files);
@@ -87,7 +85,7 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
     mounted.current = true;
     // React dev mode mounts twice, and the first unmount may have let an empty desk go: take the live one, and draw
     // from it (the state above was read off the one this render had).
-    if (!deskRef.current?.jobs.alive) deskRef.current = deskFor(room.id);
+    if (!deskRef.current?.jobs.alive) deskRef.current = deskFor(id);
     const d = deskRef.current;
     d.notify = repaint;
     pending.current = d.files;
@@ -101,49 +99,52 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
     if (inFlight) {
       sendingNow.current = true;
       setSending(true);
+      setSendStatus(inFlight.ask ? "Asking…" : "Sending…");
       void inFlight.done.then((went) => {
         if (!mounted.current) return;
         sendingNow.current = false;
         setSending(false);
+        setSendStatus("");
         pending.current = d.files;
         pendingFolders.current = d.folders;
         setFiles(d.files);
         setFolders(d.folders);
         if (!went) return;
-        if (textNow.current.trim() === inFlight.text) {
-          setText("");
-          textNow.current = "";
-        } else saveDraft(textNow.current); // typed here meanwhile: the send cleared the saved draft
+        const rest = remainingDraft(textNow.current, inFlight);
+        if (rest !== textNow.current) {
+          setText(rest);
+          textNow.current = rest;
+        }
       });
     }
     return () => {
       mounted.current = false;
       // Nothing is cancelled here: an upload outlives a look at another chat. Only an empty desk is let go.
       if (d.notify === repaint) d.notify = null;
-      dropEmptyDesk(room.id);
+      dropEmptyDesk(id);
       useStore.setState({ pendingAttachments: waitingAttachments() });
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const runJob = (id: string, work: (job: Job, signal: AbortSignal) => Promise<string>) => deskRef.current?.jobs.run(id, work);
   // The hub this chat lives on, read when an upload starts: one that outlives a look at another machine still goes to
   // the right place.
-  const roomHub = () => {
-    const key = machineOfRoom(room.id);
-    return (key !== null ? hubStore(key)?.getState().conn : null) ?? useStore.getState().conn;
-  };
+  const roomHub = () => hubStore(machineKey)?.getState().conn;
   const startFile = (item: PendingFile) =>
     runJob(item.id, async (job, signal) => {
+      const destination = roomHub();
+      if (!destination) throw new Error("This machine is no longer connected. Add it again in Settings.");
       job.total = item.file.size;
       const u = await uploadFile<Upload>(`/api/rooms/${room.id}/uploads?name=${encodeURIComponent(item.file.name)}`, item.file, {
         signal,
         onProgress: (loaded) => { job.done = loaded; repaint(); },
-      }, roomHub());
+      }, destination);
       item.upload = u;
       return u.filename;
     });
   const startFolder = (folder: PendingFolder) =>
     runJob(folder.id, async (job, signal) => {
       const destination = roomHub();
+      if (!destination) throw new Error("This machine is no longer connected. Add it again in Settings.");
       let body: Blob = folder.zip ?? new Blob();
       if (!folder.zip) {
         // Pack the folder into one archive: a single upload can't half-finish, and every name survives as is.
@@ -170,16 +171,16 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
     useStore.setState({ pendingAttachments: waitingAttachments() });
   }, [files.length, folders.length]);
   const addZip = (zip: File | undefined) => {
-    if (!zip || sending) return;
+    if (!zip || sendingNow.current) return;
     if (!/\.zip$/i.test(zip.name)) { toast("error", "Choose a .zip file."); return; }
     const folder: PendingFolder = { id: uuid(), name: zip.name.replace(/\.zip$/i, ""), files: [], bytes: zip.size, skipped: [], zip, sent: 0 };
     updateFolders([...pendingFolders.current, folder]);
     startFolder(folder);
   };
   const addFolderFiles = (list: FolderFile[], truncated?: ReadonlySet<string>) => {
-    if (sending || !list.length) return;
+    if (sendingNow.current || (!list.length && !truncated?.size)) return;
     // Some phone browsers ignore folder picking and hand back loose files without paths.
-    if (list.every((f) => !f.rel.includes("/"))) { toast("error", "This browser can't pick folders. Attach a .zip of the folder instead."); setFolderMenu(true); return; }
+    if (list.length && list.every((f) => !f.rel.includes("/"))) { toast("error", "This browser can't pick folders. Attach a .zip of the folder instead."); setFolderMenu(true); return; }
     const { folders: added, errors } = toFolders(list, truncated);
     for (const e of errors) toast("error", e);
     if (!added.length) return;
@@ -190,7 +191,7 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
   const [sendStatus, setSendStatus] = useState("");
   const updateFiles = (items: PendingFile[]) => { pending.current = items; if (deskRef.current) deskRef.current.files = items; setFiles(items); };
   const addFiles = (selected: File[]) => {
-    if (sending) return;
+    if (sendingNow.current) return toast("warn", "Wait for this message to send, then attach the files again.");
     const next = [...pending.current];
     const added: PendingFile[] = [];
     for (const file of selected) {
@@ -224,8 +225,11 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
   const textNow = useRef(text);
   textNow.current = text;
   const dictation = useDictation((said) => {
+    if (!mounted.current) return;
     const cur = textNow.current;
     const next = cur + (cur && !/\s$/.test(cur) ? " " : "") + said;
+    // A single speech event can deliver several phrases before React draws the first.
+    textNow.current = next;
     setText(next);
     saveDraft(next);
   }, (msg) => toast("error", msg));
@@ -247,14 +251,7 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
     el.setSelectionRange(plan.pos, plan.pos);
   });
 
-  const saveDraft = (v: string) => {
-    try {
-      if (v) localStorage.setItem(DRAFT_KEY(room.id), v);
-      else localStorage.removeItem(DRAFT_KEY(room.id));
-    } catch {
-      // ignore
-    }
-  };
+  const saveDraft = (v: string) => writeDraft(id, v);
 
   // "Send to the chat" on an answer card puts the quoted answer here, after what's written, with the caret under it.
   useQuoteInsert(room.id, (quote) => {
@@ -307,6 +304,7 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
   useEffect(() => setAskFailure(null), [text]);
 
   const onChange = (v: string) => {
+    textNow.current = v;
     setText(v);
     saveDraft(v);
     const el = ta.current;
@@ -330,30 +328,47 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
   };
 
   const sendingNow = useRef(false);
-  /** The draft names others: nothing goes to the chat. They're asked about the newest message; the draft goes once they're accepted. */
-  const askOthers = async (todo: Extract<SendPlan, { kind: "ask" }>, draft: string) => {
+  const readingDrops = useRef(0);
+  // The chat may be closed, reopened or edited elsewhere while a message or an ask is being accepted.
+  const startSending = (text: string, ask: boolean) => {
+    const d = deskRef.current;
+    const finish = d?.beginSend(text, ask);
+    if (!d || !finish) return null;
     sendingNow.current = true;
     setSending(true);
-    setSendStatus("Asking…");
-    setAskFailure(null);
-    try {
-      await postAsks({ roomId: room.id, messageId: todo.messageId, targets: todo.targets, note: todo.note });
-      onSent?.();
-      dictation.stop();
-      // The draft is gone once they're asked (what was typed or dictated meanwhile, after it, stays).
-      const rest = afterAsked(textNow.current, draft);
-      if (rest !== textNow.current) {
-        setText(rest);
-        textNow.current = rest;
-        saveDraft(rest);
-      }
-    } catch (e) {
-      setAskFailure(askProblem(e));
-    } finally {
+    return (sent: boolean) => {
+      if (sent) deliveredDraft(id, { text, ask }, mounted.current ? textNow.current : undefined);
       sendingNow.current = false;
       setSending(false);
       setSendStatus("");
+      finish(sent);
+      if (!mounted.current) {
+        if (!d.notify) dropEmptyDesk(id);
+        useStore.setState({ pendingAttachments: waitingAttachments() });
+      }
       if (!enterAddsLine) ta.current?.focus();
+    };
+  };
+  /** The draft names others: nothing goes to the chat. They're asked about the newest message; the draft goes once they're accepted. */
+  const askOthers = async (todo: Extract<SendPlan, { kind: "ask" }>, draft: string) => {
+    const finish = startSending(draft, true);
+    if (!finish) return;
+    setSendStatus("Asking…");
+    setAskFailure(null);
+    let sent = false;
+    try {
+      await postAsks({ roomId: room.id, messageId: todo.messageId, targets: todo.targets, note: todo.note }, machineKey);
+      sent = true;
+      if (!mounted.current) return;
+      onSent?.();
+      dictation.stop();
+      const rest = remainingDraft(textNow.current, { text: draft, ask: true }, true);
+      if (rest !== textNow.current) setText(rest);
+    } catch (e) {
+      if (mounted.current) setAskFailure(askProblem(e));
+      else toast("error", askProblem(e).text);
+    } finally {
+      finish(sent);
     }
   };
   // A draft longer than one message holds goes as a file instead, with one tap: attached here (it starts uploading at
@@ -372,7 +387,8 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
   /** `asIs`: the person chose to send a draft that names others to the chat anyway: the only way it reaches the chat's agent. */
   const send = async ({ asIs = false }: { asIs?: boolean } = {}) => {
     const t = text.trim();
-    if ((!t && !files.length && !folders.length) || sendingNow.current || !members.length) return;
+    if ((!t && !files.length && !folders.length) || sendingNow.current || deskRef.current?.sending || !members.length) return;
+    if (readingDrops.current) return toast("warn", "Wait for the dropped files to finish loading, then send.");
     // More than one message holds: nothing is sent and every word stays in the box; the notice says how long a message
     // can be, with the way out (the hub would refuse it in the same words, after the whole draft had gone up to it).
     if (t.length > MESSAGE_MAX) return toast("error", messageTooLongWords(t.length), { action: { label: "Attach as a file", run: draftToFile } });
@@ -400,9 +416,10 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
     if (todo.kind === "ask") return askOthers(todo, text);
     // The user can open a chat on another machine while uploads finish. The text and filenames must
     // go to the machine that received the files, even if this box is no longer on screen.
-    const destination = roomHub();
-    sendingNow.current = true;
-    setSending(true);
+    const destination = hubStore(machineKey);
+    if (!destination) return toast("error", "This machine is no longer connected. Add it again in Settings.");
+    const finish = startSending(t, false);
+    if (!finish) return;
     // Clear the box right away (and put the text back if sending fails). Waiting until the hub answered, with the box
     // disabled meanwhile, let Safari put the sent text back when it committed autocorrect or predictive text.
     const draft = text;
@@ -411,11 +428,6 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
     // Keep the saved draft until delivery succeeds, including when navigating away mid-upload.
     setPop(null);
     let sent = false;
-    // On the chat's desk, so a box drawn again before this is over (the chat left and opened again) knows it's going.
-    const desk = deskRef.current;
-    let over!: (went: boolean) => void;
-    const flight = { text: t, done: new Promise<boolean>((done) => (over = done)) };
-    if (desk) desk.sending = flight;
     try {
       const items = [...pending.current.map((f) => f.id), ...pendingFolders.current.map((f) => f.id)];
       const failed = items.filter((id) => jobs.get(id)?.phase === "error");
@@ -427,32 +439,9 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
       }
       setSendStatus("Sending…");
       const attachments = [...pending.current.map((f) => f.upload!.filename), ...pendingFolders.current.map((f) => `folder:${f.token}`)];
-      const saved = await api<Message | undefined>("POST", `/api/rooms/${room.id}/messages`, { text: t, ...(attachments.length ? { attachments } : {}) }, destination);
+      await destination.getState().postMessage(room.id, { text: t, ...(attachments.length ? { attachments } : {}) });
       sent = true;
-      // In the chat at once, as the hub saved it: its live event may be late, or lost on a connection that only looks
-      // open (just after unlocking the phone).
-      if (saved?.id && saved.roomId === room.id) {
-        // Into the chat's own machine store: the app's view mirrors it, so a later update there can't drop the message.
-        const key = machineOfRoom(room.id);
-        const machine = key !== null ? hubStore(key) : undefined;
-        const add = (roomData: Record<string, RoomData>): { roomData: Record<string, RoomData> } | Record<string, never> => {
-          const rd = roomData[room.id];
-          if (!rd) return {};
-          const messages = withSent(rd.messages, saved);
-          return messages === rd.messages ? {} : { roomData: { ...roomData, [room.id]: { ...rd, messages } } };
-        };
-        if (machine) machine.setState((st) => add(st.roomData));
-        else useStore.setState((st) => add(st.roomData));
-      }
       onSent?.();
-      // The box that sent this may have been replaced and a new draft saved while delivery was pending.
-      // Only clear the text this request actually sent, even when both boxes have since been closed.
-      try {
-        const key = DRAFT_KEY(room.id);
-        if (localStorage.getItem(key)?.trim() === t) localStorage.removeItem(key);
-      } catch {
-        // Draft storage is optional.
-      }
       dictation.stop();
       for (const item of pending.current) if (item.preview) URL.revokeObjectURL(item.preview);
       jobs.clear();
@@ -466,18 +455,7 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
         saveDraft(draft);
       }
     } finally {
-      sendingNow.current = false;
-      setSending(false);
-      setSendStatus("");
-      if (desk?.sending === flight) desk.sending = null;
-      over(sent);
-      // Sent after its box was gone: the update banner stops counting what went, and with no box for this chat on
-      // screen, its empty desk is let go.
-      if (!mounted.current) {
-        if (desk && !desk.notify) dropEmptyDesk(room.id);
-        useStore.setState({ pendingAttachments: waitingAttachments() });
-      }
-      if (!enterAddsLine) ta.current?.focus();
+      finish(sent);
       if (sent) {
         // If the browser re-inserted exactly what was just sent (a late autocorrect commit), clear it again.
         const recheck = () => {
@@ -517,6 +495,9 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
   const stop = () => (!oneRule && (chat || group) && (waitingTurn || unreadByReply) && members[0]?.readSeq !== undefined ? setAskStop(true) : void stopNow());
 
   const onKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // Let the input method confirm a character, even while @ suggestions are open. Safari can end
+    // composition before keydown and still mark that Enter with the composition key code.
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     if (pop && popHandles.length) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -539,7 +520,7 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
       }
     }
     // Ctrl or ⌘ with Enter sends on every device (a tablet with a keyboard, say).
-    if (e.key === "Enter" && !e.shiftKey && (!enterAddsLine || e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
+    if (e.key === "Enter" && !e.shiftKey && (!enterAddsLine || e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       void send();
     }
@@ -574,14 +555,17 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
   const takeDrop = useRef((_data: DataTransfer) => {});
   takeDrop.current = (data) => {
     // Reading a dropped folder takes a while; if the composer closed or the room changed meanwhile, drop the result.
+    if (sendingNow.current) return toast("warn", "Wait for this message to send, then drop the files again.");
     const q = jobs;
+    readingDrops.current++;
     void droppedItems(data)
       .then(({ files: dropped, folderFiles, truncated }) => {
         if (!mounted.current || !q.alive || q !== deskRef.current?.jobs) return;
         addFiles(dropped);
         addFolderFiles(folderFiles, truncated);
       })
-      .catch(() => toast("error", "Couldn't read the dropped folder."));
+      .catch(() => toast("error", "Couldn't read the dropped folder."))
+      .finally(() => { readingDrops.current--; });
   };
   useEffect(() => {
     const screen = wrap.current?.closest<HTMLElement>(".main") ?? wrap.current;

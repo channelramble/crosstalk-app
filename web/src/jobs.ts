@@ -70,7 +70,19 @@ export class AttachmentDesk {
    * A message this chat's box is sending (its uploads finishing, then the hub asked), which outlives the box as its
    * uploads do: `text` is what it sends, and `done` says whether it went. A box drawn again meanwhile waits for it.
    */
-  sending: { text: string; done: Promise<boolean> } | null = null;
+  sending: { text: string; ask?: boolean; done: Promise<boolean> } | null = null;
+
+  /** A message and Ask others share one lock. The original box settles it even after it has gone away. */
+  beginSend(text: string, ask: boolean): ((sent: boolean) => void) | null {
+    if (this.sending || !this.jobs.alive) return null;
+    let settle!: (sent: boolean) => void;
+    const flight = { text, ask, done: new Promise<boolean>((resolve) => { settle = resolve; }) };
+    this.sending = flight;
+    return (sent) => {
+      if (this.sending === flight) this.sending = null;
+      settle(sent);
+    };
+  }
 
   constructor() {
     this.jobs = new UploadJobs((force) => this.notify?.(force));

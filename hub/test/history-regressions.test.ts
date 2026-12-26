@@ -73,3 +73,28 @@ test("copied group prompts sent together keep their shared reply separate from l
   expect(hidden.messages.map((x) => x.text)).toEqual([live.text, "Public reply"]);
   expect(hidden.messages[0].hiddenFor).toEqual([copy.leadMemberId!]);
 });
+
+test("a shared reply stays private until the last hidden prompt is shown, in either order", async () => {
+  for (const reverse of [false, true]) {
+    const h = setup();
+    const now = Date.now();
+    const first = "first-detail";
+    h.store.insertMessage({
+      id: first, roomId: h.room.id, authorKind: "human", memberId: null, authorName: "Phone",
+      text: "Add a field", mentions: [], turnId: null, status: "done", createdAt: now, updatedAt: now,
+    });
+    h.replies.push(() => ({ ok: true, text: "Shared answer" }));
+    const second = await h.ask("Make it optional");
+    const answer = h.store.listMessages(h.room.id).at(-1)!;
+    const order = [first, second.id];
+    h.hide(first);
+    h.hide(second.id);
+    if (reverse) order.reverse();
+    hideMessage(h.app, order[0], { hidden: false });
+    expect(h.store.getMessage(answer.id)?.hiddenAt).toBeTruthy();
+    expect(JSON.stringify(await exportChat(h.app, h.room.id))).not.toContain("Shared answer");
+    const shown = hideMessage(h.app, order[1], { hidden: false });
+    expect(shown.messages.map((x) => x.id)).toEqual([order[1], answer.id]);
+    expect(h.store.hiddenMessages(h.room.id)).toHaveLength(0);
+  }
+});

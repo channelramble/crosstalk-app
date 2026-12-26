@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { Loader2, X } from "lucide-react";
 import type { Room } from "@crosstalk/shared";
 import { api, type Connection } from "./api";
-import { hubStore, machineName, machineOfRoom, useMachines, useStore, type Toast } from "./store";
+import { hubStore, machineName, useMachines, useStore, type Toast } from "./store";
 import { isUnread } from "./chatList";
 import { Pairing } from "./views/Pairing";
 import { RoomView } from "./views/RoomView";
@@ -53,14 +53,15 @@ function Shell() {
   const roomId = useStore((s) => s.roomId);
   const agent = useStore((s) => s.agent);
   const room = useStore((s) => (roomId ? s.rooms[roomId] : undefined));
-  useMarkRead(view === "room" ? room : undefined);
+  useMarkRead(active, view === "room" ? room : undefined);
 
   const main = (() => {
     switch (view) {
       case "room":
         // Chats (group chats too) get the chat screen; a room on an older machine's hub (no chat: it hasn't group chats)
         // still opens as it did there. A chat not known (yet) gets the chat screen's frame, saying what's going on.
-        return room ? room.chat ? <ChatScreen key={`${useStore.getState().active}:${room.id}`} room={room} /> : <RoomView room={room} /> : roomId ? <ChatPending roomId={roomId} /> : <HomeScreen />;
+        if (!room) return roomId ? <ChatPending roomId={roomId} /> : <HomeScreen />;
+        return room.chat ? <ChatScreen key={`${active}:${room.id}`} room={room} /> : <RoomView key={`${active}:${room.id}`} room={room} />;
       case "agent":
         return agent ? <AgentScreen provider={agent} /> : <HomeScreen />;
       case "settings":
@@ -211,21 +212,21 @@ function useVisible(): boolean {
  * The chat on screen is read, up to its last reply, while it's loaded and the app is visible. Its machine keeps that, and
  * tells every device, so reading on the Mac clears the mark on the iPhone too.
  */
-function useMarkRead(room: Room | undefined) {
+function useMarkRead(machine: string, room: Room | undefined) {
   const id = room?.id;
   const loaded = useStore((s) => !!id && !!s.roomData[id]?.loaded);
   const visible = useVisible();
   const reply = room?.lastReplyAt ?? null;
   const unread = !!room && isUnread(room);
-  // Chats being marked read right now: one request at a time each. Once it's answered, a chat that shows as unread
-  // again (a copy of it from before the read arrived late, say) is marked again.
+  // Only coalesce the same receipt. Another machine may have a copy of this chat, and another
+  // reply can arrive before the first request finishes. The hub keeps the latest read time.
   const asking = useRef(new Set<string>());
   useEffect(() => {
-    if (!id || !loaded || !visible || !unread || reply === null || asking.current.has(id)) return;
-    const key = machineOfRoom(id);
-    const store = key !== null ? hubStore(key) : undefined;
-    if (!store) return;
-    asking.current.add(id);
+    if (!id || !loaded || !visible || !unread || reply === null) return;
+    const key = JSON.stringify([machine, id, reply]);
+    const store = hubStore(machine);
+    if (!store || asking.current.has(key)) return;
+    asking.current.add(key);
     api<Room>("POST", `/api/rooms/${id}/read`, { at: reply }, store.getState().conn)
       .then((r) =>
         store.setState((s) => {
@@ -235,8 +236,8 @@ function useMarkRead(room: Room | undefined) {
       )
       // Asked again the next time it's looked at.
       .catch(() => {})
-      .finally(() => asking.current.delete(id));
-  }, [id, loaded, visible, unread, reply]);
+      .finally(() => asking.current.delete(key));
+  }, [machine, id, loaded, visible, unread, reply]);
 }
 
 /** Settings → Machines. */

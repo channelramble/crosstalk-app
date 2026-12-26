@@ -319,3 +319,15 @@ test("a long chat keeps recent context and searchable older work, without reason
   expect(record).not.toContain("Internal draft excerpt");
   expect(note).not.toContain("Internal draft excerpt");
 });
+
+test("delayed chat settings can't switch back to the old account or change another account's permissions", () => {
+  const h = setup();
+  const stale = { provider: "codex" as const, expectedAccount: "default" };
+  h.store.updateMember(h.id, { config: { account: "work" }, permissionMode: "ask" });
+  h.store.setMemberSession(h.id, { threadId: "work-thread" });
+  expect(() => h.app.updateMember(h.id, { ...stale, permissionMode: "full" })).toThrow("account changed");
+  expect(() => h.app.updateMember(h.id, { ...stale, config: { effort: "low" } })).toThrow("account changed");
+  expect(h.store.getMember(h.id)).toMatchObject({ permissionMode: "ask", config: { account: "work" } });
+  expect(h.session().threadId).toBe("work-thread");
+  expect(h.app.updateMember(h.id, { ...stale, expectedAccount: "work", permissionMode: "edits" }).permissionMode).toBe("edits");
+});

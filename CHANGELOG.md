@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.15.2
+
+- **Drafts and sending.** Returning to an Ask others request while it sends keeps it from going twice.
+  A delayed answer leaves newer drafts alone. Dictation keeps consecutive phrases, and choosing a character
+  with an input method no longer sends the message. A delayed Send confirmation respects Unsend.
+- **Linked machines.** A restored copy of a chat keeps its own drafts, attachments and read status.
+  Search results, bookmarks, approval notices and Ask others actions follow the chosen machine.
+- **Search and bookmarks.** Older results no longer replace newer ones. Removing a bookmark while filtering
+  keeps the search box available so you can clear the filter.
+- **Switching and privacy.** The handoff preview refreshes when messages are hidden or shown.
+  Late responses no longer reverse newer changes. When two hidden prompts share an answer, showing
+  both prompts restores the answer in either order. A separately hidden answer stays hidden.
+- **Chat settings.** A delayed settings change for a previous account can no longer switch the chat
+  back or change permissions on the new account.
+
 ## 0.15.1
 
 - **Typing on iPhone.** Returning to a chat with the keyboard open no longer makes the app scroll

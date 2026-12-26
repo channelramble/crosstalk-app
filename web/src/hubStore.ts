@@ -1,3 +1,4 @@
+import { withSent } from "./sent";
 import { withBookmark } from "./bookmarks";
 import { withHidden } from "./hidden";
 import { createStore, type StoreApi } from "zustand/vanilla";
@@ -134,6 +135,7 @@ export interface HubActions {
   /** Try now: connects again at once (no waiting between tries), or loads the state again if it's what failed. */
   reconnectNow(): void;
   refreshAccounts(): Promise<void>;
+  postMessage(roomId: string, body: { text: string; attachments?: string[] }): Promise<void>;
   loadHistory(roomId: string, older?: boolean): Promise<void>;
   /** A chat's asks (Ask others) from the hub, with the live events that came meanwhile kept. Loaded with its history. */
   loadAsks(roomId: string): Promise<void>;
@@ -326,6 +328,8 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
   // the changes it heard, and a newer load replaces it, including the changes it had been waiting to apply.
   type HistoryLoad = { gone: Set<string>; goneTurns: Set<string>; changed: ((messages: Message[]) => Message[])[] };
   const historyRequests = new Map<string, HistoryLoad>();
+  // A send can return after the socket already showed its message and then removed it.
+  const sending = new Set<{ roomId: string; gone: Set<string> }>();
   /** A chat's asks list on its way, with the asks live events touched meanwhile (see mergeAsks). */
   const askLoads = new Map<string, { generation: number; touched: Set<string> }>();
   let snapshotEvents: ServerEvent[] | null = null;
@@ -501,6 +505,7 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
         case "messages.removed":
           for (const id of e.ids) {
             historyRequests.get(e.roomId)?.gone.add(id);
+            for (const post of sending) if (post.roomId === e.roomId) post.gone.add(id);
             pendingText.delete(id);
           }
           set((s) => {
@@ -853,6 +858,26 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
         if (stopped) return;
         if (get().status === "open") void get().refresh().catch(() => {});
         else live?.reconnectNow();
+      },
+
+      async postMessage(roomId, body) {
+        if (stopped) throw new Error("This machine is no longer connected. Add it again in Settings.");
+        const generation = connectionGeneration;
+        const post = { roomId, gone: new Set<string>() };
+        sending.add(post);
+        try {
+          const saved = await call<Message | undefined>("POST", `/api/rooms/${roomId}/messages`, body);
+          if (!saved?.id || saved.roomId !== roomId || generation !== connectionGeneration || post.gone.has(saved.id)) return;
+          // The live event can be late or lost after unlocking a phone. Only fill a gap.
+          set((s) => {
+            const rd = s.roomData[roomId];
+            if (!rd || !s.rooms[roomId]) return s;
+            const messages = withSent(rd.messages, saved);
+            return messages === rd.messages ? s : { roomData: { ...s.roomData, [roomId]: { ...rd, messages } } };
+          });
+        } finally {
+          sending.delete(post);
+        }
       },
 
       async loadHistory(roomId, older = false) {

@@ -439,8 +439,21 @@ export function askButtonName(chips: readonly AskChoice[], ownName: string | nul
 export function afterAsked(now: string, draft: string): string {
   if (now.startsWith(draft)) return now.slice(draft.length).trimStart();
   const stable = draft.trimEnd().replace(/\S+$/, "");
-  if (stable.trim() && now.startsWith(stable)) return now.slice(stable.length).replace(/^\S*/, "").trimStart();
-  return now;
+  if (!stable.trim() || !now.startsWith(stable)) return now;
+  const rest = now.slice(stable.length);
+  const word = /^\S+/.exec(rest)?.[0];
+  return word && smallCorrection(draft.trimEnd().slice(stable.length), word) ? rest.slice(word.length).trimStart() : now;
+}
+
+/** Only treat a single typo as autocorrect. A different question with the same opening must survive. */
+function smallCorrection(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) < 3 || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  if (a.length !== b.length) return a.length > b.length ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
+  // One changed letter, or two neighbouring letters swapped.
+  return a.slice(i + 1) === b.slice(i + 1) || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
 }
 
 // ---- when asking fails -------------------------------------------------------------------------------------------

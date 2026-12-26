@@ -89,3 +89,51 @@ test("a message waiting for its upload goes to the original chat's machine even 
     release();
   }
 });
+
+test("same chat id on two machines keeps drafts and pending read receipts separate", async ({ page, token }) => {
+  test.skip(!/-390$/.test(test.info().project.name), "Once per browser.");
+  await page.goto("/#/");
+  const { rooms, members, ids } = await given(page);
+  const room = rooms.find((r) => r.id === ids.long)!;
+  room.readAt = 0;
+  const second = await otherMachine(page, token, { port: 8875, rooms: [{ ...room, name: "Restored" }], members: members.filter((m) => m.roomId === room.id) });
+  const posts: string[] = [];
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(`**/api/rooms/${room.id}/read`, async (route) => {
+    const req = route.request();
+    if (req.method() !== "POST") return route.fallback();
+    const origin = new URL(req.url()).origin;
+    posts.push(origin);
+    if (origin !== second.key) await pending;
+    return route.fulfill({ headers: { "access-control-allow-origin": new URL(page.url()).origin }, json: { ...room, readAt: room.lastReplyAt } });
+  });
+  const open = (machine: string) => page.evaluate(async ({ id, machine }) => {
+    const src = "/src/store.ts";
+    const { useStore } = await import(src);
+    useStore.getState().openRoom(id, machine);
+    if (useStore.getState().active !== machine) throw Error("Failed to open on the selected machine");
+  }, { id: room.id, machine });
+  try {
+    await page.reload();
+    const box = page.getByRole("textbox", { name: "Message", exact: true });
+    await expect.poll(() => page.evaluate(async (id) => {
+      const src = "/src/store.ts";
+      const { useMachines } = await import(src);
+      return useMachines.getState().list.filter((m: { rooms: Record<string, unknown> }) => m.rooms[id]).length;
+    }, room.id)).toBe(2);
+    await open("");
+    await expect.poll(() => posts.length).toBe(1);
+    await box.fill("First machine draft");
+    await open(second.key);
+    await expect(box).toHaveValue("");
+    await box.fill("Second machine draft");
+    await expect.poll(() => posts, { timeout: 2500 }).toEqual([new URL(page.url()).origin, second.key]);
+    await open("");
+    await expect(box).toHaveValue("First machine draft");
+    await open(second.key);
+    await expect(box).toHaveValue("Second machine draft");
+  } finally {
+    release();
+  }
+});

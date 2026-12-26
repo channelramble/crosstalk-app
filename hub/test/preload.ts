@@ -1,13 +1,11 @@
 // All tests share an isolated hub home, created before any application module is loaded.
 // App imports resolve config paths once, so setting environment variables inside a test is too late.
 import { afterAll, afterEach, beforeEach } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { testHome } from "./test-home";
 import { join } from "node:path";
 import { noteSpawns, runEnds, testBegins, testEnds } from "./standins";
 // A test subprocess must never inherit the live hub's URL, Unix socket or member credentials.
 for (const key of Object.keys(process.env)) if (key.startsWith("CROSSTALK_")) delete process.env[key];
-const testHome = mkdtempSync(join(tmpdir(), "crosstalk-tests-"));
 process.env.CROSSTALK_HOME = testHome;
 process.env.CROSSTALK_WORKSPACES = join(testHome, "workspaces");
 process.env.CROSSTALK_PUBLIC_URL = "";
@@ -34,7 +32,6 @@ process.env.CROSSTALK_GITHUB_API = "http://127.0.0.1:9";
 // status, its tailnet name, its proof token); a test that wants one sets these itself.
 process.env.CROSSTALK_TAILSCALE_BIN = join(testHome, "no-tailscale");
 process.env.CROSSTALK_TAILSCALE_APP_DIR = join(testHome, "no-tailscale-app");
-process.on("exit", () => rmSync(testHome, { recursive: true, force: true }));
 
 // Every process a test starts (or the hub code it runs starts) is noted, and none may be left running: a test that leaves
 // a process group running fails, and so does a run that leaves anything (standins.ts). These hooks run around every

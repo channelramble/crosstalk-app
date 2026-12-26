@@ -44,9 +44,13 @@ async function chat() {
   const members = ["one", "two", "three"].map((id) => ({ id, roomId: room.id }));
   const state = { hub: {}, device: {}, rooms: [room], members, approvals: [], usage: [], providers: [], bookmarked: { old: 1, kept: 2 } };
   const history = { room, messages: [] as unknown[], turns: [] as unknown[], activities: [] as unknown[], approvals: [] as unknown[], hasMore: false, tasks: {} as Record<string, unknown[]> };
-  const control = { states: 0, histories: 0, stateReply: Promise.resolve(), historyReply: Promise.resolve(), stepReply: Promise.resolve() };
+  const control = { states: 0, histories: 0, stateReply: Promise.resolve(), historyReply: Promise.resolve(), stepReply: Promise.resolve(), sendReply: Promise.resolve() };
   replace("fetch", async (url: string) => {
     const path = new URL(url).pathname;
+    if (path.endsWith("/messages")) {
+      await control.sendReply;
+      return Response.json({ id: "sent", roomId: room.id, text: "Draft", createdAt: 10 });
+    }
     if (path === "/api/state") {
       control.states++;
       const made = JSON.stringify(state);
@@ -211,6 +215,28 @@ test("a refresh does not clear newer storage and memory warnings", async () => {
     expect(read().memory?.band).toBe("full");
   } finally {
     held.release();
+    read().stop();
+  }
+});
+
+test("a late Send fills in a lost event but never restores an unsent message", async () => {
+  const { socket, control, read } = await chat();
+  const hold = gate();
+  try {
+    await read().postMessage("chat", { text: "Draft" });
+    const messages = () => read().roomData.chat.messages;
+    expect(messages().map((m) => m.id)).toEqual(["sent"]);
+    socket.message({ t: "messages.removed", roomId: "chat", ids: ["sent"] });
+    control.sendReply = hold.wait;
+    const sent = read().postMessage("chat", { text: "Draft" });
+    socket.message({ t: "message", message: { id: "sent", roomId: "chat", text: "Draft" } });
+    expect(messages()).toHaveLength(1);
+    socket.message({ t: "messages.removed", roomId: "chat", ids: ["sent"] });
+    hold.release();
+    await sent;
+    expect(messages()).toHaveLength(0);
+  } finally {
+    hold.release();
     read().stop();
   }
 });

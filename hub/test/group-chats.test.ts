@@ -19,9 +19,14 @@ setDefaultTimeout(30_000);
 
 const dirs: string[] = [];
 // Claude Code's conversations would be looked for here (Duplicate looks for one to fork): never the real ones.
+const originalConfig = process.env.CLAUDE_CONFIG_DIR;
 process.env.CLAUDE_CONFIG_DIR = mkdtempSync(join(tmpdir(), "ct-group-claude-"));
 dirs.push(process.env.CLAUDE_CONFIG_DIR);
-afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+afterAll(() => {
+  if (originalConfig === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+  else process.env.CLAUDE_CONFIG_DIR = originalConfig;
+  dirs.forEach((d) => rmSync(d, { recursive: true, force: true }));
+});
 
 interface Given {
   handle: string;

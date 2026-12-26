@@ -130,6 +130,8 @@ export function hideMessage(app: App, messageId: string, body: unknown): HideRes
   const m: Seen = { ...found, seq: store.messageSeq(found.id) };
   const copiedEnd = copiedThrough(app, room);
   const its = m.authorKind === "human" ? answersTo(app, m, copiedEnd) : [];
+  // When several prompts share one reply, keep it linked to a still-hidden prompt.
+  const shared = new Map<number, string[]>();
   let ids: string[];
   let at: number | null = null;
   if (hidden) {
@@ -138,14 +140,31 @@ export function hideMessage(app: App, messageId: string, body: unknown): HideRes
     // One tap has one time, even if two actions occur within a millisecond.
     at = store.hiddenMessages(room.id).reduce((max, x) => Math.max(max, (x.hiddenAt ?? 0) + 1), Date.now());
   } else {
-    const kept = new Set(m.authorKind === "human" ? store.hiddenMessages(room.id).filter((x) => x.authorKind === "human" && x.id !== m.id).flatMap((x) => answersTo(app, x, copiedEnd).map((y) => y.id)) : []);
-    ids = m.hiddenAt ? [m.id, ...its.filter((x) => x.hiddenAt === m.hiddenAt && !kept.has(x.id)).map((x) => x.id)] : [];
+    ids = m.hiddenAt ? [m.id] : [];
+    // Only replies hidden by this tap are ours to show. A reply hidden separately stays hidden.
+    const own = new Set(its.filter((x) => m.hiddenAt && x.hiddenAt === m.hiddenAt).map((x) => x.id));
+    if (own.size) {
+      for (const other of store.hiddenMessages(room.id)) {
+        if (other.authorKind !== "human" || other.id === m.id || !other.hiddenAt) continue;
+        const keep = answersTo(app, other, copiedEnd).filter((x) => own.delete(x.id));
+        if (keep.length) shared.set(other.hiddenAt, [...(shared.get(other.hiddenAt) ?? []), ...keep.map((x) => x.id)]);
+        if (!own.size) break;
+      }
+      ids.push(...own);
+    }
   }
   if (ids.length) {
     // A copied group's new members are not the original addressees. As for messages already hidden when
     // duplicated, none should get this on catching up, even if the lead or the member's handle matches.
     const copied = m.seq <= copiedEnd;
-    store.hideMessages(ids, at, (id) => (copied ? [] : id === m.id && m.authorKind === "human" ? originalTargets(app, m) : null));
+    store.db.transaction(() => {
+      store.hideMessages(ids, at, (id) => (copied ? [] : id === m.id && m.authorKind === "human" ? originalTargets(app, m) : null));
+      // Only change the link. Keep the original audience, including the empty audience of a copy.
+      for (const [time, replies] of shared) {
+        for (const id of replies) store.db.query("UPDATE messages SET hidden_at = ?, updated_at = ? WHERE id = ?").run(time, Date.now(), id);
+      }
+    })();
+    for (const [time, replies] of shared) app.bus.emit({ t: "messages.hidden", roomId: room.id, ids: replies, hiddenAt: time });
     refreshHandoffs(app, room);
     app.bus.emit({ t: "messages.hidden", roomId: room.id, ids, hiddenAt: at });
     log.info(`${hidden ? "hid" : "showed"} ${ids.length} message${ids.length === 1 ? "" : "s"} in a chat ${hidden ? "from" : "to"} other models`);

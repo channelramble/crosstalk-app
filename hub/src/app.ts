@@ -1376,6 +1376,11 @@ export class App {
       }
       allowed.autoAcceptCommands = patch.autoAcceptCommands;
     }
+    // Config includes the account. A late settings save from another device could otherwise
+    // switch it back and start a fresh conversation even when only effort changed.
+    if (patch.expectedAccount !== undefined && patch.expectedAccount !== memberAccount(cur)) {
+      throw new HttpError(409, "This chat's account changed. Check the account and try again.", "switched");
+    }
     if (patch.handle !== undefined) {
       const h = slugHandle(String(patch.handle));
       // @all / @everyone address the whole room: an agent named that would be "mentioned" by every broadcast.

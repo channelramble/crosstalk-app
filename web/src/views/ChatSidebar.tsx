@@ -47,11 +47,12 @@ export function SidebarButton() {
   const collapsed = useSidebar((s) => s.collapsed);
   const setCollapsed = useSidebar((s) => s.setCollapsed);
   const setDrawer = useSidebar((s) => s.setDrawer);
+  const active = useStore((s) => s.active);
   const onScreen = useStore((s) => (s.view === "room" ? s.roomId : null));
   const machines = useMachines((m) => m.list);
   if (book || (!mobile && !collapsed)) return null;
-  const count = needsYou(machines, onScreen);
-  const unread = machines.some((m) => Object.values(m.rooms).some((r) => r.chat && r.id !== onScreen && isUnread(r)));
+  const count = machines.reduce((n, m) => n + needsYou([m], m.key === active ? onScreen : null), 0);
+  const unread = machines.some((m) => Object.values(m.rooms).some((r) => r.chat && (m.key !== active || r.id !== onScreen) && isUnread(r)));
   const label = count ? `Show chats, ${count} need${count === 1 ? "s" : ""} you` : unread ? "Show chats, new replies" : "Show chats";
   return (
     <button className="icon-btn sidebar-btn" onClick={() => (mobile ? setDrawer(true) : setCollapsed(false))} aria-label={label} title={label}>
@@ -127,6 +128,7 @@ function openSettingsAt(id: string) {
 export function ChatSidebar({ drawer = false }: { drawer?: boolean }) {
   const view = useStore((s) => s.view);
   const roomId = useStore((s) => s.roomId);
+  const active = useStore((s) => s.active);
   const openRoom = useStore((s) => s.openRoom);
   const setView = useStore((s) => s.setView);
   const hubScreen = useStore((s) => s.hub?.screen);
@@ -393,9 +395,9 @@ export function ChatSidebar({ drawer = false }: { drawer?: boolean }) {
     return (
       <ChatRow key={key} id={key} name={r.name} pins={options} onHold={seeHint}>
         <button
-          className={`csb-chat ${group ? "group" : ""} ${view === "room" && roomId === r.id ? "active" : ""} ${unread ? "unread" : ""}`}
+          className={`csb-chat ${group ? "group" : ""} ${view === "room" && active === machine.key && roomId === r.id ? "active" : ""} ${unread ? "unread" : ""}`}
           style={{ ["--c" as string]: group ? "var(--text-3)" : identity.color }}
-          onClick={() => go(() => openRoom(r.id))}
+          onClick={() => go(() => openRoom(r.id, machine.key))}
           // One label that reads the whole row: its name, its state, when, and its machine when there are several.
           aria-label={rowLabel(facts, { unread, machine: multi ? machine.name : null })}
           title={multi ? `${r.name} · on ${machine.name}` : r.name}
