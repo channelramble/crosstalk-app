@@ -240,7 +240,9 @@ test("a chat's first message is sent once it's made; one naming another agent, o
   );
   expect(looked).toEqual(["r2 1"]);
   expect(posted).toHaveLength(1);
-  expect(saved.get("crosstalk.draft.r2")).toBe("@codex what do you think of the plan?");
+  const key = (room: string) => `crosstalk.draft.${JSON.stringify([conn.baseUrl, room])}`;
+  expect(saved.has("crosstalk.draft.r2")).toBe(false);
+  expect(saved.get(key("r2"))).toBe("@codex what do you think of the plan?");
   // Two of them; another account of the chat's own agent is named by its model.
   expect(await sendFirstMessage(conn, "r3", "@codex and @claude-work: which is faster?", "Claude Code")).toBe(
     "Your first message names Codex and Opus 5.5, who can only be asked about a message in the chat. It's in the message box: take off @codex and @claude-work to send it to Claude Code.",
@@ -250,16 +252,16 @@ test("a chat's first message is sent once it's made; one naming another agent, o
   for (const [room, text] of [["r4", "Upgrade @types/react to 19."], ["r5", "Mail me at me@example.com, and see `@codex`."], ["r6", "@claude start with the tests."]]) {
     expect(await sendFirstMessage(conn, room, text, "Claude Code")).toBeNull();
     expect(posted.at(-1)).toEqual({ url: `http://hub/api/rooms/${room}/messages`, body: { text } });
-    expect(saved.has(`crosstalk.draft.${room}`)).toBe(false);
+    expect(saved.has(key(room))).toBe(false);
   }
   // Who that is can't be told: never sent to the chat's agent while unsure.
   listFails = true;
   expect(await sendFirstMessage(conn, "r7", "Upgrade @types/react to 19.", "Codex")).toBe("Couldn't check who the @name in your first message is, so it's waiting in the message box. Send it from there.");
-  expect(saved.get("crosstalk.draft.r7")).toBe("Upgrade @types/react to 19.");
+  expect(saved.get(key("r7"))).toBe("Upgrade @types/react to 19.");
   expect(posted).toHaveLength(4);
 
   // Refused: kept for the message box, with the hub's words.
   failWith = "message too long.";
   expect(await sendFirstMessage(conn, "r8", "Long one", "Codex")).toBe("The chat started, but its first message didn't go: message too long. It's waiting in the message box. Send it from there.");
-  expect(saved.get("crosstalk.draft.r8")).toBe("Long one");
+  expect(saved.get(key("r8"))).toBe("Long one");
 });

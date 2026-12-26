@@ -22,7 +22,7 @@ import { AskChips, AskMentionPop, useAskCompose, useQuoteInsert, type AskNotice 
 import { answersLine, sendLabel, sendName, whoAnswers } from "../groupChat";
 import { Users } from "lucide-react";
 import { FlipGroup, leave, useEntrance } from "../motion";
-import { deliveredDraft, draftId, readDraft, remainingDraft, writeDraft } from "../drafts";
+import { canClaimDraft, deliveredDraft, draftId, readDraft, remainingDraft, writeDraft } from "../drafts";
 
 /** Where an attachment's background upload has got to, in words (it starts as soon as the file is attached). */
 function jobLabel(j: Job | undefined): string {
@@ -53,10 +53,16 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
   // The app keys this screen by both machine and chat. Keep that pair through asynchronous work as well.
   const machineKey = useStore((s) => s.active);
   const id = draftId(machineKey, room.id);
-  const [text, setText] = useState(() => {
-    const shared = useMachines.getState().list.some((m) => m.key !== machineKey && m.rooms[room.id]);
-    return readDraft(id, shared ? undefined : room.id);
-  });
+  const unique = useMachines((s) => canClaimDraft(s.list, machineKey, room.id));
+  const [text, setText] = useState(() => readDraft(id, unique ? room.id : undefined));
+  const mayRestore = useRef(!unique && !text);
+  // If a slower machine just answered, restore an old draft only into an untouched box.
+  useEffect(() => {
+    if (!unique || !mayRestore.current) return;
+    mayRestore.current = false;
+    const old = readDraft(id, room.id);
+    if (old) setText(old);
+  }, [unique, id, room.id]);
   const [sending, setSending] = useState(false);
   // This chat's waiting attachments live on its own desk, so leaving the chat and coming back finds them still here
   // (and still uploading). The box only mirrors them for drawing.
@@ -251,7 +257,10 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
     el.setSelectionRange(plan.pos, plan.pos);
   });
 
-  const saveDraft = (v: string) => writeDraft(id, v);
+  const saveDraft = (v: string) => {
+    mayRestore.current = false;
+    writeDraft(id, v);
+  };
 
   // "Send to the chat" on an answer card puts the quoted answer here, after what's written, with the caret under it.
   useQuoteInsert(room.id, (quote) => {

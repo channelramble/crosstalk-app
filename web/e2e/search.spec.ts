@@ -408,3 +408,26 @@ test("the hub itself answers search and export over the wire: a chat's name is f
     await request.delete(`${HUB}/api/rooms/${room.id}`, { headers });
   }
 });
+
+test("a search started offline runs when the home machine reconnects without typing again", async ({ page, request, token }) => {
+  const s = await scenario(page, request, token, { texts: { 30: "Find the needle." } });
+  const status = (value: "closed" | "open") => page.evaluate(async (status) => {
+    const src = "/src/store.ts";
+    const { hubStore } = await import(src);
+    hubStore("").setState({ status });
+  }, value);
+  try {
+    await page.goto(`/#/room/${s.room.id}`);
+    await expect(page.locator('[data-mid="m-200"]')).toBeVisible();
+    const side = await drawer(page);
+    await status("closed");
+    await searchBox(side).fill("needle");
+    await page.waitForTimeout(500);
+    expect(s.searches).toEqual([]);
+    await status("open");
+    await expect(hitsOf(side).locator(".csb-hit")).toHaveCount(1, { timeout: 3500 });
+    expect(s.searches).toEqual(["needle"]);
+  } finally {
+    await s.cleanup();
+  }
+});

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { deskFor, dropEmptyDesk } from "./jobs";
-import { deliveredDraft, draftId, readDraft, remainingDraft, writeDraft } from "./drafts";
+import { canClaimDraft, deliveredDraft, draftId, readDraft, remainingDraft, writeDraft } from "./drafts";
 
 test("Ask others shares the send lock after leaving and returning, including on failure", async () => {
   const id = "draft-ask";
@@ -101,7 +101,17 @@ test("two machines with a shared room ID keep independent drafts and uploads", (
   });
 });
 
-test("a legacy draft or template migrates once, and only to an unambiguous chat", () => {
+test("an offline machine may have another copy, so its old draft stays unclaimed", () => {
+  const here = { key: "", loadedAt: 1, rooms: { r: {} } };
+  const other = { key: "second", loadedAt: null, rooms: {} };
+  expect(canClaimDraft([here, other], "", "r")).toBe(false);
+  expect(canClaimDraft([here, { ...other, loadedAt: 2, rooms: { r: {} } }], "", "r")).toBe(false);
+  expect(canClaimDraft([here, { ...other, loadedAt: 2 }], "", "r")).toBe(true);
+  expect(canClaimDraft([here], "", "r")).toBe(true);
+  expect(canClaimDraft([], "", "r")).toBe(false);
+});
+
+test("a legacy draft migrates once, and only to an unambiguous chat", () => {
   withStorage((data) => {
     const id = draftId("other", "r");
     data.set("crosstalk.draft.r", "first message");

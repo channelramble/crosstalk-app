@@ -25,7 +25,8 @@ export function useMessageSearch(term: string | null, machines: Machine[]) {
   latest.current.term = term;
   latest.current.machines = machines;
   // Searching again when a machine starts or stops answering, not whenever its chats change.
-  const answering = machines.filter((m) => m.status === "open").map((m) => m.key).join("\n");
+  // The home machine's key is empty. Distinguish it from having no connected machine.
+  const answering = JSON.stringify(machines.filter((m) => m.status === "open").map((m) => m.key));
 
   const ask = useCallback((m: Machine, q: string, round: number) => {
     const request = { conn: m.conn, term: q };

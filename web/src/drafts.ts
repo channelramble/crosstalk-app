@@ -4,7 +4,13 @@ import { afterAsked } from "./asks";
 export const draftId = (machine: string, room: string) => JSON.stringify([machine, room]);
 const key = (id: string) => `crosstalk.draft.${id}`;
 
-/** Older drafts (and a template's first message) only name a chat. Claim one when the chat is unambiguous. */
+/** A machine that hasn't sent its chat list yet might also have a restored copy of this chat. */
+export function canClaimDraft(machines: readonly { key: string; loadedAt: number | null; rooms: Record<string, unknown> }[], machine: string, room: string) {
+  return machines.some((m) => m.key === machine && !!m.rooms[room]) &&
+    machines.every((m) => m.key === machine || (m.loadedAt !== null && !m.rooms[room]));
+}
+
+/** Older drafts only name a chat. Claim one when the chat is unambiguous. */
 export function readDraft(id: string, legacyRoom?: string): string {
   try {
     const draft = localStorage.getItem(key(id));

@@ -5,6 +5,8 @@ import type { AskChoice, PromptTemplate, TemplateInput } from "@crosstalk/shared
 import { ApiError, api, type Connection } from "./api";
 import { askNames, hasMention, mentionedChoices, readTargets } from "./asks";
 import { hubStore, useStore } from "./store";
+import { draftId, writeDraft } from "./drafts";
+import { machineKey } from "./machines";
 import { templateProblem } from "./templates";
 
 /** A machine, as far as its templates go. */
@@ -72,15 +74,6 @@ export function templateFailed(e: unknown) {
   else app.toast("error", e instanceof Error ? e.message : String(e));
 }
 
-/** The chat's message box keeps this until it's sent (views/Composer.tsx keeps its drafts under the same key). */
-function keepDraft(roomId: string, text: string) {
-  try {
-    localStorage.setItem(`crosstalk.draft.${roomId}`, text);
-  } catch {
-    // storage unavailable (private mode): the message box starts empty
-  }
-}
-
 const listed = (names: readonly string[]) => (names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
 
 /**
@@ -97,11 +90,11 @@ export async function sendFirstMessage(conn: Connection, roomId: string, text: s
       // The hub leaves the chat's own agent out of the list (its name in the message is just text).
       named = mentionedChoices(text, readTargets(await api<unknown>("GET", `/api/asks/targets?room=${encodeURIComponent(roomId)}&machines=1`, undefined, conn)).choices);
     } catch {
-      keepDraft(roomId, text);
+      writeDraft(draftId(machineKey(conn), roomId), text);
       return "Couldn't check who the @name in your first message is, so it's waiting in the message box. Send it from there.";
     }
     if (named.length) {
-      keepDraft(roomId, text);
+      writeDraft(draftId(machineKey(conn), roomId), text);
       return `Your first message names ${listed(askNames(named, agent))}, who can only be asked about a message in the chat. It's in the message box: take off ${listed(named.map((c) => `@${c.handle}`))} to send it to ${agent}.`;
     }
   }
@@ -109,7 +102,7 @@ export async function sendFirstMessage(conn: Connection, roomId: string, text: s
     await api("POST", `/api/rooms/${encodeURIComponent(roomId)}/messages`, { text }, conn);
     return null;
   } catch (e) {
-    keepDraft(roomId, text);
+    writeDraft(draftId(machineKey(conn), roomId), text);
     const why = (e instanceof Error ? e.message : String(e)).replace(/[.\s]+$/, "");
     return `The chat started, but its first message didn't go: ${why}. It's waiting in the message box. Send it from there.`;
   }
