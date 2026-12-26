@@ -137,3 +137,79 @@ test("same chat id on two machines keeps drafts and pending read receipts separa
     release();
   }
 });
+
+const legacy = "Unsent notes for the original chat";
+const typed = "New words typed while connecting";
+
+for (const scenario of ["restored copy", "unique chat", "new draft", "cleared draft"] as const) {
+  test(`legacy drafts wait for the other machine's chat list, ${scenario}`, async ({ page, token }) => {
+    test.skip(!/-390$/.test(test.info().project.name), "Once per browser.");
+    await page.goto("/#/");
+    const { rooms, members, ids } = await given(page);
+    const room = rooms.find((r) => r.id === ids.long)!;
+    const duplicate = scenario === "restored copy";
+    const peer = await otherMachine(page, token, {
+      port: 8878,
+      held: true,
+      rooms: duplicate ? [{ ...room, name: "Restored copy" }] : [],
+      members: duplicate ? members.filter((m) => m.roomId === room.id) : [],
+    });
+    const keys = {
+      old: `crosstalk.draft.${room.id}`,
+      here: `crosstalk.draft.${JSON.stringify(["", room.id])}`,
+      there: `crosstalk.draft.${JSON.stringify([peer.key, room.id])}`,
+    };
+    const saved = () => page.evaluate(({ old, here, there }) =>
+      [old, here, there].map((k) => localStorage.getItem(k)), keys);
+    const peerState = () => page.evaluate(async ({ machine, id }) => {
+      const src = "/src/store.ts";
+      const { useMachines } = await import(src);
+      const peer = useMachines.getState().list.find((m: { key: string }) => m.key === machine);
+      if (!peer) return "missing";
+      if (peer.loadedAt === null) return "waiting";
+      return peer.rooms[id] ? "duplicate" : "unique";
+    }, { machine: peer.key, id: room.id });
+    const box = page.getByRole("textbox", { name: "Message", exact: true });
+    try {
+      // Set the initial address without opening a composer on the old one-machine page.
+      await page.evaluate(({ key, text, id }) => {
+        localStorage.setItem(key, text);
+        history.replaceState(null, "", `#/room/${id}`);
+      }, { key: keys.old, text: legacy, id: room.id });
+      await page.reload();
+      await expect(box).toBeVisible();
+      expect(await peerState()).toBe("waiting");
+      await expect(box).toHaveValue("");
+      expect(await saved()).toEqual([legacy, null, null]);
+
+      if (scenario === "new draft" || scenario === "cleared draft") {
+        await box.fill(typed);
+        expect(await saved()).toEqual([legacy, typed, null]);
+        if (scenario === "cleared draft") await box.fill("");
+      }
+      peer.release();
+      await expect.poll(peerState).toBe(duplicate ? "duplicate" : "unique");
+      // Let the React effect that handles an arriving list run before negative checks.
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      const restored = scenario === "unique chat";
+      const expected = restored ? legacy : scenario === "new draft" ? typed : "";
+      await expect(box).toHaveValue(expected);
+      expect(await saved()).toEqual([restored ? null : legacy, expected || null, null]);
+
+      if (duplicate) {
+        // Neither machine gets the legacy text, even after a real composer remount.
+        await page.evaluate(async ({ machine, id }) => {
+          const src = "/src/store.ts";
+          const { useStore } = await import(src);
+          useStore.getState().openRoom(id, machine);
+          if (useStore.getState().active !== machine) throw new Error("Wrong machine opened");
+        }, { machine: peer.key, id: room.id });
+        await expect(page.locator(".topbar .chat-title-btn")).toHaveText("Restored copy");
+        await expect(box).toHaveValue("");
+        expect(await saved()).toEqual([legacy, null, null]);
+      }
+    } finally {
+      peer.release();
+    }
+  });
+}

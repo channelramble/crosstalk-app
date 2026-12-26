@@ -84,8 +84,23 @@ test("busy helpers leave Stop and typing visible with a phone keyboard", async (
     await page.getByRole("textbox", { name: "Message", exact: true }).fill("Please pause while I check");
     await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeVisible();
-    await page.evaluate(() => document.documentElement.style.setProperty("--app-height", "470px"));
-    await expect.poll(async () => { const b = (await page.locator(".chat-controls").boundingBox())!; return b.y + b.height; }).toBeLessThanOrEqual(470);
+    // Resize the visible viewport like a phone keyboard. Setting --app-height directly races the app's next measurement.
+    await page.evaluate(() => {
+      const vv = window.visualViewport!;
+      Object.defineProperty(vv, "height", { configurable: true, get: () => 470 });
+      vv.dispatchEvent(new Event("resize"));
+    });
+    await expect(page.locator("html")).toContainClass("keyboard-open");
+    const box = page.getByRole("textbox", { name: "Message", exact: true });
+    await box.pressSequentially(".");
+    await expect(box).toHaveValue("Please pause while I check.");
+    for (const control of [box, page.getByRole("button", { name: "Stop", exact: true }), page.getByRole("button", { name: "Send", exact: true }), page.locator(".chat-controls")]) {
+      await expect(control).toBeVisible();
+      await expect.poll(async () => {
+        const b = await control.boundingBox();
+        return b ? b.y + b.height : Infinity;
+      }).toBeLessThanOrEqual(470);
+    }
     await noHorizontalOverflow(page);
   } finally { await s.cleanup(); }
 });
