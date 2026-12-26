@@ -107,3 +107,25 @@ test("a fold or a turn while the size is held lets the layout follow the size ag
     done();
   }
 });
+
+test("switching apps through a zero-width viewport keeps the chosen size and the layout in Settings", async () => {
+  const { zoom, resize, done } = await standIn(() => import("./zoom.ts?resume"), 390);
+  try {
+    zoom.setZoom(125);
+    const told: number[] = [];
+    zoom.onZoom(() => told.push(zoom.layoutZoom()));
+    resize(0);
+    expect(zoom.zoomFactor()).toBe(1.25);
+    resize(390);
+    expect(told).toEqual([]);
+    const release = zoom.holdLayout();
+    zoom.setZoom(150);
+    resize(0);
+    resize(390);
+    expect(zoom.layoutZoom()).toBe(125);
+    release();
+    expect(zoom.layoutZoom()).toBe(150);
+  } finally {
+    done();
+  }
+});

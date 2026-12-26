@@ -75,43 +75,55 @@ export function trackVisualViewport() {
   // Mac, one with a touch screen), whose keyboard never does.
   const ua = navigator.userAgent;
   const apple = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  root.classList.toggle("ios-viewport", apple);
   const touch = window.matchMedia("(pointer: coarse)");
   /** Whether the keyboard is up and the room left, from what has focus and the visible part's size; says if typing. */
-  const measure = (field: Element | null) => {
+  const measure = (field: Element | null, width: number, height: number, page: number) => {
     const typing = !!field && (field instanceof HTMLTextAreaElement || field instanceof HTMLSelectElement || (field instanceof HTMLInputElement && !["checkbox", "radio", "button", "submit", "range", "color", "file"].includes(field.type)) || (field as HTMLElement).isContentEditable);
-    // Pinch-zoomed, the visible part is smaller but no keyboard came up: its unzoomed size is what counts.
-    const height = Math.round(vv.height * vv.scale);
-    const width = Math.round(vv.width * vv.scale);
     if (width !== tallest.width) tallest = { width, height };
     else if (height > tallest.height) tallest.height = height;
-    const room = screenRoom({ width, height, page: root.clientHeight, tallest: tallest.height, typing, shrinks: touch.matches && !apple, zoom: zoomFactor() });
-    const was = root.classList.contains("keyboard-open");
+    const room = screenRoom({ width, height, page, tallest: tallest.height, typing, shrinks: touch.matches && !apple, zoom: zoomFactor() });
     root.classList.toggle("keyboard-open", room.keyboard);
     root.classList.toggle("short", room.short);
     root.classList.toggle("cramped", room.cramped);
-    if (room.keyboard !== was) updateSegments();
     return typing;
   };
   // What the visible part said when the app was last sized to it.
-  let sized = { height: -1, top: -1, scale: -1 };
-  const said = () => ({ height: Math.round(vv.height * vv.scale), top: Math.round(vv.offsetTop), scale: Math.round(vv.scale * 100) });
+  const said = () => {
+    const scale = vv.scale;
+    return { height: Math.round(vv.height * scale), width: Math.round(vv.width * scale), top: Math.round(vv.offsetTop), scale };
+  };
+  let sized = { height: -1, width: -1, top: -1, scale: -1 };
+  const setLength = (name: string, px: number) => {
+    const value = `${px}px`;
+    if (root.style.getPropertyValue(name) !== value) root.style.setProperty(name, value);
+  };
   const update = () => {
     frame = 0;
-    sized = said();
-    const scale = vv.scale;
-    // Pinch-zoomed: sizes from the screen as they are unzoomed, and the page left where it's been zoomed to.
+    // In the app switcher the keyboard can disappear or the viewport can briefly have no size.
+    if (document.hidden) return;
+    const next = said();
+    const { height, width, top, scale } = next;
+    const page = root.clientHeight;
+    if (!(height > 0 && width > 0 && page > 0) || !Number.isFinite(top)) return;
+    sized = next;
     const pinched = Math.abs(scale - 1) > 0.01;
-    // iOS scrolls the page to reveal a focused field; the app already fits above the keyboard, so undo it.
-    if (!pinched && window.scrollY) window.scrollTo(0, 0);
+    // On iOS the root is fixed. Forcing the document back up while WebKit keeps panning to the caret
+    // moves the entire chat back and forth on every key. Leave native pinch and pan alone.
+    if (!apple && !pinched && window.scrollY) window.scrollTo(0, 0);
     const zoom = zoomFactor();
-    const height = Math.round(vv.height * scale);
     const before = parseFloat(root.style.getPropertyValue("--app-height")) || 0;
-    root.style.setProperty("--app-height", `${height / zoom}px`);
-    if (!pinched) root.style.setProperty("--app-top", `${Math.round(vv.offsetTop) / zoom}px`);
+    setLength("--app-height", height / zoom);
+    // WebKit can report the old offset after the keyboard has gone, or a negative offset during overscroll.
+    if (!pinched) setLength("--app-top", (apple ? Math.max(0, Math.min(top, page - height)) : top) / zoom);
     const field = document.activeElement;
-    const typing = measure(field);
+    const typing = measure(field, width, height, page);
     // Smaller now (the keyboard came up, the phone turned): a field being typed in stays in sight in its page.
-    if (typing && height / zoom < before - 1 && !(field as HTMLElement).closest(".composer")) requestAnimationFrame(() => (field as HTMLElement).scrollIntoView({ block: "nearest" }));
+    if (typing && height / zoom < before - 1 && field instanceof HTMLElement && !field.closest(".composer")) {
+      requestAnimationFrame(() => {
+        if (!document.hidden && document.activeElement === field) field.scrollIntoView({ block: "nearest" });
+      });
+    }
     updateSegments();
   };
   // One look per frame, and one all the same when no frame comes (a page that isn't being drawn: a phone switching
@@ -123,7 +135,7 @@ export function trackVisualViewport() {
     update();
   };
   const schedule = () => {
-    if (frame) return;
+    if (frame || document.hidden) return;
     frame = requestAnimationFrame(run);
     fallback = setTimeout(run, 250);
   };
@@ -141,10 +153,6 @@ export function trackVisualViewport() {
   // so itself when a foldable changes screens.
   window.addEventListener("resize", changed);
   window.addEventListener("orientationchange", changed);
-  window.addEventListener("pageshow", changed);
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") changed();
-  });
   // And the page's own box: whatever changed it, the app is sized to it again.
   if (typeof ResizeObserver !== "undefined") new ResizeObserver(schedule).observe(root);
   // A phone doesn't always say when its keyboard changed the visible part: an iPhone's keyboard brought back by a tap
@@ -154,19 +162,20 @@ export function trackVisualViewport() {
   // touch while one has it, a letter typed), and now and then for as long as a field has the focus. Reading it costs
   // nothing; the app is sized again only when it says something new.
   const peek = () => {
+    if (document.hidden) return;
     const now = said();
-    if (now.height !== sized.height || now.top !== sized.top || now.scale !== sized.scale) schedule();
+    if (now.height !== sized.height || now.width !== sized.width || now.top !== sized.top || now.scale !== sized.scale) schedule();
   };
   const PEEKS = [60, 180, 350, 600, 1000, 1600];
   let peeks: ReturnType<typeof setTimeout>[] = [];
   const soon = () => {
     peeks.forEach(clearTimeout);
-    peeks = PEEKS.map((ms) => setTimeout(peek, ms));
+    peeks = document.hidden ? [] : PEEKS.map((ms) => setTimeout(peek, ms));
   };
   const typingIn = (el: Element | null) => !!el && (el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && !["checkbox", "radio", "button", "submit", "range", "color", "file"].includes(el.type)) || (el as HTMLElement).isContentEditable);
   let watch: ReturnType<typeof setInterval> | undefined;
   const watching = () => {
-    const on = touch.matches && typingIn(document.activeElement);
+    const on = !document.hidden && touch.matches && typingIn(document.activeElement);
     if (on && !watch) watch = setInterval(peek, 700);
     if (!on && watch) {
       clearInterval(watch);
@@ -175,10 +184,21 @@ export function trackVisualViewport() {
   };
   // A field taking or losing focus: whether the keyboard is up (and the room it leaves) is looked at again.
   const typingChanged = () => {
-    requestAnimationFrame(() => measure(document.activeElement));
+    schedule();
     soon();
     watching();
   };
+  // A focused field often stays focused across an app switch. Restart keyboard checks even without a focus event.
+  window.addEventListener("pageshow", typingChanged);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      clearTimeout(fallback);
+      clearTimeout(again);
+    }
+    typingChanged();
+  });
   document.addEventListener("focusin", typingChanged);
   document.addEventListener("focusout", typingChanged);
   const touched = () => {
@@ -187,7 +207,7 @@ export function trackVisualViewport() {
   document.addEventListener("touchend", touched, { passive: true });
   document.addEventListener("beforeinput", peek);
   // A new size takes effect at once, so the page never shows a frame sized for the old one.
-  onZoom(update);
+  onZoom(run);
   update();
 }
 

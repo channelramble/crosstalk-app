@@ -235,8 +235,6 @@ export function keepPin(known: Room | undefined, next: Room): Room {
 
 /** Catching up after a reconnect shows (syncing) only once it has taken this long. */
 export const SLOW_SYNC_MS = 1_500;
-/** Back after this long with the connection still up: the app catches up anyway, quietly. */
-const RESYNC_AFTER_MS = 5 * 60_000;
 /**
  * Hidden this long (a phone asleep, another app in front), what's on screen may be old the moment it's back: a socket
  * that died meanwhile is only found out seconds later, and until then a reply that has ended would still say it's
@@ -324,7 +322,10 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
   let opening: (() => void) | null = null;
   /** `imageEditor` events so far, so an image editor request's answer never rolls back a newer event. */
   let imageEditorEvents = 0;
-  const historyRequests = new Map<string, symbol>();
+  // A history answer may have been made before a rewind or another edit on a second device. Each load keeps
+  // the changes it heard, and a newer load replaces it, including the changes it had been waiting to apply.
+  type HistoryLoad = { gone: Set<string>; goneTurns: Set<string>; changed: ((messages: Message[]) => Message[])[] };
+  const historyRequests = new Map<string, HistoryLoad>();
   /** A chat's asks list on its way, with the asks live events touched meanwhile (see mergeAsks). */
   const askLoads = new Map<string, { generation: number; touched: Set<string> }>();
   let snapshotEvents: ServerEvent[] | null = null;
@@ -332,12 +333,8 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
   const textRefresh = new Map<string, ReturnType<typeof setTimeout>>();
   /** Step changes that came while their room's history loaded (applied on top once it's in), by step id. */
   const pendingSteps = new Map<string, StepDelta[]>();
-  /** Messages taken back while their room's history loaded, by room: a history answered before that doesn't bring them back. */
-  const goneWhileLoading = new Map<string, Set<string>>();
-  /** What events said of messages while their room's history loaded, by room, in order: it may have been answered before. */
-  const changedWhileLoading = new Map<string, ((messages: Message[]) => Message[])[]>();
   /** Steps being fetched whole, with the changes that came meanwhile. */
-  const stepFetches = new Map<string, { meanwhile: StepDelta[]; done: Promise<void> }>();
+  const stepFetches = new Map<string, { meanwhile: StepDelta[]; goneTurns: Set<string>; done: Promise<void> }>();
   const clearTextRecovery = () => {
     pendingText.clear();
     for (const timer of textRefresh.values()) clearTimeout(timer);
@@ -502,7 +499,10 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
           });
           break;
         case "messages.removed":
-          for (const id of e.ids) goneWhileLoading.get(e.roomId)?.add(id);
+          for (const id of e.ids) {
+            historyRequests.get(e.roomId)?.gone.add(id);
+            pendingText.delete(id);
+          }
           set((s) => {
             const rd = s.roomData[e.roomId];
             if (!rd) return s;
@@ -515,7 +515,7 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
         case "messages.author":
         case "messages.hidden": {
           const change = (messages: Message[]) => (e.t === "messages.author" ? withAuthor(messages, e) : withHidden(messages, e.ids, e.hiddenAt));
-          changedWhileLoading.get(e.roomId)?.push(change);
+          historyRequests.get(e.roomId)?.changed.push(change);
           set((s) => {
             const rd = s.roomData[e.roomId];
             return rd ? { roomData: { ...s.roomData, [e.roomId]: { ...rd, messages: change(rd.messages) } } } : s;
@@ -523,6 +523,10 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
           break;
         }
         case "turns.removed":
+          for (const id of e.ids) {
+            historyRequests.get(e.roomId)?.goneTurns.add(id);
+            for (const step of stepFetches.values()) step.goneTurns.add(id);
+          }
           set((s) => {
             const rd = s.roomData[e.roomId];
             const gone = new Set(e.ids);
@@ -720,10 +724,8 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
             }
           },
           undefined,
-          // Back in the app and the connection held: nothing was missed. After a long while, catch up anyway, quietly.
-          (away) => {
-            if (generation === connectionGeneration && away > RESYNC_AFTER_MS) void get().refresh().catch(() => {});
-          },
+          // A healthy socket's answer doesn't start a second catch-up: waking already did that.
+          undefined,
           // Back after a while: out of date until the state has come again (asked for now, over HTTP, whatever the
           // socket turns out to be; one that died asks again once it's replaced).
           (away) => {
@@ -817,7 +819,7 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
             syncError: null,
           }));
           // Snapshot fetches must not undo newer live state or resurrect a deleted member/room.
-          for (const e of events) if (["hub", "room", "room.deleted", "member", "member.deleted", "approval", "usage", "provider", "account", "account.deleted", "roomActivity", "macDialogs", "templates", "signin.needs", "signin.session", "bookmark", "tasks", "pty"].includes(e.t)) apply(e, true);
+          for (const e of events) if (["hub", "room", "room.deleted", "member", "member.deleted", "messages.removed", "turns.removed", "approval", "usage", "provider", "storage", "memory", "account", "account.deleted", "roomActivity", "macDialogs", "templates", "signin.needs", "signin.session", "bookmark", "tasks", "pty"].includes(e.t)) apply(e, true);
           // Replies that started or ended meanwhile (only since when they run: the open chat's turns load again below).
           set((s) => ({ replyStarts: events.reduce((starts, e) => (e.t === "turn" ? replyStartsAfter(starts, e.turn) : starts), s.replyStarts) }));
           snapshotEvents = null;
@@ -857,16 +859,14 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
         const cur = get().roomData[roomId] ?? emptyRoom();
         if (cur.loading) return;
         const generation = connectionGeneration;
-        const request = Symbol(roomId);
+        const request: HistoryLoad = { gone: new Set(), goneTurns: new Set(), changed: [] };
+        const { gone, goneTurns, changed } = request;
+        const { tasks: knownTasks, approvals: knownApprovals } = get();
         historyRequests.set(roomId, request);
         const valid = () => generation === connectionGeneration && historyRequests.get(roomId) === request;
         // A chat that couldn't load keeps saying so while it's tried again (`error` goes once it loads): its Retry stays
         // where it is, and so does the keyboard's place on it (WorkingPanel ChatStatus).
         set((s) => ({ roomData: { ...s.roomData, [roomId]: { ...cur, loading: true } } }));
-        const gone = new Set<string>();
-        goneWhileLoading.set(roomId, gone);
-        const changed: ((messages: Message[]) => Message[])[] = [];
-        changedWhileLoading.set(roomId, changed);
         try {
           const before = older ? (cur.messages[0] as Message & { seq?: number })?.seq : undefined;
           const res = await call<{
@@ -896,10 +896,15 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
             }
           }
           if (!valid()) return;
-          // What the hub says now of this chat's agents, all of them: one it lists nothing for has no helpers at work,
-          // whatever this device last heard before it lost touch (whether a message of yours gets a bar goes by this).
-          if (res.tasks && !older) set((s) => ({ tasks: { ...s.tasks, ...Object.fromEntries(Object.values(s.members).filter((m) => m.roomId === roomId).map((m) => [m.id, []])), ...res.tasks } }));
           set((s) => {
+            // A missing agent has no helpers left, unless a live update arrived while we were loading.
+            let tasks = s.tasks;
+            if (res.tasks && !older) {
+              tasks = { ...s.tasks };
+              const ids = new Set(Object.keys(res.tasks));
+              for (const m of Object.values(s.members)) if (m.roomId === roomId) ids.add(m.id);
+              for (const id of ids) if (knownTasks[id] === s.tasks[id]) tasks[id] = res.tasks[id] ?? [];
+            }
             const latest = s.roomData[roomId] ?? emptyRoom();
             const liveMessages = byId(latest.messages);
             const originalMessages = byId(cur.messages);
@@ -907,11 +912,11 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
             for (const m of latest.messages) if (older || originalMessages[m.id] !== m) {
               if (!messages.has(m.id)) messages.set(m.id, m);
             }
-            const turns = { ...(older ? latest.turns : {}), ...byId(res.turns) };
+            const turns = { ...(older ? latest.turns : {}), ...byId(res.turns.filter((t) => !goneTurns.has(t.id))) };
             for (const [id, turn] of Object.entries(latest.turns)) {
               if (cur.turns[id] !== turn && (!turns[id]?.endedAt || turn.endedAt)) turns[id] = turn;
             }
-            const activities = byId(res.activities);
+            const activities = byId(res.activities.filter((a) => !goneTurns.has(a.turnId)));
             for (const [turnId, list] of Object.entries(latest.activities)) for (const activity of list) {
               const changed = cur.activities[turnId]?.find((a) => a.id === activity.id) !== activity;
               const known = activities[activity.id];
@@ -928,8 +933,14 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
             const acts: Record<string, Activity[]> = {};
             for (const a of Object.values(activities).sort((a, b) => a.createdAt - b.createdAt)) (acts[a.turnId] ??= []).push(a);
             const approvals = { ...s.approvals };
-            for (const a of res.approvals) if (!approvals[a.id]?.decidedAt || (a.decidedAt ?? 0) >= approvals[a.id].decidedAt!) approvals[a.id] = a;
+            for (const a of res.approvals) {
+              if (a.turnId && goneTurns.has(a.turnId)) continue;
+              // A pending question can change too: starting to answer it stops its countdown.
+              if (a.status === "pending" && knownApprovals[a.id] !== approvals[a.id]) continue;
+              if (!approvals[a.id]?.decidedAt || (a.decidedAt ?? 0) >= approvals[a.id].decidedAt!) approvals[a.id] = a;
+            }
             return {
+              tasks,
               rooms: { ...s.rooms, [roomId]: keepPin(s.rooms[roomId], keepRead(s.rooms[roomId], (s.rooms[roomId]?.updatedAt ?? 0) > res.room.updatedAt ? s.rooms[roomId] : res.room)) },
               approvals,
               roomData: { ...s.roomData, [roomId]: {
@@ -944,8 +955,6 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
           const error = e instanceof Error ? e.message : String(e);
           set((s) => ({ roomData: { ...s.roomData, [roomId]: { ...(s.roomData[roomId] ?? cur), loading: false, error } } }));
         } finally {
-          if (goneWhileLoading.get(roomId) === gone) goneWhileLoading.delete(roomId);
-          if (changedWhileLoading.get(roomId) === changed) changedWhileLoading.delete(roomId);
           if (valid()) historyRequests.delete(roomId);
         }
       },
@@ -972,11 +981,11 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
         if (busy) return busy.done;
         const generation = connectionGeneration;
         const meanwhile: StepDelta[] = [];
-        const entry = { meanwhile, done: Promise.resolve() };
+        const entry = { meanwhile, goneTurns: new Set<string>(), done: Promise.resolve() };
         entry.done = (async () => {
           try {
             const full = await call<Activity>("GET", `/api/activities/${encodeURIComponent(activityId)}`);
-            if (generation !== connectionGeneration) return;
+            if (generation !== connectionGeneration || entry.goneTurns.has(full.turnId)) return;
             set((s) => {
               const rd = s.roomData[full.roomId];
               if (!rd) return s;

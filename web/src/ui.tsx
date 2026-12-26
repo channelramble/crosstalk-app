@@ -596,12 +596,12 @@ export const useBookPosture = () => useSyncExternalStore(onPosture, () => curren
 export function useAutosize(ref: React.RefObject<HTMLTextAreaElement | null>, value: string) {
   useEffect(() => {
     const el = ref.current;
-    if (el) fitText(el);
+    if (el && !sizesItself(el)) fitText(el);
   }, [ref, value]);
   // A new width (a foldable folding or unfolding, the phone turning) wraps the text again: so the box is measured again.
   useEffect(() => {
     const el = ref.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
+    if (!el || sizesItself(el) || typeof ResizeObserver === "undefined") return;
     let width = el.clientWidth;
     let frame = 0;
     const ro = new ResizeObserver(() => {
@@ -619,10 +619,14 @@ export function useAutosize(ref: React.RefObject<HTMLTextAreaElement | null>, va
   }, [ref]);
 }
 
+const sizesItself = (el: HTMLTextAreaElement) => getComputedStyle(el).getPropertyValue("field-sizing") === "content";
+
 function fitText(el: HTMLTextAreaElement) {
   el.style.height = "auto";
-  const cap = parseFloat(getComputedStyle(el).maxHeight);
-  el.style.height = Math.min(el.scrollHeight, Number.isFinite(cap) ? cap : 220) + "px";
+  // Leave the cap to CSS. Freezing today's limit into the field makes a long draft jump on the first edit
+  // after the keyboard goes away, because the available height increased without a change in width.
+  const uncapped = getComputedStyle(el).maxHeight === "none";
+  el.style.height = (uncapped ? Math.min(el.scrollHeight, 220) : el.scrollHeight) + "px";
 }
 
 /**

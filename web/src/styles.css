@@ -98,6 +98,12 @@ body {
   overflow: hidden;
   overscroll-behavior: none;
 }
+/* WebKit can pan even an overflow-hidden document to reveal the caret after returning to a web app.
+   Anchor the shell to the layout viewport. The chat and its dialogs already track the visible part within it. */
+:root.ios-viewport #root {
+  position: fixed;
+  inset: 0;
+}
 button,
 input,
 textarea,
@@ -1118,6 +1124,10 @@ a {
   min-height: 22px;
   line-height: 1.4;
   font-size: 15px;
+}
+/* Grow without collapsing the focused box to one row on every edit while iOS is revealing the caret. */
+:root.ios-viewport .composer textarea {
+  field-sizing: content;
 }
 .composer textarea::placeholder {
   color: var(--text-3);

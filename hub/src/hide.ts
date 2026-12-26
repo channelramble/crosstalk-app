@@ -20,6 +20,20 @@ const log = logger("hide");
 
 type Seen = Message & { seq: number };
 
+/**
+ * A group copy starts with a "from" banner and ends its copied history at the last finished reply. Copied replies
+ * have no turn. Use the sequence, as copying and posting a live message can happen in the same millisecond.
+ */
+function copiedThrough(app: App, room: Room): number {
+  if (!room.chat?.group) return 0;
+  const row = app.store.db.query(`SELECT MAX(seq) AS last FROM messages
+    WHERE room_id = $room AND author_kind = 'agent' AND turn_id IS NULL
+      AND (SELECT json_extract(copy, '$.kind') FROM messages WHERE room_id = $room ORDER BY seq LIMIT 1) = 'from'
+      AND seq < COALESCE((SELECT MIN(seq) FROM messages WHERE room_id = $room AND turn_id IS NOT NULL), $end)`)
+    .get({ room: room.id, end: app.store.maxSeq(room.id) + 1 }) as { last: number | null };
+  return row.last ?? 0;
+}
+
 /** In a group, use who actually answered at the time. The lead may have changed or left the chat. */
 function originalTargets(app: App, m: Pick<Message, "roomId" | "mentions" | "id">) {
   if (app.store.getRoom(m.roomId)?.chat?.group) {
@@ -35,11 +49,20 @@ function originalTargets(app: App, m: Pick<Message, "roomId" | "mentions" | "id"
  * person's next message for that agent (messages sent one after another are answered together), with the later parts of
  * those same replies; and in a group chat what other agents wrote in the same round (a review, a hand-off).
  */
-function answersTo(app: App, m: Seen) {
+function answersTo(app: App, m: Seen, copiedEnd: number) {
   const { store } = app;
   const after = store.afterForHide(m.roomId, m.seq);
   const out = new Map<string, (typeof after)[number]>();
   const solo = !store.getRoom(m.roomId)?.chat?.group;
+  // A group copy brings neither turns nor addressees. Its answers can be from a non-lead, a whole review
+  // round or an agent that left. Follow the copied replies up to the next question, never into a live turn.
+  if (m.seq <= copiedEnd) {
+    for (const x of after) {
+      if (x.turnId || (x.authorKind === "human" && out.size)) break;
+      if (x.authorKind === "agent") out.set(x.id, x);
+    }
+    return [...out.values()];
+  }
   // An answer copied from another agent has no member id. It still answers the prompt in the copy.
   for (const id of m.hiddenFor?.length ? m.hiddenFor : originalTargets(app, m)) {
     let answered = false;
@@ -66,7 +89,7 @@ function whoKnows(app: App, room: Room, m: Seen): string[] {
   const { store, engine } = app;
   const names = new Set<string>();
   const members = store.listMembers(room.id);
-  const its = m.authorKind === "human" ? m.hiddenFor ?? originalTargets(app, m) : m.memberId ? [m.memberId] : [];
+  const its = m.hiddenFor ?? (m.authorKind === "human" ? originalTargets(app, m) : m.memberId ? [m.memberId] : []);
   for (const x of members) {
     const name = agentName(app, x.provider, memberAccount(x));
     const list = takeoversOf(store.getMemberSession(x.id));
@@ -105,7 +128,8 @@ export function hideMessage(app: App, messageId: string, body: unknown): HideRes
   if (typeof hidden !== "boolean") throw new HttpError(400, "Say whether to hide it");
   if (!room.chat || found.authorKind === "system") throw new HttpError(400, "Only a message or an answer in a chat can be hidden");
   const m: Seen = { ...found, seq: store.messageSeq(found.id) };
-  const its = m.authorKind === "human" ? answersTo(app, m) : [];
+  const copiedEnd = copiedThrough(app, room);
+  const its = m.authorKind === "human" ? answersTo(app, m, copiedEnd) : [];
   let ids: string[];
   let at: number | null = null;
   if (hidden) {
@@ -114,11 +138,14 @@ export function hideMessage(app: App, messageId: string, body: unknown): HideRes
     // One tap has one time, even if two actions occur within a millisecond.
     at = store.hiddenMessages(room.id).reduce((max, x) => Math.max(max, (x.hiddenAt ?? 0) + 1), Date.now());
   } else {
-    const kept = new Set(m.authorKind === "human" ? store.hiddenMessages(room.id).filter((x) => x.authorKind === "human" && x.id !== m.id).flatMap((x) => answersTo(app, x).map((y) => y.id)) : []);
+    const kept = new Set(m.authorKind === "human" ? store.hiddenMessages(room.id).filter((x) => x.authorKind === "human" && x.id !== m.id).flatMap((x) => answersTo(app, x, copiedEnd).map((y) => y.id)) : []);
     ids = m.hiddenAt ? [m.id, ...its.filter((x) => x.hiddenAt === m.hiddenAt && !kept.has(x.id)).map((x) => x.id)] : [];
   }
   if (ids.length) {
-    store.hideMessages(ids, at, (id) => (id === m.id && m.authorKind === "human" ? originalTargets(app, m) : null));
+    // A copied group's new members are not the original addressees. As for messages already hidden when
+    // duplicated, none should get this on catching up, even if the lead or the member's handle matches.
+    const copied = m.seq <= copiedEnd;
+    store.hideMessages(ids, at, (id) => (copied ? [] : id === m.id && m.authorKind === "human" ? originalTargets(app, m) : null));
     refreshHandoffs(app, room);
     app.bus.emit({ t: "messages.hidden", roomId: room.id, ids, hiddenAt: at });
     log.info(`${hidden ? "hid" : "showed"} ${ids.length} message${ids.length === 1 ? "" : "s"} in a chat ${hidden ? "from" : "to"} other models`);
@@ -128,11 +155,11 @@ export function hideMessage(app: App, messageId: string, body: unknown): HideRes
     }
     if (hidden) {
       for (const id of ids) dropTextFile(room, id);
-      tellThose(app, room, m);
+      if (!copied) tellThose(app, room, m);
     }
   }
   const messages = (ids.length ? ids : [m.id]).map((id) => store.getMessage(id)).filter((x): x is Message => !!x);
-  return { messages, knows: whoKnows(app, room, { ...m, hiddenAt: hidden ? null : at, hiddenFor: m.hiddenFor }) };
+  return { messages, knows: whoKnows(app, room, m.seq <= copiedEnd ? { ...m, hiddenFor: [] } : m) };
 }
 
 /**

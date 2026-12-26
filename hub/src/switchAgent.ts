@@ -619,7 +619,20 @@ export class Switches {
 
   /** The chat went back to before `fromSeq` (EngineDeps.wentBack): conversations that hold it aren't taken up again, and the record is written anew. */
   wentBack(member: Member, fromSeq: number) {
-    for (const p of this.app.store.parkedSessions(member.id)) if (p.seenSeq >= fromSeq) this.dropPark(p);
+    const { store } = this.app;
+    for (const p of store.parkedSessions(member.id)) if (p.seenSeq >= fromSeq) this.dropPark(p);
+    // Reports and commands carried across a switch are plain text. They may quote an edited or unsent
+    // message even after the transcript is rebuilt. Never replay them when rewinding past that switch.
+    const session = store.getMemberSession(member.id);
+    const list = takeoversOf(session);
+    if (list.some((t) => t.at >= fromSeq && (t.left || t.lost))) {
+      const updated = list.map((t) => {
+        if (t.at < fromSeq) return t;
+        const { left: _left, lost: _lost, ...keep } = t;
+        return keep;
+      });
+      store.setMemberSession(member.id, withTakeovers(session, updated));
+    }
     void this.records.refresh(member.id);
   }
 

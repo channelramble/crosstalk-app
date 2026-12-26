@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { ArrowLeftRight, Clock, Copy, FastForward, History, MonitorSmartphone, Pencil, RotateCcw, Sparkles, SlidersHorizontal, Square, Undo2, X } from "lucide-react";
 import { EFFORT_LABELS, OTHER_MODELS_WORK, PROVIDER_INFO, helperAtWork, isNoReadNowAgent, isNoRewindAgent, isServiceKeyRefusal, turnOrder, type Approval, type ChatProvider, type Member, type Message, type Room, type SignInNeed, type Turn } from "@crosstalk/shared";
@@ -916,7 +916,8 @@ function CopiedMessage({ message: m, prev, handles, arrive = false }: { message:
   );
 }
 
-export function YourMessage({ message: m, prev, handles, room, agentName, group = false, canGoBack = true, busy, later = 0, unread = false, failed = 0, arrive = false, note }: { message: Message; prev?: Message; handles: string[]; room: Room; agentName: string; group?: boolean; canGoBack?: boolean; busy?: boolean; later?: number; unread?: boolean; failed?: number; arrive?: boolean; note?: ReactNode }) {
+// Streaming a reply or changing its current step leaves earlier prompts and their action rows alone.
+export const YourMessage = memo(function YourMessage({ message: m, prev, handles, room, agentName, group = false, canGoBack = true, busy, later = 0, unread = false, failed = 0, arrive = false, note }: { message: Message; prev?: Message; handles: string[]; room: Room; agentName: string; group?: boolean; canGoBack?: boolean; busy?: boolean; later?: number; unread?: boolean; failed?: number; arrive?: boolean; note?: ReactNode }) {
   const toast = useStore((s) => s.toast);
   const [rewinding, setRewinding] = useState(false);
   const [unsending, setUnsending] = useState(false);
@@ -1042,7 +1043,7 @@ export function YourMessage({ message: m, prev, handles, room, agentName, group 
       )}
     </div>
   );
-}
+});
 
 /**
  * Under your newest message when nothing is going to answer it (Stop everything left it, say): one tap gets it
@@ -1202,7 +1203,10 @@ export function AgentReply({ room, messages, index, turn, agentName, author, bus
   const m = messages[index];
   const failed = (turn?.status ?? m.status) === "error";
   // Rewinding to here takes back the next message you sent, and everything after it.
-  const next = messages.findIndex((x, j) => j > index && x.authorKind === "human");
+  // Start at this reply. Scanning from the top for every row repeatedly walks the entire history during typing.
+  let next = index + 1;
+  while (next < messages.length && messages[next].authorKind !== "human") next++;
+  if (next === messages.length) next = -1;
   // A failed reply: the message of yours it answered (else the one just before it).
   let asked = -1;
   if (failed) {

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.15.1
+
+- **Typing on iPhone.** Returning to a chat with the keyboard open no longer makes the app scroll
+  against the browser. Long drafts adjust when the keyboard moves, and the app keeps your zoom level.
+- **Sending across chats.** Returning while a message is sending keeps Send locked until it finishes.
+  A delayed response leaves your newer draft alone. Switching machines during an upload keeps the
+  files and message on their original machine.
+- **Reconnecting.** Returning after a long break avoids a second refresh. Late responses no longer
+  restore rewound steps or bookmarks, reset a question on hold, or replace newer helper and device updates.
+- **Chat privacy.** Hiding a question in a copied group chat now includes replies from other agents in
+  that round. Rewinding past an agent switch drops old helper reports that could quote the removed text.
+  Content already received by a model cannot be recalled.
+- **Attachments.** Copied chats keep files with quotes in their names. Long filenames with emoji
+  upload correctly, and image previews work with filenames such as `picture (2).png`.
+
 ## 0.15.0
 
 - **21 new themes** with matching controls and previews in **Settings → This device → Theme**.

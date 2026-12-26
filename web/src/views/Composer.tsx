@@ -143,6 +143,7 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
     });
   const startFolder = (folder: PendingFolder) =>
     runJob(folder.id, async (job, signal) => {
+      const destination = roomHub();
       let body: Blob = folder.zip ?? new Blob();
       if (!folder.zip) {
         // Pack the folder into one archive: a single upload can't half-finish, and every name survives as is.
@@ -158,7 +159,7 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
         signal,
         onProgress: (loaded) => { job.done = loaded; repaint(); },
         onSent: () => { job.phase = "unpacking"; repaint(true); },
-      }, roomHub());
+      }, destination);
       if (!folder.zip && saved.files !== folder.files.length) throw new Error(`The machine received ${saved.files} of ${folder.files.length} files. Retry.`);
       folder.token = saved.folder;
       return saved.folder;
@@ -390,11 +391,16 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
         setSending(false);
         setSendStatus("");
       }
-      if (textNow.current !== draft) return;
+      // If the box is gone its saved draft can be edited or sent in a new one. Never route a late
+      // answer to this check through whatever machine has since become active.
+      if (!mounted.current || textNow.current !== draft) return;
       todo = makePlan(draft, list ? mentionedChoices(draft, list) : [], list ? "ready" : "failed");
     }
     if (todo.kind === "blocked") return setNudge((n) => n + 1);
     if (todo.kind === "ask") return askOthers(todo, text);
+    // The user can open a chat on another machine while uploads finish. The text and filenames must
+    // go to the machine that received the files, even if this box is no longer on screen.
+    const destination = roomHub();
     sendingNow.current = true;
     setSending(true);
     // Clear the box right away (and put the text back if sending fails). Waiting until the hub answered, with the box
@@ -421,7 +427,7 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
       }
       setSendStatus("Sending…");
       const attachments = [...pending.current.map((f) => f.upload!.filename), ...pendingFolders.current.map((f) => `folder:${f.token}`)];
-      const saved = await api<Message | undefined>("POST", `/api/rooms/${room.id}/messages`, { text: t, ...(attachments.length ? { attachments } : {}) });
+      const saved = await api<Message | undefined>("POST", `/api/rooms/${room.id}/messages`, { text: t, ...(attachments.length ? { attachments } : {}) }, destination);
       sent = true;
       // In the chat at once, as the hub saved it: its live event may be late, or lost on a connection that only looks
       // open (just after unlocking the phone).
@@ -439,7 +445,14 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
         else useStore.setState((st) => add(st.roomData));
       }
       onSent?.();
-      if (!textNow.current.trim() || textNow.current === draft) saveDraft("");
+      // The box that sent this may have been replaced and a new draft saved while delivery was pending.
+      // Only clear the text this request actually sent, even when both boxes have since been closed.
+      try {
+        const key = DRAFT_KEY(room.id);
+        if (localStorage.getItem(key)?.trim() === t) localStorage.removeItem(key);
+      } catch {
+        // Draft storage is optional.
+      }
       dictation.stop();
       for (const item of pending.current) if (item.preview) URL.revokeObjectURL(item.preview);
       jobs.clear();
@@ -448,7 +461,7 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
     } catch (e) {
       toast("error", e instanceof Error ? e.message : String(e));
       // Nothing was sent: give the text back, unless something new was typed meanwhile.
-      if (!textNow.current.trim()) {
+      if (mounted.current && !textNow.current.trim()) {
         setText(draft);
         saveDraft(draft);
       }
@@ -468,7 +481,7 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
       if (sent) {
         // If the browser re-inserted exactly what was just sent (a late autocorrect commit), clear it again.
         const recheck = () => {
-          if (textNow.current.trim() === t) {
+          if (mounted.current && textNow.current.trim() === t) {
             setText("");
             saveDraft("");
           }

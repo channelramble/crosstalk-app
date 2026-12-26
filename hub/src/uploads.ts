@@ -221,9 +221,10 @@ function storedName(name: string): string {
   if (enc.encode(n).length > 200) {
     const dot = n.lastIndexOf(".");
     const ext = dot > 0 && n.length - dot <= 16 ? n.slice(dot) : "";
-    let stem = n.slice(0, n.length - ext.length);
-    while (enc.encode(stem + ext).length > 200) stem = stem.slice(0, -1);
-    n = stem + ext;
+    // encodeInto stops at a complete character. Dropping one UTF-16 unit at a time could leave half
+    // an emoji, which would fail when building the upload URL after the file was already saved.
+    const { read } = enc.encodeInto(n, new Uint8Array(200 - enc.encode(ext).length));
+    n = n.slice(0, read) + ext;
   }
   return SEGMENT.test(n) ? n : "file";
 }
@@ -333,9 +334,10 @@ export const SHARE_IMAGE_LIMIT = 50 * 1024 * 1024;
 // Code (fenced blocks and `inline`) is left exactly as written; only the prose around it is looked at.
 const CODE = /(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`)/;
 // [label](target "title") and ![alt](target): the target may contain spaces (agents often skip the <…> CommonMark wants).
-const MD_LINK = /(!?)\[((?:\\.|[^\]\\\n])*)\]\(\s*(<[^>\n]+>|[^)\n]*?)(\s+"[^"\n]*")?\s*\)/g;
+// Keep balanced parentheses such as "picture (2).png" in the target, including on both sides of a linked image.
+const MD_LINK = /(!?)\[((?:\\.|[^\]\\\n])*)\]\(\s*(<[^>\n]+>|(?:[^()\n]|\([^()\n]*\))*?)(\s+"[^"\n]*")?\s*\)/g;
 // A local image wrapped in a link ([![a](x.png)](x.png)) is shown once, as the image (web badges keep their links).
-const LINKED_IMAGE = /\[(!\[(?:\\.|[^\]\\\n])*\]\(([^)\n]+)\))\]\([^)\n]+\)/g;
+const LINKED_IMAGE = /\[(!\[(?:\\.|[^\]\\\n])*\]\(((?:[^()\n]|\([^()\n]*\))+)\))\]\((?:[^()\n]|\([^()\n]*\))+\)/g;
 
 /** A link target that names an image file on this Mac (absolute, ~/, file:// or relative to the room's folder). */
 function localImage(room: Pick<Room, "cwd">, target: string): string | null {
@@ -507,7 +509,8 @@ export function moveUploadLinks(from: Room, to: Room, text: string, copies: Uplo
     return ok;
   };
   const room = encodeURIComponent(from.id).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const out = text.replace(new RegExp(`/api/rooms/${room}/(uploads|folders)/([^\\s)"'<>]+)`, "g"), (whole, kind: string, rest: string) => {
+  // encodeURIComponent leaves apostrophes in the file name.
+  const out = text.replace(new RegExp(`/api/rooms/${room}/(uploads|folders)/([^\\s)"<>]+)`, "g"), (whole, kind: string, rest: string) => {
     let entry: string;
     try {
       entry = kind === "uploads" ? decodeURIComponent(rest) : rest.split("/")[0];
@@ -521,7 +524,13 @@ export function moveUploadLinks(from: Room, to: Room, text: string, copies: Uplo
   const toDir = dest.dir ?? (moved.size ? directory(to) : null);
   if (same || !toDir) return out;
   let result = out;
-  for (const entry of moved) result = result.split(`${fromDir}/${entry}`).join(`${toDir}/${entry}`);
+  for (const entry of moved) {
+    const before = `${fromDir}/${entry}`, after = `${toDir}/${entry}`;
+    // attachmentText quotes paths with JSON.stringify. Match the quoted prefix too, as the entry
+    // may be a folder id followed by the folder name. Plain paths in replies still move as before.
+    result = result.split(JSON.stringify(before).slice(0, -1)).join(JSON.stringify(after).slice(0, -1));
+    result = result.split(before).join(after);
+  }
   return result;
 }
 

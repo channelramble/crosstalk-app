@@ -77,7 +77,9 @@ export class AttachmentDesk {
   }
 
   get empty(): boolean {
-    return !this.files.length && !this.folders.length;
+    // Even a text-only send keeps this desk until the machine responds. A box opened again meanwhile
+    // must see the pending send before it can offer the saved draft for a second send.
+    return !this.sending && !this.files.length && !this.folders.length;
   }
 
   /** Lets everything go: uploads cancelled, previews freed. Only for a desk that holds nothing. */

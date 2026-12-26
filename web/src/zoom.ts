@@ -60,11 +60,15 @@ export function initZoom() {
   apply();
   // Turning the phone or resizing the window changes what fits.
   const resized = () => {
+    // A phone switching apps can briefly give the page no width. Keep the current size until it
+    // has a real width again, even if there is no second resize when the app returns.
+    const width = screenWidth();
+    if (!(width > 0)) return;
     // A fold or a turn moves everything anyway, so there's nothing left under the finger to keep in place: the layout
     // follows the size again (holdLayout).
-    const turned = held !== null && screenWidth() !== held.width;
+    const turned = held !== null && width !== held.width;
     if (turned) held = null;
-    if (turned || Math.min(chosen, largestFitting(screenWidth())) !== applied) apply();
+    if (turned || Math.min(chosen, largestFitting(width)) !== applied) apply();
   };
   window.addEventListener("resize", resized);
   // The width is read from the visible part (screenWidth), which says so itself when it changes: a foldable changing
