@@ -14,7 +14,8 @@ permissions:
 jobs:
   build:
     # macOS: Apple silicon hubs must carry a signature, and codesign is only here. Everything else cross-compiles.
-    runs-on: macos-latest
+    # The same Macs as for the apps. All of macos-latest can be taken for longer than a job waits for one.
+    runs-on: xcode-27
     outputs:
       mode: ${{ steps.native.outputs.mode }}
       previous: ${{ steps.native.outputs.previous }}
@@ -61,7 +62,6 @@ jobs:
 
   hub-app:
     needs: build
-    # Like the Mac app below. GitHub's other Macs can all be taken for longer than a job waits for one.
     runs-on: xcode-27
     continue-on-error: true
     timeout-minutes: 40
