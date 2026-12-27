@@ -275,6 +275,10 @@
   border-radius: 50%;
   box-shadow: 0 0 0 1px #8fb23072, 0 0 5px #86e00640;
 }
+/* A tab has its name under the picture: an oval's edge would run through the first and last letter. */
+:root[data-era="xbox"]:not(#flat) .csb-tab.active {
+  border-radius: 10px;
+}
 :root[data-era="xbox"]:not(#flat) :is(.csb-chat.active, .cs-card.on:not(.danger), .settings-tabs-row button[aria-selected="true"]) {
   border-radius: 3px 19px;
   box-shadow: inset 3px 0 #c9fb3c, inset 0 0 0 1px #b2f923ae, inset -3px 0 #7cac28ab, 0 0 8px #5ba71e59;

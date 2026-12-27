@@ -1,0 +1,6 @@
+*.xcodeproj/
+.build/
+.swiftpm/
+DerivedData/
+/Version.xcconfig*
+/iOSIcons.xcassets/AppIcon.appiconset/icon.png

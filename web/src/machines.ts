@@ -1,5 +1,6 @@
 /** The machines (hubs) this device is paired with, kept in this browser. */
 
+import { candidate, native } from "./nativeHost";
 import { loadConnection, normalizeBaseUrl, type Connection } from "./api";
 
 const KEY = "crosstalk.machines.v1";
@@ -18,6 +19,7 @@ export function machineKey(c: Pick<Connection, "baseUrl">): string {
 }
 
 export function loadMachines(): SavedMachines {
+  if (candidate) return native?.load() ?? { list: [], active: "" };
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) {
@@ -34,6 +36,7 @@ export function loadMachines(): SavedMachines {
 }
 
 export function saveMachines(m: SavedMachines) {
+  if (candidate) return native?.save(m);
   try {
     localStorage.setItem(KEY, JSON.stringify(m));
     // Keep the old single connection (the first machine) for an older app version opened on this device.

@@ -1,0 +1,4 @@
+<paths>
+    <cache-path name="shared" path="outgoing/" />
+    <cache-path name="updates" path="verified-updates/" />
+</paths>

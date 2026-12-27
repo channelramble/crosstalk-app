@@ -1,0 +1,60 @@
+@import "./controls.css";
+
+:root[data-platform-look="macos"][data-scheme="light"] {
+  --p-scheme: light;
+  --p-page: #f5f5f7;
+  --p-panel: #ffffff;
+  --p-raised: #eaeaf0;
+  --p-ink: #19191c;
+  --p-sub: #494950;
+  --p-line: #b1b1b7;
+  --p-accent: #005bb9;
+  --p-on: #ffffff;
+  --p-danger: #ac2026;
+  --p-warn: #794200;
+  --p-ok: #116635;
+}
+:root[data-platform-look="macos"][data-scheme="dark"] {
+  --p-scheme: dark;
+  --p-page: #1e1e20;
+  --p-panel: #29292d;
+  --p-raised: #35353b;
+  --p-ink: #f5f5fa;
+  --p-sub: #c6c6d0;
+  --p-line: #74747e;
+  --p-accent: #85c2ff;
+  --p-on: #071928;
+  --p-danger: #ff999f;
+  --p-warn: #ffca80;
+  --p-ok: #7fdfa8;
+}
+:root[data-platform-look="macos"] {
+  --p-font: -apple-system, BlinkMacSystemFont, system-ui;
+  --p-type: 13px;
+  --p-label: 13px;
+  --p-height: 24px;
+  --p-row: 35px;
+  --p-control: 7px;
+  --p-field: 7px;
+  --p-card: 11px;
+  --p-popup: 16px;
+  --p-compose: 15px;
+  --p-message: 17px;
+  --p-sw: 32px;
+  --p-sh: 19px;
+  --p-stroke: 0.5px;
+
+  --p-pad: 12px; --p-btn-pad: 3px 12px; --p-weight: 500;
+  --p-shadow: 0 .5px 1.5px #0001; --p-button: var(--surface);
+  --p-bubble: #0064cc; --p-bubble-ink: white; --p-bubble-code: #0004; --p-bubble-pad: 6px 12px;
+  * { scrollbar-width: thin; scrollbar-color: var(--sep-strong) transparent; }
+  .btn, select { box-shadow: 0 1px 2px #0002; }
+  .btn.primary { background: linear-gradient(color-mix(in srgb, var(--accent), white 5%), var(--accent)); }
+  .composer { min-height: 32px; padding: 2px 6px; }
+  .composer textarea, .input, select, .settings-page-row { font-size: calc(13px * var(--native-scale, 1)); }
+  .settings-heading { text-transform: none; letter-spacing: normal; color: var(--text); font-size: 13px; }
+  .overlay .dialog { box-shadow: 0 14px 34px #0003; }
+  .dialog .dialog-head { padding: 14px 18px; }
+  .seg { padding: 2px; }
+  .seg button { min-height: 22px; }
+}

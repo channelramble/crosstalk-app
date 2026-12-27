@@ -308,6 +308,28 @@ test("system themes keep folder selection visible and Full permissions marked in
   expect(errors).toEqual([]);
 });
 
+test("the chats list's tabs read in every system theme, with the longest name as the open one", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.goto("/#/bookmarks");
+  const tab = page.locator(".csb-tab.active");
+  await expect(page.locator("#root > *").first()).toBeVisible();
+  test.skip(!(await page.locator(".csb-tab").first().isVisible()), "the chats list isn't beside the page at this width");
+  const poor: string[] = [];
+  for (const p of PRESETS.filter((p) => ERA_GROUPS.some((g) => g === p.group))) {
+    const settings = preset(p.id);
+    await page.evaluate(([key, value]) => localStorage.setItem(key, value), [THEME_KEY, serialize(settings, devicePaint(settings))] as const);
+    await page.reload();
+    await expect(tab).toHaveText("Bookmarks");
+    await page.evaluate(() => document.fonts.ready);
+    // A line around the open tab must not run through its letters (the original Xbox's oval did).
+    let names: Reading[] = [];
+    const all = page.locator(".csb-tab");
+    await expect.poll(async () => (names = (await readings(page)).filter((r) => r.where.includes("csb-tab"))).length - (await all.count()), { message: `${p.name}: every tab was measured` }).toBe(0);
+    poor.push(...names.filter((r) => r.ratio < 4.5).map((r) => `${p.name}: ${r.ratio} "${r.text}"`));
+  }
+  expect(poor).toEqual([]);
+});
+
 test("a tap on a preset changes the look at once, and it's there before the app loads after a reload", async ({ page }) => {
   await openTheme(page);
   test.setTimeout(60_000);
@@ -1183,6 +1205,35 @@ test("the Texture tiles work from the keyboard and fit a narrow phone", async ({
   const previews = await group.evaluate((el) => [...el.querySelectorAll(".xp")].map((x) => { const bar = getComputedStyle(x.querySelector(".xp-bar")!); const button = getComputedStyle(x.querySelector(".xp-btn")!); return `${bar.backgroundImage} ${bar.boxShadow} ${button.backgroundImage}`; }));
   expect(new Set(previews).size).toBe(TEXTURES.length);
   expect(previews[0]).toBe("none none none");
+});
+
+test("a system's own look is there from the first frame, and its styles never coming holds nothing up", async ({ page }) => {
+  // Its styles are a file of their own. The app was drawn before they came: in the theme's plain colours, which changed a
+  // moment later, at every start.
+  await saved(page, preset("iphone-light"));
+  let answer = true;
+  await page.route("**/styles/platform/ios.css*", async (route) => {
+    if (!answer) return;
+    await new Promise((later) => setTimeout(later, 300));
+    await route.continue();
+  });
+  await page.addInitScript(() => {
+    const first = new MutationObserver(() => {
+      if (!document.querySelector("#root > *")) return;
+      first.disconnect();
+      document.documentElement.dataset.firstBubble = getComputedStyle(document.documentElement).getPropertyValue("--p-bubble").trim();
+    });
+    first.observe(document, { childList: true, subtree: true });
+  });
+  const drawn = () => expect(page.locator(".topbar h1").first()).toBeVisible();
+  await page.goto("/#/");
+  await drawn();
+  await expect(page.locator("html")).toHaveAttribute("data-first-bubble", "#0062cf");
+  answer = false;
+  // (The page itself isn't done loading while that file is on its way.)
+  await page.reload({ waitUntil: "commit" });
+  await drawn();
+  await expect(page.locator("html")).toHaveAttribute("data-first-bubble", "");
 });
 
 test("a device that had the Liquid glass theme has Nebula with the Liquid glass texture, looking as it did", async ({ page }) => {

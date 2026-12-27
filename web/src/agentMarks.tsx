@@ -21,18 +21,22 @@ const MARKS: Partial<Record<Provider, string>> = {
 /** Crosstalk's two speech bubbles (the app icon's, on its own 64×64 box). */
 const CROSSTALK = '<path d="M14 22a8 8 0 0 1 8-8h14a8 8 0 0 1 8 8v6a8 8 0 0 1-8 8h-9l-7 6v-6.6A8 8 0 0 1 14 28z"/><path d="M50 34a6 6 0 0 0-6-6h-1v1a10 10 0 0 1-10 10h-4v1a6 6 0 0 0 6 6h7l6 5v-5.3a6 6 0 0 0 2-4.5z" opacity=".6"/>';
 
+export function agentOutline(provider: Provider) {
+  return provider === "builtin" ? { markup: CROSSTALK, box: "8 8 48 48" } : { markup: MARKS[provider], box: "0 0 24 24" };
+}
+
 /** An agent's mark, `size` pixels square, in the current text colour. */
 export function AgentMark({ provider, size }: { provider: Provider; size: number }) {
   if (provider === "mock") return <FlaskConical size={size} aria-hidden="true" />;
   const builtin = provider === "builtin";
-  const markup = builtin ? CROSSTALK : MARKS[provider];
+  const { markup, box } = agentOutline(provider);
   if (!markup) return null;
   return (
     <svg
       className="agent-mark"
       width={builtin ? size * 1.25 : size}
       height={builtin ? size * 1.25 : size}
-      viewBox={builtin ? "8 8 48 48" : "0 0 24 24"}
+      viewBox={box}
       fill="currentColor"
       fillRule="evenodd"
       aria-hidden="true"

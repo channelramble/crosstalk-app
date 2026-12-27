@@ -1,0 +1,70 @@
+@import "./controls.css";
+
+:root[data-platform-look="windows"][data-scheme="light"] {
+  --p-scheme: light;
+  --p-page: #f3f3f3;
+  --p-panel: #ffffff;
+  --p-raised: #e8eaec;
+  --p-ink: #1b1b1b;
+  --p-sub: #484848;
+  --p-line: #959595;
+  --p-accent: #005a9e;
+  --p-on: #ffffff;
+  --p-danger: #a02328;
+  --p-warn: #754000;
+  --p-ok: #106234;
+}
+:root[data-platform-look="windows"][data-scheme="dark"] {
+  --p-scheme: dark;
+  --p-page: #202020;
+  --p-panel: #2b2b2b;
+  --p-raised: #363636;
+  --p-ink: #f5f5f5;
+  --p-sub: #cccccc;
+  --p-line: #818181;
+  --p-accent: #60cdff;
+  --p-on: #001b27;
+  --p-danger: #ff9da4;
+  --p-warn: #ffd99f;
+  --p-ok: #93db9b;
+}
+:root[data-platform-look="windows"] {
+  --p-font: "Segoe UI Variable", "Segoe UI", system-ui;
+  --p-type: 14px;
+  --p-label: 14px;
+  --p-height: 32px;
+  --p-row: 44px;
+  --p-control: 4px;
+  --p-field: 4px;
+  --p-card: 8px;
+  --p-popup: 8px;
+  --p-compose: 8px;
+  --p-message: 8px;
+  --p-sw: 40px;
+  --p-sh: 20px;
+  --p-stroke: 1px;
+
+  --p-pad: 16px; --p-btn-pad: 4px 14px; --p-weight: 400; --p-button: var(--surface);
+  --p-bubble: var(--accent-2); --p-bubble-ink: var(--text);
+  .settings-heading { color: var(--text); font-size: 20px; font-weight: 600; text-transform: none; letter-spacing: normal; }
+  .settings-page-row { background: var(--surface); min-height: 62px; }
+  .btn, select, .input { border-bottom: 1px solid var(--sep-strong); }
+  .input:focus, .composer:focus-within { box-shadow: inset 0 -2px var(--accent); }
+  .composer textarea { font-size: calc(14px * var(--native-scale, 1)); }
+  .composer .send.stop {
+    height: 32px; width: 32px; min-width: 32px; min-height: 32px; padding: 0;
+    border-radius: 4px; color: var(--red); border: 1px solid var(--sep); background: var(--surface-2);
+    box-shadow: none;
+  }
+  .composer .send.stop svg { width: 16px; height: 16px; }
+  .switch span { border-radius: 20px; box-shadow: inset 0 0 0 1px var(--sep-strong); background: var(--surface-2); }
+  .switch span::after { width: 12px; height: 12px; top: 4px; inset-inline-start: 4px; background: var(--text-2); }
+  .switch input:checked + span::after { background: var(--accent-text); }
+  .dialog .dialog-head { padding: 20px 24px 10px; }
+  .dialog .dialog-head h3 { font-size: 20px; font-weight: 600; }
+  .dialog .dialog-foot { padding: 20px 24px; display: flex; background: var(--surface-2); }
+  .dialog-foot .btn { flex: 1; }
+  @media (prefers-reduced-transparency: no-preference) {
+    &:is([data-native-platform="windows"]):not([data-native-solid]) { &, body, .shell, .main { background-color: transparent; } }
+  }
+}

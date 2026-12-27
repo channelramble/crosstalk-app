@@ -1,0 +1,5 @@
+{
+  "t": "session",
+  "machines": [],
+  "ended": "This device was signed out of Workspace because it sent no message for 30 days. Pair it again with a new code."
+}

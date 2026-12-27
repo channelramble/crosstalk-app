@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Record a voice message or dictate text into the composer.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Take a picture or video to attach to your chat.</string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>Select photos and videos to share in your chat.</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
+</dict>
+</plist>

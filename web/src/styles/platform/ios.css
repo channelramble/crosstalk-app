@@ -1,0 +1,68 @@
+@import "./controls.css";
+
+:root[data-platform-look="ios"][data-scheme="light"] {
+  --p-scheme: light;
+  --p-page: #ffffff;
+  --p-panel: #ffffff;
+  --p-raised: #ebedf2;
+  --p-ink: #15151a;
+  --p-sub: #4b4d55;
+  --p-line: #999ba4;
+  --p-accent: #005dc5;
+  --p-on: #ffffff;
+  --p-danger: #b7212d;
+  --p-warn: #884100;
+  --p-ok: #116639;
+}
+:root[data-platform-look="ios"][data-scheme="dark"] {
+  --p-scheme: dark;
+  --p-page: #000000;
+  --p-panel: #1c1c1e;
+  --p-raised: #2c2c2e;
+  --p-ink: #f9f9fb;
+  --p-sub: #c4c5cc;
+  --p-line: #787880;
+  --p-accent: #74bbff;
+  --p-on: #001b33;
+  --p-danger: #ff989a;
+  --p-warn: #ffc477;
+  --p-ok: #78dda1;
+}
+:root[data-platform-look="ios"] {
+  --p-font: -apple-system, BlinkMacSystemFont, system-ui;
+  --p-type: 16px;
+  --p-label: 15px;
+  --p-height: 40px;
+  --p-row: 48px;
+  --p-control: 100px;
+  --p-field: 12px;
+  --p-card: 18px;
+  --p-popup: 28px;
+  --p-compose: 23px;
+  --p-message: 20px;
+  --p-sw: 51px;
+  --p-sh: 31px;
+  --p-stroke: 0.5px;
+
+  --p-pad: 16px; --p-btn-pad: 8px 18px; --p-switch: #248a3d;
+  --p-sheet: var(--surface-2); --p-border: transparent; --p-weight: 600;
+  --p-bubble: #0062cf; --p-bubble-ink: white; --p-bubble-code: #0004; --p-bubble-pad: 9px 14px;
+  .btn:not(.primary,.danger,.ghost) { color: var(--accent); background-color: var(--accent-2); }
+  .list-group, .cs-fold { border: 0; }
+  .list-row, .settings-page-row { border-width: .5px; background: var(--surface); font-size: calc(16px * var(--native-scale, 1)); }
+  .seg { padding: 2px; border-radius: 10px; }
+  .seg button { border-radius: 8px; min-height: 29px; }
+  .seg button.on { box-shadow: 0 1px 4px #0002; }
+  .msg.human .bubble { border-end-end-radius: 6px; }
+  .settings-heading { font-size: 13px; padding-inline: 16px; letter-spacing: .01em; }
+  .approval { border-radius: 18px; background: var(--surface-2); border-color: transparent; }
+  .composer { min-height: 44px; border-width: 1px; }
+
+  .settings-view, .settings-panel, .settings-scroll, .overlay .dialog { background-color: var(--p-sheet); }
+  .overlay { align-items: end; padding: 0; }
+  .overlay .dialog { width: 100%; margin: 0 auto; border: 0; border-radius: var(--p-popup) var(--p-popup) 0 0; }
+  .dialog::before { content: ""; width: 36px; height: 5px; flex: none; border-radius: 8px; background: var(--sep-strong); margin: 8px auto; }
+  .dialog-body { padding-bottom: max(18px, var(--safe-bottom)); }
+  .btn { min-width: 44px; }
+  .msg .time { font-size: 12px; }
+}

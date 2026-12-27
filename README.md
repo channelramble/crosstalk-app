@@ -44,13 +44,42 @@ It sets Crosstalk up to run by itself in the background, and ends with a QR code
 
 **3. Pair your phone.** Point its camera at the QR code. On an iPhone, tap **Share → Add to Home Screen** first and
 pair from the new icon; on Android, choose **Install app**. *(At a desktop, Crosstalk also opens in the computer's
-own browser, ready to pair.)*
+own browser, ready to pair.)* There are [apps](#choose-your-app) for phones and desktops too.
 
 **4. Set up an agent.** The welcome card has one button for each: **Set up Claude Code** or **Sign in to Codex**. It
 installs the agent if the computer doesn't have it, then you sign in on the agent's own page, from your phone. Start
 a chat, pick a folder, say hello.
 
 Stuck? **[The step-by-step guide](docs/GETTING-STARTED.md)** has pictures and a fix for each thing that can go wrong.
+
+## Choose your app
+
+The page in your browser does everything, so you don't need an app. If you'd like one that looks and feels like your
+system, with its own chat list, menus, files and notifications, open **Settings → This device → Get the app** on that
+device. It picks the right file from the [newest release](https://github.com/channelramble/crosstalk-app/releases/latest):
+
+| Device | File |
+| --- | --- |
+| Mac, macOS 15 or newer | `Crosstalk-macos.zip` |
+| Windows 10 and 11 | `Crosstalk-windows-x64-setup.exe`, on Arm `Crosstalk-windows-arm64-setup.exe` |
+| Android 8 or newer | `Crosstalk-android.apk` |
+| Ubuntu 24.04, Debian 13 or newer | `crosstalk_<version>_all.deb` |
+| Other Linux systems, Intel or AMD | `Crosstalk.flatpak` |
+| iPhone and iPad, iOS 18 or newer | [Built with your own Apple ID](docs/APPS.md#iphone-and-ipad) on a Mac |
+
+<p align="center">
+  <img src="docs/images/native-mac.webp" width="285" alt="The Mac app in dark mode: the chat list, a chat, and a file change waiting for approval">
+  <img src="docs/images/native-windows.webp" width="255" alt="The Windows app in light mode with the same chat">
+  <img src="docs/images/native-linux.webp" width="256" alt="The Linux app on GNOME in dark mode with the same chat">
+</p>
+<p align="center">
+  <img src="docs/images/native-iphone.webp" width="176" alt="The iPhone app: the chat list, with what needs you above the rest">
+  <img src="docs/images/native-android.webp" width="184" alt="The Android app: a chat with a file change waiting for approval">
+  <img src="docs/images/native-ipad.webp" width="250" alt="The iPad app: the chat list next to an open chat">
+</p>
+
+**[How to install, pair and update each one](docs/APPS.md)**, with notifications and a fix for what can go wrong. How they
+are built is in [the technical guide](docs/NATIVE.md).
 
 ## What you can do
 

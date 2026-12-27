@@ -1,3 +1,5 @@
+import { displayFolderPath, native } from "../nativeHost";
+import { ScreenBar } from "../ScreenBar";
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { ArrowLeftRight, Clock, Copy, FastForward, History, MonitorSmartphone, Pencil, RotateCcw, Sparkles, SlidersHorizontal, Square, Undo2, X } from "lucide-react";
@@ -43,7 +45,7 @@ import { SignInPrompt, chatRetryOrBox } from "./SignIn";
 
 const ORIGIN: Record<string, string> = { "claude-app": "the Claude app", "claude-cli": "the claude command", "codex-app": "the Codex app" };
 
-const folderName = (p: string) => p.replace(/\/+$/, "").split("/").pop() || p;
+const folderName = (p: string) => (native ? displayFolderPath(p) : p).replace(/\/+$/, "").split("/").pop() || p;
 
 /** A chat whose history didn't load tries again by itself this long after each failure, then every 30 s while visible. */
 const RELOAD_AFTER_MS = [2_000, 5_000, 15_000];
@@ -428,10 +430,19 @@ export function ChatScreen({ room }: { room: Room }) {
   const agentName = group ? "the agents" : identity.name;
   const nameOf = (memberId: string | null | undefined) => (group ? (memberId && memberById[memberId] ? `@${memberById[memberId].handle}` : "the agent") : identity.name);
 
+  useLayoutEffect(() => {
+    if (!native || !member) return;
+    const commands = [{ id: "duplicate", label: "Duplicate chat", key: "mod+shift+d", run: () => setDuplicating(true) }];
+    if (canSwitch) for (const m of members) commands.push({
+      id: "switch." + m.id, label: group ? "Switch agent " + m.handle : "Switch agent",
+      key: group ? "" : "mod+shift+s", run: () => setSwitching({ memberId: m.id }),
+    });
+    return native.chatCommands(room.id, commands);
+  }, [room.id, canSwitch, group, members, member]);
   const switchFor = switching ? members.find((m) => m.id === switching.memberId) : undefined;
   return (
     <SwitchOpener.Provider value={canSwitch ? setSwitching : null}>
-      <header className={`topbar ${group ? "" : "tinted"}`} style={{ ["--c" as string]: group ? info.color : identity.color }} data-tauri-drag-region>
+      <ScreenBar screen="room" className={`topbar ${group ? "" : "tinted"}`} style={{ ["--c" as string]: group ? info.color : identity.color }}>
         <SidebarButton />
         {group ? <GroupAvatar members={members} state={groupState(members)} /> : <ChatAvatar identity={identity} state={member?.status} />}
         <div className="titles">
@@ -453,7 +464,7 @@ export function ChatScreen({ room }: { room: Room }) {
         <button className="icon-btn" onClick={() => setSettings({})} aria-label="Chat settings" title="Chat settings">
           <SlidersHorizontal size={19} />
         </button>
-      </header>
+      </ScreenBar>
 
       <div className="messages" ref={scroller} onScroll={onScroll}>
         <RoomFilesContext.Provider value={room.id}>

@@ -596,10 +596,14 @@ async function clearAgain(w) {
 }
 
 // ---- reading the session onto this page ----
+/**
+ * The result the last copy read all the way through held, so its words are said once. (`session` can't tell: a copy that
+ * a newer one overtakes while its picture loads is there already, but has said nothing.)
+ */
+let toldResult = null;
 async function adopt(s, force = false) {
   if (!force && writing) return;
   s = scrub(s);
-  const was = session;
   session = s;
   serverRev = s.rev || 0;
 
@@ -642,7 +646,8 @@ async function adopt(s, force = false) {
     if (s.stopped?.jobId === ended) status(`Stopped${s.stopped.by && s.stopped.by !== deviceId ? ` on ${s.stopped.byName}` : ''}. The photo is as it was.`);
   }
   if (s.job?.mask) void showJobMask(s.job);
-  if (!s.job && s.result && was?.result?.jobId !== s.result.jobId) status(doneWords(s.result));
+  if (!s.job && s.result && toldResult !== s.result.jobId) status(doneWords(s.result));
+  toldResult = s.result?.jobId ?? null;
   showShared();
   refreshButtons();
   showDetail();

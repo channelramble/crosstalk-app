@@ -1,0 +1,215 @@
+name: Crosstalk
+options:
+  xcodeVersion: "27.0"
+  preGenCommand: sh Scripts/prepare.sh
+  deploymentTarget:
+    iOS: "18.0"
+    macOS: "15.0"
+configFiles:
+  Debug: Version.xcconfig
+  Release: Version.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(CT_ADDITIONAL_SWIFT_FLAGS)"
+    GENERATE_INFOPLIST_FILE: YES
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGN_STYLE: Manual
+    CURRENT_PROJECT_VERSION: 1
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+targetTemplates:
+  Kit:
+    type: framework
+    sources: [Kit]
+    settings:
+      PRODUCT_MODULE_NAME: CrosstalkKit
+      PRODUCT_NAME: CrosstalkKit
+      PRODUCT_BUNDLE_IDENTIFIER: app.crosstalk.kit
+      SKIP_INSTALL: YES
+  # A build for a device: only choose your team in Xcode. The simulator needs none.
+  Device:
+    settings:
+      CODE_SIGN_STYLE: Automatic
+      CODE_SIGN_IDENTITY: Apple Development
+      "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
+  Client:
+    type: application
+    sources:
+      - path: Live
+      - path: ../legacy.js
+        buildPhase: resources
+    settings:
+      PRODUCT_NAME: Crosstalk
+      INFOPLIST_KEY_CFBundleDisplayName: Crosstalk
+      INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Connect to the Crosstalk computer you pair with on your network."
+      INFOPLIST_FILE: AppInfo.plist
+targets:
+  CrosstalkKitiOS:
+    templates: [Kit, Device]
+    platform: iOS
+  CrosstalkKitMac:
+    templates: [Kit]
+    platform: macOS
+  CrosstalkiOS:
+    templates: [Client, Device]
+    platform: iOS
+    sources: [iOS, Extensions/Common, iOSIcons.xcassets]
+    dependencies:
+      - target: CrosstalkKitiOS
+      - target: CrosstalkWidgets
+        embed: true
+    settings:
+      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      CODE_SIGN_ENTITLEMENTS: "$(CT_IOS_ENTITLEMENTS)"
+      PRODUCT_BUNDLE_IDENTIFIER: app.crosstalk.ios$(CT_BUNDLE_SUFFIX)
+      TARGETED_DEVICE_FAMILY: "1,2"
+      INFOPLIST_FILE: iOS/Info.plist
+      INFOPLIST_KEY_UILaunchScreen_Generation: YES
+      INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+      INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+      INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+      SUPPORTS_MACCATALYST: NO
+  CrosstalkShare:
+    templates: [Device]
+    type: app-extension
+    platform: iOS
+    sources: [Extensions/Share, Extensions/Common/Inbox.swift]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: app.crosstalk.ios$(CT_BUNDLE_SUFFIX).share
+      INFOPLIST_FILE: Extensions/Share/Info.plist
+      INFOPLIST_KEY_CFBundleDisplayName: Crosstalk
+      CODE_SIGN_ENTITLEMENTS: "$(CT_GROUP_ENTITLEMENTS)"
+      APPLICATION_EXTENSION_API_ONLY: YES
+      SKIP_INSTALL: YES
+  CrosstalkWidgets:
+    templates: [Device]
+    type: app-extension
+    platform: iOS
+    sources: [Extensions/Widgets, Extensions/Common]
+    settings:
+      # A Live Activity works without an App Group. The optional groups.yml enables the other widgets.
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) CT_STANDALONE"
+      PRODUCT_BUNDLE_IDENTIFIER: app.crosstalk.ios$(CT_BUNDLE_SUFFIX).widgets
+      INFOPLIST_FILE: Extensions/Widgets/Info.plist
+      INFOPLIST_KEY_CFBundleDisplayName: Crosstalk
+      CODE_SIGN_ENTITLEMENTS: "$(CT_GROUP_ENTITLEMENTS)"
+      APPLICATION_EXTENSION_API_ONLY: YES
+      SKIP_INSTALL: YES
+  CrosstalkNotificationService:
+    templates: [Device]
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: NotificationService/Service.swift
+      - path: Kit/AppleKeys.swift
+      - path: Kit/Notes.swift
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: app.crosstalk.ios$(CT_BUNDLE_SUFFIX).notifications
+      INFOPLIST_FILE: NotificationService/Info.plist
+      INFOPLIST_KEY_CFBundleDisplayName: Crosstalk Notifications
+      CODE_SIGN_ENTITLEMENTS: "$(CT_EXTENSION_ENTITLEMENTS)"
+      APPLICATION_EXTENSION_API_ONLY: YES
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) CT_NOTIFICATION_EXTENSION"
+      SKIP_INSTALL: YES
+  CrosstalkMac:
+    templates: [Client]
+    platform: macOS
+    sources:
+      - path: Mac
+        excludes: [ShareExtension, Tests]
+    dependencies:
+      - target: CrosstalkKitMac
+      - target: CrosstalkMacShare
+        embed: true
+    settings:
+      INFOPLIST_FILE: Mac/Info.plist
+      CODE_SIGN_ENTITLEMENTS: "$(CT_MAC_ENTITLEMENTS)"
+      PRODUCT_BUNDLE_IDENTIFIER: app.crosstalk.macos$(CT_BUNDLE_SUFFIX)
+      INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
+      INFOPLIST_KEY_NSPrincipalClass: NSApplication
+  CrosstalkMacShare:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: Mac/ShareExtension
+        optional: true
+      - path: Mac/SharedInbox.swift
+        optional: true
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: app.crosstalk.macos$(CT_BUNDLE_SUFFIX).share
+      INFOPLIST_FILE: Mac/ShareExtension/Info.plist
+      CODE_SIGN_ENTITLEMENTS: "$(CT_MAC_SHARE_ENTITLEMENTS)"
+      APPLICATION_EXTENSION_API_ONLY: YES
+      SKIP_INSTALL: YES
+  CrosstalkWebKitHost:
+    type: application
+    platform: iOS
+    sources: [IntegrationHost]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: app.crosstalk.webkithost
+      INFOPLIST_FILE: AppInfo.plist
+      INFOPLIST_KEY_UILaunchScreen_Generation: YES
+      INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+  CrosstalkWebKitTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests/Integration.swift]
+    dependencies:
+      - target: CrosstalkKitiOS
+      - target: CrosstalkWebKitHost
+    settings:
+      TEST_HOST: "$(BUILT_PRODUCTS_DIR)/CrosstalkWebKitHost.app/CrosstalkWebKitHost"
+      BUNDLE_LOADER: "$(TEST_HOST)"
+      PRODUCT_BUNDLE_IDENTIFIER: app.crosstalk.webkittests
+      ENABLE_TESTABILITY: YES
+  CrosstalkMobileAudit:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: CrosstalkiOS
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: app.crosstalk.audit.mobile
+      TEST_TARGET_NAME: CrosstalkiOS
+      TARGETED_DEVICE_FAMILY: "1,2"
+  CrosstalkDesktopAudit:
+    type: bundle.ui-testing
+    platform: macOS
+    sources: [UITests]
+    dependencies:
+      - target: CrosstalkMac
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: app.crosstalk.audit.desktop
+      TEST_TARGET_NAME: CrosstalkMac
+schemes:
+  CrosstalkMobileAudit:
+    build:
+      targets:
+        CrosstalkiOS: all
+        CrosstalkMobileAudit: [test]
+    test:
+      targets: [CrosstalkMobileAudit]
+      preferredScreenCaptureFormat: screenshots
+  CrosstalkDesktopAudit:
+    build:
+      targets:
+        CrosstalkMac: all
+        CrosstalkDesktopAudit: [test]
+    test:
+      targets: [CrosstalkDesktopAudit]
+      preferredScreenCaptureFormat: screenshots
+  CrosstalkWebKitTests:
+    build:
+      targets:
+        CrosstalkWebKitHost: all
+        CrosstalkWebKitTests: all
+    test:
+      targets: [CrosstalkWebKitTests]
+  CrosstalkiOS:
+    build:
+      targets:
+        CrosstalkiOS: all
+  CrosstalkMac:
+    build:
+      targets:
+        CrosstalkMac: all

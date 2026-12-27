@@ -1,0 +1,14 @@
+# Opt in to Share, chat widgets and Control Center with a provisioned App Group.
+include: [project.yml]
+settings:
+  base:
+    CT_GROUP_ENTITLEMENTS: Extensions/Group.entitlements
+    CT_IOS_ENTITLEMENTS: Extensions/Group.entitlements
+targets:
+  CrosstalkiOS:
+    dependencies:
+      - target: CrosstalkShare
+        embed: true
+  CrosstalkWidgets:
+    settings:
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited)"

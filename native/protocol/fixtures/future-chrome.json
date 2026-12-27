@@ -1,0 +1,127 @@
+{
+  "t": "chrome",
+  "rev": 2,
+  "screen": {
+    "id": "room",
+    "title": "Garden planner",
+    "subtitle": "Codex · Workspace",
+    "mark": {
+      "name": "codex",
+      "label": "Codex",
+      "color": "#14876B"
+    },
+    "state": "idle",
+    "titleAct": "rename.garden",
+    "modal": false
+  },
+  "back": {
+    "act": "back",
+    "label": "Chats",
+    "icon": {
+      "name": "back"
+    }
+  },
+  "leading": [],
+  "trailing": [
+    {
+      "act": "future",
+      "label": "New feature",
+      "icon": {
+        "name": "unlisted"
+      },
+      "extra": 1
+    }
+  ],
+  "more": [
+    {
+      "act": "bookmarks",
+      "label": "Bookmarks",
+      "icon": {
+        "name": "bookmark"
+      }
+    },
+    {
+      "act": "share.chat",
+      "label": "Share",
+      "icon": {
+        "name": "share"
+      }
+    },
+    {
+      "act": "archive.garden",
+      "label": "Archive",
+      "icon": {
+        "name": "archive"
+      }
+    }
+  ],
+  "search": null,
+  "segments": [],
+  "tabs": [],
+  "commands": [
+    {
+      "id": "file",
+      "label": "File",
+      "items": [
+        {
+          "act": "create",
+          "label": "New chat",
+          "icon": {
+            "name": "plus"
+          },
+          "key": "mod+n",
+          "role": "main"
+        }
+      ]
+    },
+    {
+      "id": "view",
+      "label": "View",
+      "items": [
+        {
+          "act": "bookmarks",
+          "label": "Bookmarks",
+          "icon": {
+            "name": "bookmark"
+          }
+        },
+        {
+          "act": "settings",
+          "label": "Settings",
+          "icon": {
+            "name": "settings"
+          },
+          "key": "mod+,"
+        }
+      ]
+    },
+    {
+      "id": "chat",
+      "label": "Chat",
+      "items": [
+        {
+          "act": "chat.settings",
+          "label": "Chat settings",
+          "icon": {
+            "name": "sliders"
+          }
+        },
+        {
+          "act": "share.chat",
+          "label": "Share",
+          "icon": {
+            "name": "share"
+          }
+        },
+        {
+          "act": "archive.garden",
+          "label": "Archive",
+          "icon": {
+            "name": "archive"
+          }
+        }
+      ]
+    }
+  ],
+  "unknown": 42
+}

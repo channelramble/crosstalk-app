@@ -1,0 +1,18 @@
+{
+  "t": "alert",
+  "id": "a1",
+  "title": "Archive chat?",
+  "body": "You can restore it from the archive.",
+  "buttons": [
+    {
+      "id": "cancel",
+      "label": "Cancel",
+      "role": "cancel"
+    },
+    {
+      "id": "yes",
+      "label": "Archive",
+      "role": "main"
+    }
+  ]
+}

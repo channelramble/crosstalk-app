@@ -1,0 +1,7 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="54" android:viewportHeight="54">
+    <!-- The terminal prompt is negative space so Android can tint the whole glyph. -->
+    <path android:fillColor="#A3F5D2" android:fillType="evenOdd"
+        android:pathData="M13,17Q13,13 17,13H37Q41,13 41,17V31Q41,35 37,35H26L17,41V35Q13,35 13,31Z
+            M19,20L21,18L27,24L21,30L19,28L23,24Z M27,27H35V30H27Z" />
+</vector>

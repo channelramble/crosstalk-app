@@ -28,10 +28,12 @@ async function open(page: Page, screen: "home" | "settings/appearance" | "work" 
   await expect(page.locator(chat ? ".composer" : ".topbar h1").first()).toBeVisible();
 }
 
-/** Puts a theme on, as a tap on its tile does. */
+/** Puts a theme on, as a tap on its tile does. (A system's look is there once its styles are.) */
 const wear = (page: Page, theme: string, more: Partial<ThemeSettings> = {}) =>
   page.evaluate(async (settings) => {
-    (await import("/src/themeDevice.ts" as string)).setTheme(settings);
+    const device = await import("/src/themeDevice.ts" as string);
+    device.setTheme(settings);
+    await device.lookReady();
     await new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)));
   }, { ...DEFAULT_SETTINGS, theme, ...more });
 

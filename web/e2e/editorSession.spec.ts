@@ -481,6 +481,30 @@ test("the session survives a page reload and a ComfyUI restart", async ({ browse
   expect(await phone.evaluate(() => document.querySelector<HTMLCanvasElement>("#base")!.width)).toBe(96);
 });
 
+test("a finished edit says so even when it's read again while its photo loads", async ({ browser }) => {
+  // ComfyUI's events ask the page to read the edit again, at any moment. A second read that came in while the first
+  // one's photo was loading took the result for one the page had spoken of already: the line under the photo stayed empty.
+  const phone = await device(browser, "d_phone", "Phone");
+  await choosePhoto(phone);
+  await expect(shared(phone)).toContainText("a photo is loaded", { timeout: 15_000 });
+  await phone.locator("#prompt").fill("a red hat");
+  await phone.locator("#go").click();
+  await expect(shared(phone)).toContainText("a result is waiting", { timeout: 25_000 });
+
+  let held = false;
+  await phone.context().route("**/view?**", async (route) => {
+    if (!held) {
+      held = true;
+      await route.request().frame().page().evaluate("(async () => { const first = session; void poll(); while (session === first) await new Promise((r) => setTimeout(r, 10)); })()");
+    }
+    await route.continue();
+  });
+  const back = await reopen(phone, "Phone");
+  await expect(shared(back)).toContainText("a result is waiting", { timeout: 15_000 });
+  await expect(back.locator("#status")).toContainText("Done");
+  expect(held, "its photo was held until the second read").toBe(true);
+});
+
 test("a tap on Edit isn't lost when the session is read again in the middle of it", async ({ browser }) => {
   // Safari drops a click when the text inside the pressed button is replaced before the finger lifts, and leaving the
   // words box shares them at once — so their read-back redraws the buttons exactly while Edit is being tapped.

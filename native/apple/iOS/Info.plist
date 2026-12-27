@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CTAppGroup</key><string>$(CT_APP_GROUP)</string>
+    <key>CFBundleURLTypes</key>
+    <array><dict><key>CFBundleURLName</key><string>app.crosstalk.links</string>
+    <key>CFBundleURLSchemes</key><array><string>crosstalk</string></array></dict></array>
+    <key>NSSupportsLiveActivities</key><true/>
+    <key>UIApplicationSceneManifest</key>
+    <dict><key>UIApplicationSupportsMultipleScenes</key><true/></dict>
+    <key>CTPushGroup</key><string>$(CT_PUSH_GROUP)</string>
+    <key>UIBackgroundModes</key><array><string>remote-notification</string><string>fetch</string></array>
+    <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>app.crosstalk.ios.refresh</string></array>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Turn your speech into text in the message box when you choose Dictate.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Record a voice message or dictate text into the composer.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Use the camera to take a picture or video for your chat and to scan a pairing code.</string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>Select photos and videos to share in your chat.</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
+</dict>
+</plist>

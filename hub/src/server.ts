@@ -1,6 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join, normalize, resolve, extname, dirname } from "node:path";
+import { subscriptionKeys } from "./pushPayload";
 import type { ServerWebSocket } from "bun";
 import { IDLE_SIGN_OUT_DAYS, idleSignOutDays, isNoRewindAgent, MESSAGE_MAX, PROVIDER_INFO, memberAccount, messageTooLongWords, type ClientEvent, type Device, type Provider, type ServerEvent } from "@crosstalk/shared";
 import type { App } from "./app";
@@ -43,6 +44,8 @@ interface WsData {
   visible?: boolean;
   /** Older apps: when each step was last sent whole, and the send waiting to catch up (see legacyStep). */
   steps?: Map<string, { at: number; timer: ReturnType<typeof setTimeout> | null }>;
+  /** A notification-only socket has no access to the terminal or live activity. */
+  notes?: boolean;
   /** The live view of this machine's screen, not the app's own socket (screen/proxy.ts). */
   screen?: boolean;
   viewer?: ScreenViewer;
@@ -542,11 +545,30 @@ export function buildRoutes(app: App): Route[] {
       return { ok: true };
     }),
 
+    // Apple credentials are configured locally on the hub. A phone can
+    // only subscribe its own device and ask whether the service is available.
+    route("GET", "/api/push/apple", ({ device }) => app.push.appleStatus(device.id)),
+    route("PUT", "/api/push/apple", async ({ body, device }) => {
+      const b = await body();
+      const keys = subscriptionKeys(b.keys);
+      if (!app.push.appleStatus(device.id).configured) throw new HttpError(409, "Apple push is off on this machine. Use the installed web app for instant notifications.");
+      if (!keys || typeof b.deviceToken !== "string" || !app.push.registerApple(device.id, b.deviceToken, keys))
+        throw new HttpError(400, "Invalid notification settings. Turn notifications off and on again.");
+      return app.push.appleStatus(device.id);
+    }),
+    route("DELETE", "/api/push/apple", ({ device }) => {
+      app.push.unregisterApple(device.id);
+      return app.push.appleStatus(device.id);
+    }),
+
     // push notifications
     route("GET", "/api/push/key", ({ device }) => ({ publicKey: app.push.publicKey(), subscribed: app.push.hasSubscription(device.id) })),
     route("POST", "/api/push/subscribe", async ({ body, device }) => {
       const b = await body();
-      app.push.subscribe(device.id, String(b.endpoint ?? ""));
+      const supplied = b.keys ?? (b.p256dh !== undefined || b.auth !== undefined ? b : null);
+      const keys = subscriptionKeys(supplied);
+      if (supplied != null && !keys) throw new HttpError(400, "Invalid notification keys. Turn notifications off and on again.");
+      app.push.subscribe(device.id, String(b.endpoint ?? ""), keys);
       return { ok: true };
     }),
     route("POST", "/api/push/unsubscribe", async ({ body }) => {
@@ -754,8 +776,7 @@ export function startServer(app: App) {
             const key = tokenFromRequest(req, url);
             if (!(await app.machines.relayKey(key))) return json({ error: "unauthorized" }, 401, cors);
             g.ok();
-            await app.machines.relay(key, obj(await readJson(req, SMALL_BODY, PUBLIC_BODY)));
-            return json({ ok: true }, 200, cors);
+            return json(await app.machines.relay(key, obj(await readJson(req, SMALL_BODY, PUBLIC_BODY))), 200, cors);
           } catch (e) {
             const status = e instanceof HttpError ? e.status : 500;
             if (status !== 401) g.ok();
@@ -776,7 +797,9 @@ export function startServer(app: App) {
           return json({ ...res, hub: app.hubInfo() }, 200, cors);
         }
 
-        if (url.pathname === "/api/ws" || url.pathname === "/api/screen/ws") {
+        const notes = url.pathname === "/api/notes/stream";
+        if (notes || url.pathname === "/api/ws" || url.pathname === "/api/screen/ws") {
+          if (notes && url.search) return new Response("Use the sign-in header", { status: 400 });
           // A page elsewhere can open a socket here (browsers ask no leave for that), so the page's address must be one
           // of the app's. No Origin at all is a native app, another hub or a test.
           const origin = req.headers.get("origin");
@@ -786,10 +809,10 @@ export function startServer(app: App) {
           const screen = url.pathname === "/api/screen/ws";
           // Live events carry everything (terminals included): people's devices only. The live view of this machine's
           // screen (screen/proxy.ts): people's own devices only.
-          if (screen ? !isPersonDevice(device) : device.scope === "peer") return new Response("forbidden", { status: 403 });
+          if (screen || notes ? !isPersonDevice(device) : device.scope === "peer") return new Response("forbidden", { status: 403 });
           // An app that offered the "crosstalk" subprotocol (its token beside it) is answered with that name, never the token.
           const headers = socketProtocols(req).includes(SOCKET_PROTOCOL) ? { "sec-websocket-protocol": SOCKET_PROTOCOL } : undefined;
-          const data: WsData = screen ? { device, v: 0, screen: true } : { device, v: protocolOf(url) };
+          const data: WsData = screen ? { device, v: 0, screen: true } : { device, v: protocolOf(url), notes };
           if (srv.upgrade(req, { headers, data })) return undefined;
           return new Response("upgrade failed", { status: 400 });
         }
@@ -861,6 +884,18 @@ export function startServer(app: App) {
         }
         if (!allowed(ws)) return;
         sockets.add(ws);
+        if (ws.data.notes) {
+          ws.send(JSON.stringify({ t: "ready" }));
+          ws.data.off = app.push.watch(ws.data.device.id, event => {
+            if (!allowed(ws) || ws.readyState !== 1) return false;
+            if (ws.getBufferedAmount() > 256_000) {
+              ws.close(1013, "Reconnect to get notifications.");
+              return false;
+            }
+            return ws.send(JSON.stringify(event)) !== 0;
+          }, app.pendingNotes());
+          return;
+        }
         const send = (e: ServerEvent) => { if (allowed(ws)) ws.send(JSON.stringify(e)); };
         send({ t: "hello", device: ws.data.device, hub: app.hubInfo() });
         // A sign-in started from the phone (its link and code), and what the person bookmarks, go to people's own devices only, never another hub's.
@@ -880,10 +915,15 @@ export function startServer(app: App) {
           return;
         }
         if (!allowed(ws)) return;
-        let e: ClientEvent;
+        let e: ClientEvent | { t: "got"; tag?: unknown };
         try {
           e = JSON.parse(String(raw));
         } catch {
+          return;
+        }
+        if (ws.data.notes) {
+          if (e?.t === "ping") ws.send(JSON.stringify({ t: "pong" }));
+          else if (e?.t === "got" && typeof e.tag === "string") app.push.got(ws.data.device.id, e.tag);
           return;
         }
         if (e.t === "pty.input") app.pty.write(e.ptyId, e.data);

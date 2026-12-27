@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.17.0
+
+- **Crosstalk as an app of its own** on Mac, Windows, Linux, Android, iPhone and iPad, next to the web app: with your
+  system's own chat list, menus, share sheet, files and notifications, in its look or in your theme. Get it in **Settings →
+  This device → Get the app**. New features reach it with the web app, when your computer updates. When the app itself has
+  an update, Settings offers it. [The guide](docs/APPS.md) has the steps for each system.
+- **Notifications in the apps** offer Approve and Deny only when they show the whole request. A longer one opens its chat.
+  One from another of your computers says which, and goes away once you've answered.
+- **The system's text size** counts in the apps too, up to the largest accessibility sizes.
+- **Something shared to Crosstalk** waits on the device until you open the chat it's for, also when the app closes meanwhile.
+- **Folders from an iPhone.** The **+** menu no longer says to zip a folder first. From iOS 18.4 on you can pick the folder itself.
+- **Try again, Interrupt** and other buttons under your message stay where they are when the pointer reaches them. On a
+  computer the chat used to move up at that moment, and the click landed on something else.
+- **Attachments that waited** while your phone closed the page behind another app: Crosstalk now says that they're gone and
+  have to be attached again.
+- **Ten new themes** in the look of iPhone, Android, macOS 27, Windows 11 and GNOME, each in light and dark, with their own
+  buttons, switches and lists. They're for the web app too: **Settings → This device → Theme**.
+- **The image editor** always says when an edit is done and which device put it in. That line stayed empty when the page
+  read the edit twice while it opened.
+- **Easier to read:** code in your own messages in Nebula, iOS 27, Beams and over your own pictures, and the open tab's name
+  in the original Xbox theme.
+
 ## 0.16.0
 
 - **Several ChatGPT accounts.** Add another ChatGPT plan from **Settings → Accounts** or from an open Codex chat, as

@@ -272,7 +272,8 @@
 .era-group .theme-grid {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 120px), 1fr));
 }
-.era-group .theme-tile-name {
+.era-group .theme-tile-name,
+.theme-tile:is([data-theme-tile^="iphone-"], [data-theme-tile^="android-"], [data-theme-tile^="macos27-"], [data-theme-tile^="windows11-"], [data-theme-tile^="adwaita-"]) .theme-tile-name {
   max-width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;

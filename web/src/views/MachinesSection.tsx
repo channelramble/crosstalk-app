@@ -1,3 +1,4 @@
+import { native, forgetProfile } from "../nativeHost";
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy, Server, X } from "lucide-react";
 import { CHAT_PROVIDERS, PROVIDER_INFO, settingsPath, type ChatProvider, type HubSettings, type MachineInfo, type MachineInvite, type MachineInviteStatus } from "@crosstalk/shared";
@@ -324,7 +325,7 @@ export function MachinesSection() {
       {removingHome && (
         <AskTwiceDialog
           title={`Remove ${removingHome.name} from ${thisDevice()}?`}
-          sure={`To get ${removingHome.name} back, you'll need a pairing code from it: on a device that still has it, ${settingsPath("devices", "Pair a new device")}. Then here, ${settingsPath("machines", "Add a machine that runs Crosstalk")}, with its address: ${host(location.origin)}.`}
+          sure={native ? forgetProfile : `To get ${removingHome.name} back, you'll need a pairing code from it: on a device that still has it, ${settingsPath("devices", "Pair a new device")}. Then here, ${settingsPath("machines", "Add a machine that runs Crosstalk")}, with its address: ${host(location.origin)}.`}
           confirmLabel="Yes, remove"
           workingLabel="Removing…"
           onConfirm={() => removeMachine(removingHome.key)}

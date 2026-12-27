@@ -1,0 +1,11 @@
+# Add the notification service only when a push profile and shared Keychain are available.
+include: [groups.yml]
+settings:
+  base:
+    CT_IOS_ENTITLEMENTS: iOS/Push.entitlements
+    CT_EXTENSION_ENTITLEMENTS: NotificationService/Shared.entitlements
+targets:
+  CrosstalkiOS:
+    dependencies:
+      - target: CrosstalkNotificationService
+        embed: true

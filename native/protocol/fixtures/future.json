@@ -1,0 +1,10 @@
+{
+  "t": "future",
+  "unknown": true,
+  "draws": [
+    "flying"
+  ],
+  "icon": {
+    "name": "future"
+  }
+}

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>app.crosstalk.Linux</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <name>Crosstalk</name>
+  <summary>Work with coding agents on your paired computers</summary>
+  <description><p>Pair with your own computers, search conversations, share files and follow replies from the desktop.</p></description>
+  <launchable type="desktop-id">app.crosstalk.Linux.desktop</launchable>
+  <url type="homepage">https://github.com/channelramble/crosstalk-app</url>
+</component>

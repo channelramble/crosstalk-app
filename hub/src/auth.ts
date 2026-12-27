@@ -120,8 +120,9 @@ export function socketProtocols(req: Request): string[] {
 export function tokenFromRequest(req: Request, url: URL): string | null {
   const h = req.headers.get("authorization");
   if (h?.startsWith("Bearer ")) return h.slice(7).trim();
-  if (!SOCKET_PATHS.has(url.pathname)) return null;
+  const notes = url.pathname === "/api/notes/stream";
+  if (!notes && !SOCKET_PATHS.has(url.pathname)) return null;
   const offered = socketProtocols(req).find((p) => p.startsWith(SOCKET_BEARER) && p.length > SOCKET_BEARER.length);
   if (offered) return offered.slice(SOCKET_BEARER.length);
-  return url.searchParams.get("token") || null;
+  return notes ? null : url.searchParams.get("token") || null;
 }

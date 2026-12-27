@@ -21,6 +21,7 @@ import {
   slugHandle,
   type AgentDefaults,
   type AlwaysAllowed,
+  type Approval,
   type Device,
   type HubInfo,
   type Member,
@@ -52,7 +53,8 @@ import { logger } from "./util/log";
 import { cutText } from "./util/text";
 import { Providers, run as runAgentCommand } from "./providers";
 import { PtyManager } from "./pty";
-import { Push } from "./push";
+import { Push, type PushNote } from "./push";
+import { requestNote, said } from "./requestNote";
 import { Computers } from "./computers";
 import { cleanupUploads, shareImages } from "./uploads";
 import { nameFrom, namedAfter } from "./chatName";
@@ -262,6 +264,7 @@ export class App {
       notify: async (note) => {
         await this.push.send(note, { skipVisible: true, relayed: true });
       },
+      dropNote: (tag, text) => this.push.drop(tag, text),
       agentsOn: () => this.hubSettings().agentsAcrossChats,
       pairingCode: (ttlMs, opts) => this.auth.createPairingCode(ttlMs, opts),
       getDevice: (id) => this.store.getDevice(id),
@@ -400,6 +403,7 @@ export class App {
     });
     // Linked machines' hubs get this one's notifications too (see machines.ts).
     this.push.onSend = (note) => this.machines.forward(note);
+    this.push.onDrop = (tag, text) => this.machines.withdraw(tag, text);
     this.storage = new Storage({
       rooms: () => this.store.listRooms(),
       isBusy: (roomId) => this.engine.isBusy(roomId),
@@ -563,6 +567,28 @@ export class App {
     push: (note) => void this.push.send(note),
   });
 
+  private approvalNote(a: Approval): PushNote {
+    const room = this.store.getRoom(a.roomId);
+    const who = agentWords(room, this.store.getMember(a.memberId));
+    const note = { title: room?.name ?? "Crosstalk", url: `./#/room/${a.roomId}`, tag: a.id, room: a.roomId };
+    if (a.kind === "question" || a.questions?.length) return { ...note, body: said(`${who} has a question`, a.questions?.[0]?.question ?? a.title), question: true };
+    // Approve and Deny only where all of it can be read: anything else is answered in its chat.
+    const { body, whole } = requestNote(`${who} needs your OK`, a, room?.cwd);
+    return { ...note, body, request: true, ...(whole ? { approval: { id: a.id, kind: a.kind, canAlways: !!a.always } } : {}) };
+  }
+
+  /** A new notes connection gets pending cards only, grouped just like live questions. */
+  pendingNotes(): PushNote[] {
+    const last = new Map<string, number>();
+    return this.store.listPendingApprovals().filter(a => {
+      if (a.delivery !== "async") return true;
+      const key = `${a.memberId}:${a.turnId}`;
+      const prev = last.get(key);
+      last.set(key, a.createdAt);
+      return prev === undefined || a.createdAt - prev >= 5000;
+    }).map(a => this.approvalNote(a));
+  }
+
   private notify(e: import("@crosstalk/shared").ServerEvent) {
     if (e.t === "usage") this.limitWarnings.seen(e.usage);
     // Answered (or expired): a phone that hasn't shown its notification yet doesn't, nor shows it again.
@@ -575,17 +601,14 @@ export class App {
       if (this.notified.size > 1000) this.notified.delete(this.notified.values().next().value!);
       // Questions the agent asked together (a card each) come with one notification, the first one's.
       if (a.delivery === "async" && this.store.listPendingApprovals().some((x) => x.id !== a.id && x.delivery === "async" && x.turnId === a.turnId && x.memberId === a.memberId && this.notified.has(x.id) && a.createdAt - x.createdAt < 5000)) return;
-      const room = this.store.getRoom(a.roomId);
-      const who = agentWords(room, this.store.getMember(a.memberId));
-      const body = a.kind === "question" ? said(`${who} has a question`, a.questions?.[0]?.question ?? a.title) : said(`${who} needs your OK`, a.title);
-      void this.push.send({ title: room?.name ?? "Crosstalk", body, url: `./#/room/${a.roomId}`, tag: a.id }, { skipVisible: true });
+      void this.push.send(this.approvalNote(a), { skipVisible: true });
     } else if (e.t === "turn") {
       const t = e.turn;
       if (t.status === "running" && !this.busySince.has(t.roomId)) this.busySince.set(t.roomId, Date.now());
       if (t.status === "error") {
         const room = this.store.getRoom(t.roomId);
         const who = agentWords(room, this.store.getMember(t.memberId));
-        void this.push.send({ title: room?.name ?? "Crosstalk", body: said(`${who} stopped with an error`, (t.error ?? "").slice(0, 140)), url: `./#/room/${t.roomId}`, tag: `err-${t.id}` }, { skipVisible: true });
+        void this.push.send({ title: room?.name ?? "Crosstalk", body: said(`${who} stopped with an error`, (t.error ?? "").slice(0, 140)), url: `./#/room/${t.roomId}`, room: t.roomId, tag: `err-${t.id}` }, { skipVisible: true });
       }
       // Room icons show who has worked in a room: tell clients when that changes.
       if (t.status === "done") this.bus.emit({ t: "roomActivity", roomId: t.roomId, activity: this.store.roomActivity(t.roomId)[t.roomId] ?? [] });
@@ -605,7 +628,7 @@ export class App {
           // A chat is one agent: say which. In a group chat, the agent that wrote last.
           const who = room?.chat && !room.chat.group ? PROVIDER_INFO[room.chat.provider].name : last?.memberId ? `@${last.authorName}` : "The agents";
           const text = (last?.text ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
-          void this.push.send({ title: room?.name ?? "Crosstalk", body: said(`${who} finished`, text), url: `./#/room/${t.roomId}`, tag: `done-${t.roomId}` }, { skipVisible: true });
+          void this.push.send({ title: room?.name ?? "Crosstalk", body: said(`${who} finished`, text), url: `./#/room/${t.roomId}`, room: t.roomId, tag: `done-${t.roomId}`, reply: true }, { skipVisible: true });
         }, 800);
       }
     }
@@ -1827,12 +1850,6 @@ function agentWords(room: Room | null, member: Member | null): string {
   // A chat is one agent: its name. In a group chat, which of them: its handle.
   if (room?.chat && !room.chat.group) return PROVIDER_INFO[room.chat.provider].name;
   return member ? `@${member.handle}` : "An agent";
-}
-
-/** "Codex needs your OK: npm test", or "Codex finished." when there's nothing more to say. */
-function said(lead: string, text: string): string {
-  const t = text.replace(/\s+/g, " ").trim();
-  return t ? `${lead}: ${t}` : `${lead}.`;
 }
 
 export { RUN_DIR };

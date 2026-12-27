@@ -1,0 +1,232 @@
+name: Native previews
+on:
+  push:
+    branches: ["native/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-previews-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'native/all-') || contains(github.ref_name, 'windows')
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        run: ./native/windows/verify.ps1 -BuildOnly
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile
+      - run: bun run build:web
+      - run: node --test native/legacy.test.mjs native/windows/Tests/ReviewPrivacy.test.mjs
+      - run: python native/test_hub.py windows-core
+      - if: success() || failure()
+        run: python native/test_hub.py windows --pictures pictures
+      - if: success() || failure()
+        run: python native/test_hub.py windows
+      - name: Build both per-user installers and test the x64 install and removal
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          ./native/windows/package.ps1 -Output "$PWD/dist"
+          python -B native/windows/Live/installed.py
+      - if: always()
+        shell: pwsh
+        run: |
+          $file = "$env:LOCALAPPDATA/Crosstalk/windows-crash.log"
+          if (Test-Path $file) {
+            New-Item -ItemType Directory -Force -Path pictures | Out-Null
+            Copy-Item $file pictures/
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: windows-preview
+          path: |
+            pictures/a-windows-*.png
+            pictures/windows-*.log
+            native/windows/artifacts/checks/windows-*.log
+          if-no-files-found: error
+          retention-days: 2
+  linux:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'native/all-') || contains(github.ref_name, 'linux')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile && bun run build:web
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-gi gir1.2-adw-1 gir1.2-webkit-6.0 gir1.2-secret-1 gir1.2-soup-3.0 xvfb xauth dbus-daemon imagemagick adwaita-icon-theme fonts-cantarell gir1.2-rsvg-2.0 python3-gi-cairo librsvg2-common python3-cryptography python3-pyatspi at-spi2-core xdotool xsettingsd gnome-keyring apparmor dbus-x11 flatpak language-pack-gnome-ar
+          # Disposable runner only. Installed builds use the package's scoped AppArmor profile.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          mkdir -p pictures
+      - name: Press command keys in two separate WebKit windows
+        run: GDK_BACKEND=x11 GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 GTK_A11Y=none xvfb-run -a dbus-run-session -- /usr/bin/python3 -B native/linux/keys.py
+      - if: success() || failure()
+        run: python3 native/test_hub.py linux --pictures pictures 2>&1 | tee pictures/linux-preview.log
+        shell: bash
+      - if: success() || failure()
+        run: |
+          (cd native/linux && /usr/bin/python3 -B -m unittest -v test_protocol test_updates ReviewFiles test_review_notes test_review_lifecycle test_review_compat test_review_shell)
+          GDK_BACKEND=x11 GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 GTK_A11Y=none xvfb-run -a dbus-run-session -- /usr/bin/python3 -B native/linux/smoke.py
+        shell: bash
+      - name: Exercise the live Linux chat and cross-process file drop
+        if: success() || failure()
+        run: python3 native/test_hub.py linux 2>&1 | tee pictures/linux-live.log
+        shell: bash
+      - if: success() || failure()
+        run: /usr/bin/python3 -B native/linux/scale.py pictures 2>&1 | tee pictures/linux-scale.log
+        shell: bash
+      - if: success() || failure()
+        run: python3 native/linux/package.py deb .
+      - name: Install with Ubuntu user namespace restrictions enabled
+        if: success() || failure()
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          sudo apt-get install -y ./crosstalk_*_all.deb
+      - if: success() || failure()
+        run: /usr/bin/python3 native/linux/installed.py pictures 2>&1 | tee pictures/linux-installed.log
+        shell: bash
+      - if: success() || failure()
+        run: |
+          python3 native/linux/package.py flatpak . 2>&1 | tee pictures/linux-flatpak.log
+          bash native/linux/package-smoke.sh flatpak ./Crosstalk.flatpak 2>&1 | tee -a pictures/linux-flatpak.log
+        shell: bash
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: linux-preview
+          path: |
+            pictures/*linux*.png
+            pictures/linux-*.log
+          if-no-files-found: error
+          retention-days: 2
+  android:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'native/all-') || contains(github.ref_name, 'android')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile && bun run build:web
+      - name: Build debug app, tests and unsigned release
+        working-directory: native/android
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
+          ./gradlew --no-daemon testDebugUnitTest assembleDebug assembleDebugAndroidTest assembleRelease
+          test -s build/outputs/apk/release/Crosstalk-release-unsigned.apk
+      - name: Prepare the disposable Android emulator
+        id: avd
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          # The emulator wants over 7 GB free for the phone's storage, whatever size it's given. None of this is used here.
+          sudo rm -rf "$ANDROID_HOME/ndk" /usr/share/dotnet /opt/hostedtoolcache/CodeQL /opt/ghc /usr/local/.ghcup
+          df -h "$HOME"
+          # avdmanager and the emulator look for it in different folders here unless they're told.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          sdkmanager 'emulator' 'system-images;android-35;google_apis;x86_64'
+          echo no | avdmanager create avd -n preview -k 'system-images;android-35;google_apis;x86_64' --device pixel_6
+          # Keep phone-sized layout with less work for the software renderer.
+          sed -i -E 's/^hw.lcd.width *=.*/hw.lcd.width=720/;s/^hw.lcd.height *=.*/hw.lcd.height=1560/;s/^hw.lcd.density *=.*/hw.lcd.density=300/;s/^skin.name *=.*/skin.name=720x1560/' "$ANDROID_AVD_HOME/preview.avd/config.ini"
+        shell: bash
+      - name: Test pairing, notifications, restart and sign-out
+        env:
+          CT_ANDROID_RUNNER: ${{ runner.environment }}
+        run: bash native/android/ci-emulator.sh live
+      - name: Fresh emulator for light mode
+        if: ${{ !cancelled() && steps.avd.outcome == 'success' }}
+        env:
+          CT_ANDROID_RUNNER: ${{ runner.environment }}
+        run: bash native/android/ci-emulator.sh light
+      - name: Fresh emulator for light custom and console themes
+        if: ${{ !cancelled() && steps.avd.outcome == 'success' }}
+        env:
+          CT_ANDROID_RUNNER: ${{ runner.environment }}
+        run: bash native/android/ci-emulator.sh themes
+      - name: Fresh emulator for dark mode
+        if: ${{ !cancelled() && steps.avd.outcome == 'success' }}
+        env:
+          CT_ANDROID_RUNNER: ${{ runner.environment }}
+        run: bash native/android/ci-emulator.sh dark
+      - name: Fresh emulator for RTL and high contrast
+        if: ${{ !cancelled() && steps.avd.outcome == 'success' }}
+        env:
+          CT_ANDROID_RUNNER: ${{ runner.environment }}
+        run: bash native/android/ci-emulator.sh accessibility
+      - name: Fresh emulator for 130 percent text
+        if: ${{ !cancelled() && steps.avd.outcome == 'success' }}
+        env:
+          CT_ANDROID_RUNNER: ${{ runner.environment }}
+        run: bash native/android/ci-emulator.sh scale130
+      - name: Fresh emulator for 200 percent text
+        if: ${{ !cancelled() && steps.avd.outcome == 'success' }}
+        env:
+          CT_ANDROID_RUNNER: ${{ runner.environment }}
+        run: bash native/android/ci-emulator.sh scale200
+      - name: Fresh emulator for release startup
+        if: ${{ !cancelled() && steps.avd.outcome == 'success' }}
+        env:
+          CT_ANDROID_RUNNER: ${{ runner.environment }}
+        run: bash native/android/ci-emulator.sh release
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: android-preview
+          path: |
+            native/android/build/pictures/a-android-*.png
+            native/android/build/pictures/android-*.log
+          if-no-files-found: error
+          retention-days: 2
+
+  apple:
+    # The preview queue targets Windows, Android and Linux. Keep the Apple
+    # simulator minutes for an explicit workflow dispatch.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: xcode-27
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: bash native/scripts/install-xcodegen.sh
+      - run: bun install --frozen-lockfile
+      - run: bun run build:web
+      - run: python3 -B native/apple/Scripts/test_audit.py
+      - name: Audit the iPhone, iPad and Mac apps with XCTest
+        env:
+          CT_APPLE_RUNNER: ${{ runner.environment }}
+        run: python3 -Bu native/apple/Scripts/audit.py ci --pictures pictures
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: apple-preview
+          path: |
+            pictures/a-*-accessibility.png
+            pictures/apple-audit.log
+          if-no-files-found: error
+          retention-days: 2

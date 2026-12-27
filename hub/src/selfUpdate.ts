@@ -14,6 +14,8 @@
 // A Crosstalk run from its source code, started by hand, or in a folder it can't write to offers nothing and asks
 // nothing.
 
+import type { PublishedApps } from "@crosstalk/shared/native";
+import { readMetadata, verifiedApps } from "./appRelease";
 import { createPublicKey, verify as verifySignature } from "node:crypto";
 import { accessSync, chmodSync, closeSync, constants, openSync, readdirSync, renameSync, rmSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -134,6 +136,30 @@ interface Latest {
 
 export class SelfUpdate {
   private latest: Latest | null = null;
+  private nativeRelease: PublishedApps | null = null;
+  private nativeChecking: Promise<void> | null = null;
+  private nativeRequest = 0;
+
+  /** Reuse the periodic check, including when the hub is already current. Source builds can check on demand. */
+  async apps(refresh = false) {
+    if (this.checking) await this.checking;
+    if (!this.nativeRequest || (refresh && this.now() - this.nativeRequest >= ASK_AGAIN_MS)) {
+      if (this.deps.auto === false && !refresh) return null;
+      this.nativeRequest = this.now();
+      if (!this.checking) await this.ask();
+    }
+    await this.nativeChecking;
+    return this.checkFailed ? null : this.nativeRelease;
+  }
+
+  private async appMetadata(tag: string) {
+    const get = (name: string, limit: number) => readMetadata(checked(this.deps.fileUrl(tag, name)), limit);
+    const [list, sig] = await Promise.all([get("SHA256SUMS", 131072), get("SHA256SUMS.sig", 1024)]);
+    const decode = new TextDecoder("utf-8", { fatal: true });
+    const sums = decode.decode(list);
+    if (!signedByOne(this.deps.keys ?? RELEASE_KEYS, sums, decode.decode(sig))) return null;
+    return verifiedApps(tag, sums, await get("apps.json", 32768));
+  }
   private checkedAt: number | null = null;
   private checkFailed = false;
   private lastAsked = 0;
@@ -249,7 +275,16 @@ export class SelfUpdate {
     const j = (await res.json()) as { tag_name?: unknown; body?: unknown; draft?: unknown; prerelease?: unknown; assets?: unknown };
     const tag = typeof j.tag_name === "string" ? j.tag_name.trim() : "";
     if (!/^v?\d+\.\d+\.\d+$/.test(tag)) throw new Error("the answer names no version");
+    this.nativeRequest = this.now();
+    this.nativeRelease = null;
     if (j.draft === true || j.prerelease === true) return null;
+    if (Array.isArray(j.assets) && j.assets.some(a => a?.name === "apps.json")) {
+      // A missing, slow or invalid optional app manifest cannot block a hub update.
+      const pending = this.appMetadata(tag).catch(() => null).then(apps => {
+        if (this.nativeChecking === pending) this.nativeRelease = apps;
+      });
+      this.nativeChecking = pending;
+    } else this.nativeChecking = null;
     const version = tag.replace(/^v/, "");
     if ((compareVersions(version, this.deps.version) ?? 0) <= 0) return null;
     let size: number | null = null;

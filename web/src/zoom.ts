@@ -16,7 +16,10 @@ export const NARROWEST = 250;
 
 const supported = typeof CSS !== "undefined" && !!CSS.supports?.("zoom", "1");
 let chosen = read();
+// The chosen size, or the largest that fits; and with it what the system asks for (setSystemZoom): the page's own.
+let fitting = 100;
 let applied = 100;
+let system = 1;
 // While the size is being changed in Settings (holdLayout): the size the screen's layout stays at, and how wide the
 // screen was then.
 let held: { zoom: number; width: number } | null = null;
@@ -45,8 +48,27 @@ export function largestFitting(width: number): number {
   return Math.max(100, ...ZOOM_STEPS.filter((s) => (width * 100) / s >= NARROWEST));
 }
 
+function sizeFor(width: number): { fitting: number; next: number } {
+  if (!supported) return { fitting: 100, next: 100 };
+  const fitting = Math.min(chosen, largestFitting(width));
+  const next = Math.round(fitting * system);
+  return { fitting, next: next > fitting ? Math.max(fitting, Math.min(next, Math.floor((width * 100) / NARROWEST))) : next };
+}
+
+/**
+ * The system's text size, in an app that has it drawn by the page as a whole: the Mac's (native/look.ts). A Mac's window
+ * has the room, and nothing in it stays small. The size chosen in Settings counts from there.
+ */
+export function setSystemZoom(scale: number) {
+  if (scale === system) return;
+  system = scale;
+  apply();
+}
+
 function apply() {
-  const next = supported ? Math.min(chosen, largestFitting(screenWidth())) : 100;
+  const size = sizeFor(screenWidth());
+  const { next } = size;
+  fitting = size.fitting;
   if (next !== applied) {
     applied = next;
     if (next === 100) document.documentElement.style.removeProperty("--zoom");
@@ -68,7 +90,7 @@ export function initZoom() {
     // follows the size again (holdLayout).
     const turned = held !== null && width !== held.width;
     if (turned) held = null;
-    if (turned || Math.min(chosen, largestFitting(width)) !== applied) apply();
+    if (turned || sizeFor(width).next !== applied) apply();
   };
   window.addEventListener("resize", resized);
   // The width is read from the visible part (screenWidth), which says so itself when it changes: a foldable changing
@@ -134,6 +156,9 @@ export function holdLayout(): () => void {
 /** The size chosen on this device and the size in use (smaller when the screen is too narrow for the chosen one). */
 export function useZoom(): { chosen: number; applied: number; supported: boolean } {
   const chosenNow = useSyncExternalStore(onZoom, () => chosen);
-  const appliedNow = useSyncExternalStore(onZoom, () => applied);
+  const appliedNow = useSyncExternalStore(onZoom, zoomStep);
   return { chosen: chosenNow, applied: appliedNow, supported };
 }
+
+/** Which of ZOOM_STEPS is in use, whatever the system adds. */
+export const zoomStep = (): number => fitting;

@@ -26,6 +26,8 @@ const INVITE_TTL = 60 * 60_000;
 const PEER_CODE_TTL = 2 * 60_000;
 /** Retries of a link or an introduction that failed (the machine was off, say): then hourly. */
 const BACKOFF = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
+/** How many notifications passed on to other hubs can still be taken back: the newest. */
+const MAX_PASSED_ON = 200;
 
 /** What the machines need from the app. */
 export interface MachinesDeps {
@@ -35,6 +37,8 @@ export interface MachinesDeps {
   self: () => { id: string; name: string; url: string | null };
   /** Sends a notification to this hub's own devices. */
   notify: (note: PushNote) => Promise<void>;
+  /** One of those no longer applies; `text` is what a device that still shows it says instead. */
+  dropNote: (tag: string, text?: string) => void;
   /** Whether agents here may reach other chats: links become two-way only then. */
   agentsOn: () => boolean;
   /** A one-time code that pairs with this hub. */
@@ -746,10 +750,6 @@ export class Machines {
     this.deps.kvSet("machines.relays", JSON.stringify(relays));
   }
 
-  /**
-   * A notification from a linked machine: shown on this hub's devices, its title saying where it came from ("Fix
-   * login · Linux box"), so the end of a long text being cut off on a lock screen never hides it.
-   */
   /** Whether this is a linked machine's notification key: asked before anything it sent is read. */
   async relayKey(token: string | null): Promise<boolean> {
     if (!token) return false;
@@ -757,26 +757,46 @@ export class Machines {
     return this.relays().some((r) => r.hash === hash);
   }
 
-  async relay(token: string | null, body: unknown): Promise<void> {
+  /**
+   * A notification from a linked machine: shown on this hub's devices, its title saying where it came from ("Fix
+   * login · Linux box"), so the end of a long text being cut off on a lock screen never hides it. Or that one it sent
+   * no longer applies (`withdraw`, its tag). The answer says this hub knows both.
+   */
+  async relay(token: string | null, body: unknown): Promise<{ ok: true; withdraws: true }> {
     const hash = token ? await sha256(token) : "";
     const relay = this.relays().find((r) => r.hash === hash);
     if (!token || !relay) throw new HttpError(401, "unauthorized");
     const b = (body ?? {}) as Record<string, unknown>;
     const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
+    const tag = (t: unknown) => `${relay.id}-${str(t, 60)}`;
+    if (typeof b.withdraw === "string") {
+      this.deps.dropNote(tag(b.withdraw), str(b.text, 200) || undefined);
+      return { ok: true, withdraws: true };
+    }
     // As the machine is called now (it may have been renamed since it was linked).
-    const name = this.links().find((l) => l.relayId === relay.id)?.name ?? relay.name;
-    const url = str(b.url, 200);
+    const link = this.links().find((l) => l.relayId === relay.id);
+    const name = link?.name ?? relay.name;
+    // A chat's link works from here too: the app finds which machine the chat is on (and Home is every machine's).
+    // Any other screen is that machine's own (its storage, memory, costs, This Mac…), and the app opened from here
+    // would show this machine's in its place, as if the note were about it: it opens Settings → Machines instead,
+    // where that machine is (Show switches to it), and the title says which one the note is about.
+    const sent = str(b.url, 200);
+    const url = !/^\.\/(#\/[\w/-]*)?$/.test(sent) ? "./" : /^\.\/(#\/(room\/[\w-]+)?)?$/.test(sent) ? sent : "./#/settings/machines";
+    const room = /^\.\/#\/room\/([\w-]+)$/.exec(url)?.[1];
+    // An app paired with that machine too gets this from it directly (`from`), and only there can it be answered.
     const note: PushNote = {
       title: `${str(b.title, 200) || "Crosstalk"} · ${name}`,
       body: str(b.body, 400),
-      // A chat's link works from here too: the app finds which machine the chat is on (and Home is every machine's).
-      // Any other screen is that machine's own (its storage, memory, costs, This Mac…), and the app opened from here
-      // would show this machine's in its place, as if the note were about it: it opens Settings → Machines instead,
-      // where that machine is (Show switches to it), and the title says which one the note is about.
-      url: !/^\.\/(#\/[\w/-]*)?$/.test(url) ? "./" : /^\.\/(#\/(room\/[\w-]+)?)?$/.test(url) ? url : "./#/settings/machines",
-      tag: `${relay.id}-${str(b.tag, 60)}`,
+      url,
+      tag: tag(b.tag),
+      ...(room ? { room } : {}),
+      ...(b.request === true ? { request: true as const } : {}),
+      ...(b.question === true ? { question: true as const } : {}),
+      ...(link ? { from: { url: link.url, name: link.name } } : {}),
     };
-    await this.deps.notify(note);
+    // Not waited for: an app has a while to confirm it, and that machine may want to take it back meanwhile.
+    void this.deps.notify(note).catch((e) => log.warn(`a notification from ${name} wasn't sent: ${e instanceof Error ? e.message : e}`));
+    return { ok: true, withdraws: true };
   }
 
   // ---- notifications to the hub that linked this one (the other machine's side) ----
@@ -803,25 +823,44 @@ export class Machines {
     this.deps.kvSet("machines.forwards", JSON.stringify(this.forwards().filter((f) => f.url !== url)));
   }
 
+  /** The hubs a notification went to, by its tag: whether each took it and can take it back again. */
+  private passedOn = new Map<string, { to: Forward; withdraws: Promise<boolean> }[]>();
+
   /**
    * Passes a notification on to the hubs that linked this one (never one that came from another hub). A hub that
    * refuses the key (it unlinked this one) gets no more.
    */
   forward(note: PushNote) {
-    for (const f of this.forwards()) {
-      void fetch(f.url, {
+    const sent = this.forwards().map((to) => ({ to, withdraws: this.pass(to, note) }));
+    if (!sent.length) return;
+    this.passedOn.delete(note.tag);
+    this.passedOn.set(note.tag, sent);
+    if (this.passedOn.size > MAX_PASSED_ON) this.passedOn.delete(this.passedOn.keys().next().value!);
+  }
+
+  /** One that was passed on no longer applies (answered here, say). A hub from before this takes it for another notification: it isn't told. */
+  withdraw(tag: string, text: string) {
+    const sent = this.passedOn.get(tag);
+    this.passedOn.delete(tag);
+    for (const { to, withdraws } of sent ?? []) void withdraws.then((can) => can && this.pass(to, { withdraw: tag, text }));
+  }
+
+  private async pass(f: Forward, body: PushNote | { withdraw: string; text: string }): Promise<boolean> {
+    try {
+      const r = await fetch(f.url, {
         method: "POST",
         headers: { authorization: `Bearer ${f.token}`, "content-type": "application/json" },
-        body: JSON.stringify(note),
+        body: JSON.stringify(body),
         signal: AbortSignal.timeout(20_000),
         redirect: "error",
-      })
-        .then((r) => {
-          if (r.status === 401) this.deps.kvSet("machines.forwards", JSON.stringify(this.forwards().filter((x) => x.url !== f.url || x.token !== f.token)));
-          else if (!r.ok) log.debug(`notification to ${f.name} failed: ${r.status}`);
-        })
-        .catch((e) => log.debug(`notification to ${f.name} failed: ${e instanceof Error ? e.message : e}`));
+      });
+      if (r.ok) return ((await r.json()) as { withdraws?: unknown } | null)?.withdraws === true;
+      if (r.status === 401) this.deps.kvSet("machines.forwards", JSON.stringify(this.forwards().filter((x) => x.url !== f.url || x.token !== f.token)));
+      else log.debug(`notification to ${f.name} failed: ${r.status}`);
+    } catch (e) {
+      log.debug(`notification to ${f.name} failed: ${e instanceof Error ? e.message : e}`);
     }
+    return false;
   }
 
   // ---- one-command setup on a Linux machine ----

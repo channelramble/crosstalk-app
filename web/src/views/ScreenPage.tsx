@@ -1,3 +1,4 @@
+import { candidate } from "../nativeHost";
 // Screen (sidebar → Screen): the machine's screen, live, with buttons that take the view to the window an agent is
 // using; and, once you take control, your taps and typing go to it as if you sat there. Before any of that works the
 // machine's own screen sharing has to be on and Crosstalk given its password: this page says how, and takes it.
@@ -5,6 +6,7 @@
 // The picture is drawn by noVNC (loaded only when this page opens) over a WebSocket the machine has already signed in
 // for, so this device never holds the screen's password (hub/src/screen/proxy.ts).
 
+import { ScreenBar } from "../ScreenBar";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Keyboard, Maximize2, Minimize2, Minus, MonitorSmartphone, Plus, RefreshCw, SlidersHorizontal } from "lucide-react";
 import type { ScreenStatus, ScreenWindow } from "@crosstalk/shared";
@@ -93,14 +95,14 @@ export function ScreenPage() {
 
   return (
     <>
-      <header className="topbar" data-tauri-drag-region>
+      <ScreenBar screen="screen" className="topbar">
         <SidebarButton />
         <div className="titles">
           <h1>Screen</h1>
           <div className="sub">{status?.ready ? `${machine}, live` : `What's on ${machine}'s screen`}</div>
         </div>
         <MachinePicker />
-      </header>
+      </ScreenBar>
       {loadError ? (
         <div className="page">
           <div className="page-inner">
@@ -321,7 +323,7 @@ function LiveScreen({ status, machine, busy, onAgents, onForget, onLost, onSave 
     void import("@novnc/novnc").then(({ default: RFB }) => {
       if (gone || !target.current) return;
       // The sign-in goes beside the connection's name; a machine before 0.11 takes it only in the address.
-      const inAddress = olderThan(useStore.getState().hub?.version, "0.11.0");
+      const inAddress = !candidate && olderThan(useStore.getState().hub?.version, "0.11.0");
       rfb = new RFB(target.current, screenSocketUrl(conn, location.origin, inAddress), inAddress ? undefined : { wsProtocols: socketAuth(conn.token) }) as Viewer;
       rfb.viewOnly = true;
       rfb.scaleViewport = true;

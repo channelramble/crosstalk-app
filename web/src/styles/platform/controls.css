@@ -1,0 +1,157 @@
+/* All five styles share the web app's real controls. Each platform supplies the metrics and colors. */
+:root[data-platform-look] {
+  --bg: var(--device-page, var(--p-page)) !important;
+  --surface: var(--device-panel, var(--p-panel)) !important;
+  --surface-2: var(--device-raised, var(--p-raised)) !important;
+  --surface-3: color-mix(in srgb, var(--surface-2), var(--text) 4%) !important;
+  --drawer: var(--surface) !important;
+  --text: var(--device-ink, var(--p-ink)) !important;
+  --text-2: var(--device-ink2, var(--p-sub)) !important;
+  --text-3: var(--text-2) !important;
+  --sep: color-mix(in srgb, var(--text) 16%, transparent) !important;
+  --sep-strong: var(--device-line, var(--p-line)) !important;
+  --accent: var(--device-accent, var(--p-accent)) !important;
+  --accent-2: color-mix(in srgb, var(--accent) 11%, var(--surface)) !important;
+  --accent-text: var(--device-onAccent, var(--p-on)) !important;
+  --red: var(--device-danger, var(--p-danger)) !important;
+  --orange: var(--p-warn) !important;
+  --green: var(--p-ok) !important;
+  --primary-bg: var(--accent) !important;
+  --primary-text: var(--accent-text) !important;
+  --primary-hover: color-mix(in srgb, var(--accent) 94%, var(--text)) !important;
+  --card-top: var(--surface) !important;
+  --card-bottom: var(--surface) !important;
+  --code-bg: var(--surface-2) !important;
+  --chip-model: var(--accent) !important;
+  --chip-effort: var(--text-2) !important;
+  --radius-lg: var(--p-card) !important;
+  --radius: var(--p-field) !important;
+  --r-ctl: var(--p-control) !important;
+  --r-pop: var(--p-popup) !important;
+  --human-bubble: var(--p-bubble, var(--accent)) !important;
+  --human-text: var(--p-bubble-ink, var(--accent-text)) !important;
+  --human-link: var(--human-text) !important;
+  --human-code-text: var(--human-text) !important;
+  --human-code-bg: color-mix(in srgb, var(--human-text) 10%, transparent) !important;
+  accent-color: var(--accent);
+  color-scheme: var(--p-scheme);
+
+  body { font-family: var(--p-font), sans-serif; font-size: calc(var(--p-type) * var(--native-scale, 1)); }
+  :is(input,button,textarea,select) { font-family: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  ::selection { color: var(--accent-text); background: var(--accent); }
+  .msg.agent .bubble { background: transparent; color: var(--text); border: 0; padding: 2px 0; box-shadow: none; }
+  .msg .body .head { color: var(--text-2); }
+  .msg.human .bubble { border-radius: var(--p-message); padding: var(--p-bubble-pad, 10px 14px); box-shadow: none; }
+  .msg .bubble { font-size: calc(var(--p-type) * var(--native-scale, 1)); line-height: 1.46; }
+  .msg .time, .msg .vendor, .msg .head :is(.name, .handle, strong), .msg .head > span { color: var(--text-2) !important; }
+  .msg .head .avatar { color: white !important; }
+  .msg.agent .md pre, .codeblock, .codeblock-head, .approval pre {
+    background: var(--code-bg); color: var(--text); border-color: var(--sep);
+  }
+  .codeblock { border-radius: var(--p-field); }
+  .codeblock-head { color: var(--text-2); }
+  /* Code in your own message: a panel cut out of the bubble, its words in the bubble's ink. White ink needs a darker one. */
+  .msg.human .bubble { --code-bg: var(--p-bubble-code, color-mix(in srgb, var(--bg) 30%, transparent)); }
+  .msg.human .bubble :is(.codeblock, .codeblock-head) { color: inherit; }
+  .msg.agent .md :is(a, .mention) { color: var(--accent); }
+  :is(.card, .approval, .list-group, .cs-fold, .choice-card, .cs-card) {
+    background: var(--surface); color: var(--text); border: var(--p-stroke) solid var(--sep);
+    border-radius: var(--p-card); box-shadow: var(--p-shadow, none);
+  }
+  .approval { padding: var(--p-pad); border-color: var(--sep-strong); }
+  .approval .a-actions { gap: 8px; margin-top: 12px; }
+  .approval .a-head { color: var(--text); }
+  .approval :is(.small, .help) { color: var(--text-2); }
+  :is(.btn, .theme-collections button) {
+    min-height: var(--p-height); border-radius: var(--p-control); padding: var(--p-btn-pad); font-size: var(--p-label);
+    border: var(--p-stroke) solid var(--p-border, var(--sep)); color: var(--text);
+    background: var(--p-button, var(--surface-2)); font-weight: var(--p-weight, 550);
+  }
+  :is(.btn.primary, .theme-collections button.on, .composer .send:not(:disabled, .stop)) {
+    color: var(--accent-text); background: var(--accent); border-color: transparent;
+  }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--accent); }
+  .btn.danger { color: var(--red); background: var(--surface); }
+  .btn.danger.solid { color: var(--surface); background: var(--red); }
+  :is(.seg, .settings-tabs-row) { background: var(--surface-2); border-radius: var(--p-field); }
+  :is(.seg, .settings-tabs-row) button { border-radius: var(--p-control); color: var(--text-2); }
+  :is(.seg, .settings-tabs-row) button.on { color: var(--text); background: var(--surface); }
+  :is(.input, select, input[type=search], .settings-search, .csb-search) {
+    color: var(--text); background-color: var(--surface); border: var(--p-stroke) solid var(--sep-strong);
+    border-radius: var(--p-field); min-height: var(--p-height);
+  }
+  :is(.settings-search, .csb-search) input[type=search] { border: 0; min-height: 0; background: transparent; outline: none; }
+  .dialog:focus-visible { outline: none; }
+  :is(.input, select, .settings-search, .csb-search, .composer):focus-within { border-color: var(--accent); }
+  :is(input, textarea)::placeholder { color: var(--text-2); opacity: 1; }
+  input:is([type=checkbox], [type=radio], [type=range]), progress { accent-color: var(--accent); }
+  input[type=range], progress { border-radius: 99px; }
+  .switch { width: var(--p-sw); height: var(--p-sh); }
+  .switch span { background: color-mix(in srgb, var(--text) 25%, var(--surface)); }
+  .switch span::before { background: var(--p-switch, var(--accent)); }
+  .switch span::after {
+    width: calc(var(--p-sh) - 4px); height: calc(var(--p-sh) - 4px);
+    left: auto; inset-inline-start: 2px; background: var(--p-thumb, white);
+  }
+  .switch input:checked + span::after { transform: translateX(calc(var(--p-sw) - var(--p-sh))); }
+  .switch:dir(rtl) input:checked + span::after { transform: translateX(calc(var(--p-sh) - var(--p-sw))); }
+  .list-row, .settings-page-row { min-height: var(--p-row); text-align: start; border-color: var(--sep); }
+  .settings-heading { color: var(--text-2); }
+  .overlay::before { background: rgb(0 0 0 / 30%); }
+  .dialog { background: var(--p-sheet, var(--surface)); color: var(--text); border-radius: var(--p-popup); border: var(--p-stroke) solid var(--sep); }
+  .dialog :is(.dialog-body,.dialog-head,.dialog-foot) { background: transparent; color: var(--text); }
+  :is(.ctl-pop, .csb-new-menu, .mention-pop, .machine-menu, .toast) {
+    color: var(--text); background: var(--surface); border-radius: var(--p-popup); border: var(--p-stroke) solid var(--sep);
+  }
+  .toast { padding: var(--p-pad); }
+  .pop-item { border-radius: var(--p-field); }
+  :is(.pop-item.on, .choice-card.on, .cs-card.on, button[aria-pressed=true].btn) { background: var(--accent-2); color: var(--text); border-color: var(--accent); }
+  :is(.pill, .badge, .cs-when, .ctl, .working-thought) { color: var(--text-2); }
+  :is(.pill, .badge) { background-color: var(--surface-2); border-radius: var(--p-control); }
+  :is(table,td,th) { border-color: var(--sep); }
+  th { background: var(--surface-2); color: var(--text); }
+  .composer-wrap { background: var(--bg); }
+  .composer { background: var(--surface); border: var(--p-stroke) solid var(--sep-strong); border-radius: var(--p-compose); }
+  .composer textarea { background: transparent; color: var(--text); }
+  .composer .send { border-radius: var(--p-control); }
+  :is(button, input, select, textarea):disabled { cursor: default; }
+  @media (hover:hover) {
+    :is(.btn, .list-row, .settings-page-row, .pop-item, .seg button, .icon-btn):hover:not(:disabled) {
+      box-shadow: inset 0 0 0 100vmax color-mix(in srgb, var(--text) 5%, transparent);
+    }
+  }
+  :is(button, .list-row):active:not(:disabled) { filter: brightness(.9); }
+  :is(.card, .list-group, .list-row, .settings-page-row, .cs-fold, .dialog, .approval) { overflow-wrap: anywhere; }
+  :is(.list-row,.settings-page-row,.cs-fold-head,.msg.human .bubble,.btn) { height: auto; }
+  :is(.list-row,.settings-page-row) svg:dir(rtl):last-child { transform: scaleX(-1); }
+}
+/* A pill is for one line. What can have several (a choice with its explanation, an answer, a long text) has the corners of a card or a
+   field: a pill would cut into its words. (The theme's corner setting, themes.css, rounds all of these like buttons.) */
+:root[data-platform-look]:not(#flat) {
+  :is(.choice-card, .q-option) { border-radius: var(--p-card); }
+  :is(.input, .select, .textarea) { border-radius: var(--p-field); }
+}
+:root[data-platform-look][data-native-contrast] {
+  --text-2: var(--text) !important; --text-3: var(--text) !important;
+  --sep: var(--text) !important; --sep-strong: var(--text) !important; --p-stroke: 1.5px;
+}
+@media (prefers-contrast: more) {
+  :root[data-platform-look] { --text-2: var(--text) !important; --sep: var(--text) !important; --sep-strong: var(--text) !important; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-platform-look] :is(.dialog, .topbar, .composer-wrap, .toast, .ctl-pop) { background-color: var(--surface); backdrop-filter: none; }
+}
+
+/* The narrow pane in a split desktop window still uses a centered dialog. */
+@media (min-width: 480px) {
+  :root:is([data-platform-look="macos"],[data-platform-look="windows"],[data-platform-look="gnome"],
+    [data-native-platform="macos"],[data-native-platform="windows"],[data-native-platform="linux"]) .app.mobile {
+    .overlay { place-items: center; padding: 18px; }
+    .overlay .dialog {
+      width: min(510px, 100%); max-height: min(calc(var(--app-height, 100vh) - 36px), 900px);
+      padding-bottom: 0; border-radius: var(--p-popup, 16px);
+    }
+    .overlay .dialog.wide { width: min(740px, 100%); }
+  }
+}

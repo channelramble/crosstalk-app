@@ -1,3 +1,4 @@
+import { native } from "../nativeHost";
 import { useEffect, useRef } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -26,6 +27,8 @@ const fontSize = () => (screenWidth() <= 760 ? 12 : 13) * zoomFactor();
  */
 export function Terminal({ ptyId, tall, onUrl, onCode, takeFocus = true }: { ptyId: string; tall?: boolean; onUrl?: (urls: string[]) => void; onCode?: (code: string) => void; takeFocus?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
+  const keyboard = useRef<XTerm | null>(null);
+  const extraKeys = tall && native && ["ios","android"].includes(native.host.platform);
   const sendPty = useStore((s) => s.sendPty);
   const resizePty = useStore((s) => s.resizePty);
   const connected = useStore((s) => s.status === "open");
@@ -151,6 +154,7 @@ export function Terminal({ ptyId, tall, onUrl, onCode, takeFocus = true }: { pty
       if (s.status !== prev.status) term.options.disableStdin = s.status !== "open";
       if (s.status === "open" && prev.status !== "open") read(true);
     });
+    keyboard.current = term;
     const sub = term.onData((d) => sendPty(ptyId, d));
     // Not for one watched in passing (an install beside a form): a phone would open its keyboard over what's being read.
     if (takeFocus) term.focus();
@@ -162,12 +166,17 @@ export function Terminal({ ptyId, tall, onUrl, onCode, takeFocus = true }: { pty
       sub.dispose();
       ro.disconnect();
       offZoom();
-      term.dispose();
+      keyboard.current = null;
+      // Off the page at once, but let go only after its own waiting timer and frame: xterm reads its renderer in them,
+      // and throws once that's gone (a terminal closed the moment it opened).
+      term.element?.remove();
+      setTimeout(() => requestAnimationFrame(() => term.dispose()));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ptyId]);
 
   return (
+    <>
     <div className={`term-box ${tall ? "tall" : ""}`}>
       {!connected && (
         <p className="term-offline" role="status">
@@ -176,5 +185,15 @@ export function Terminal({ ptyId, tall, onUrl, onCode, takeFocus = true }: { pty
       )}
       <div className="term-unzoom" ref={box} />
     </div>
+    {extraKeys && <div className="native-term-keys" role="group" aria-label="Terminal keys" dir="ltr">
+      {[
+        ["Esc","Escape","\x1b"], ["Tab","Tab","\t"], ["Ctrl C","Control C","\x03"],
+        ["←","Left arrow","\x1b[D"], ["↑","Up arrow","\x1b[A"], ["↓","Down arrow","\x1b[B"], ["→","Right arrow","\x1b[C"],
+      ].map(([text,label,code]) =>
+        <button type="button" className="btn" aria-label={label} key={label} disabled={!connected}
+          onPointerDown={event => event.preventDefault()}
+          onClick={() => { keyboard.current?.focus(); sendPty(ptyId,code); }}>{text}</button>)}
+    </div>}
+    </>
   );
 }

@@ -1,0 +1,14 @@
+[Desktop Entry]
+Name=Crosstalk
+Comment=Talk to agents on your paired machines
+Exec=/usr/bin/crosstalk-desktop %U
+Icon=app.crosstalk.Linux
+Type=Application
+Categories=Network;Chat;GTK;
+MimeType=x-scheme-handler/crosstalk;text/plain;image/png;image/jpeg;application/pdf;
+StartupNotify=true
+Actions=NewWindow;
+
+[Desktop Action NewWindow]
+Name=New Window
+Exec=/usr/bin/crosstalk-desktop --new-window

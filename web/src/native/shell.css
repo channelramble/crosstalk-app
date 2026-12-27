@@ -1,0 +1,83 @@
+html[data-native-draws~="bar"] .main .topbar,
+html[data-native-draws~="list"] .sidebar-btn,
+html[data-native-draws~="tabs"] .csb-tabs { display: none !important; }
+html[data-native-draws~="list"] .shell { grid-template-columns: minmax(0, 1fr) !important; }
+/* A sheet stays in one piece, title and buttons included, and ends below the app's own bar. */
+html[data-native-draws~="bar"]:is([data-native-platform="ios"], [data-native-platform="android"]):not(.fold-tabletop) .app.mobile .overlay {
+  padding-top: calc(8px + var(--safe-top));
+}
+html[data-native-draws~="bar"]:is([data-native-platform="ios"], [data-native-platform="android"]):not(.fold-tabletop) .app.mobile .overlay > .dialog {
+  max-height: min(calc(var(--app-height, 100vh) - var(--safe-top) - 32px), 900px);
+}
+html[data-native-still] *, html[data-native-still] *::before, html[data-native-still] *::after {
+  animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important;
+}
+html[data-native-platform] {
+  --safe-top: calc(var(--native-top, env(safe-area-inset-top, 0px)) / var(--zoom, 1));
+  --safe-bottom: calc(var(--native-bottom, env(safe-area-inset-bottom, 0px)) / var(--zoom, 1));
+  --safe-left: calc(var(--native-left, env(safe-area-inset-left, 0px)) / var(--zoom, 1));
+  --safe-right: calc(var(--native-right, env(safe-area-inset-right, 0px)) / var(--zoom, 1));
+  --field-text: max(calc(16px * var(--native-scale, 1)), calc(16px / var(--zoom, 1)));
+}
+html[data-native-platform] body { font-size: calc(14px * var(--native-scale, 1)); }
+
+/* The native toolbar overlays a full-height scroller. Keep the first line
+   clear at rest, then allow content to move under the material when scrolling. */
+html[data-native-draws~="bar"]:is([data-native-platform="ios"],[data-native-platform="android"]) .main > :is(.messages,.page,.scroll) {
+  padding-block-start: calc(12px + var(--safe-top));
+  scroll-padding-block-start: calc(12px + var(--safe-top));
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--safe-top));
+}
+html[data-native-draws~="bar"]:is([data-native-platform="ios"],[data-native-platform="android"]) .main > :is(.page,.scroll) {
+  padding-block-end: calc(24px + var(--safe-bottom));
+}
+/* A notice of the page's (an update, a Mac's question) sits under the app's bar. The screen keeps its own room for that
+   bar, so it moves down by the notice's height only. (Not with :has(): WebKit missed a notice that came later.) */
+html[data-native-draws~="bar"]:is([data-native-platform="ios"],[data-native-platform="android"]) .main > .conn-strip {
+  position: relative;
+  z-index: 2;
+  margin-block: var(--safe-top) calc(-1 * var(--safe-top));
+}
+.native-term-keys { display: flex; flex: none; gap: 4px; overflow-x: auto; }
+.native-term-keys .btn { min-width: 44px; min-height: 44px; padding-inline: 8px; flex: 1 0 auto; }
+html[data-native-platform] .term-box.tall:has(+ .native-term-keys) { min-height: 96px; height: auto; flex: 1; }
+
+/* Read message punctuation in the direction of the text, independently of the system UI. */
+html[data-native-platform] .msg .md p { unicode-bidi: plaintext; }
+html[data-native-platform] .msg :is(pre, code) {
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: left;
+}
+
+/* The page's own words are English: in an app laid out from right to left they keep their order ("2 lines", "@claude wants…"). */
+html[data-native-platform] :is(.codeblock-lang, .codeblock-lines, .approval .a-head > span) { direction: ltr; unicode-bidi: isolate; }
+html[data-native-platform][dir="rtl"] .approval .a-head > span { text-align: right; }
+
+/* WebKit exposes code metadata and approval summaries as separate VoiceOver targets. */
+html:is([data-native-platform="ios"], [data-native-platform="android"]) {
+  .codeblock-head { flex-wrap: wrap; padding-inline: 10px 4px; }
+  .codeblock-head > :is(.codeblock-lang, .codeblock-lines),
+  .approval > .small {
+    display: flex;
+    align-items: center;
+    min-block-size: 44px;
+    min-inline-size: 44px;
+    overflow-wrap: anywhere;
+    font-size: calc(13px * var(--native-scale, 1));
+  }
+  .codeblock-copy, .approval .a-actions .btn, .approval-review {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+    font-size: calc(14px * var(--native-scale, 1));
+    white-space: normal;
+  }
+  .approval .a-head {
+    font-size: calc(14px * var(--native-scale, 1));
+    overflow-wrap: anywhere;
+  }
+  .conn-strip { font-size: calc(12.5px * var(--native-scale, 1)); flex-wrap: wrap; }
+  .approval > .small { unicode-bidi: plaintext; }
+  .codeblock-head, .codeblock pre { direction: ltr; }
+  .codeblock pre { font-size: calc(13px * var(--native-scale, 1)); }
+}

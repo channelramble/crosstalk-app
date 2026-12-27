@@ -1,0 +1,33 @@
+{
+  "t": "menu",
+  "id": "m1",
+  "at": {
+    "x": 50,
+    "y": 40,
+    "w": 40,
+    "h": 40
+  },
+  "items": [
+    {
+      "act": "bookmarks",
+      "label": "Bookmarks",
+      "icon": {
+        "name": "bookmark"
+      }
+    },
+    {
+      "act": "share.chat",
+      "label": "Share",
+      "icon": {
+        "name": "share"
+      }
+    },
+    {
+      "act": "archive.garden",
+      "label": "Archive",
+      "icon": {
+        "name": "archive"
+      }
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "t": "look",
+  "mode": "platform",
+  "scheme": "light",
+  "colors": {
+    "page": "#FFFFFF",
+    "panel": "#F4F5F9",
+    "raised": "#FFFFFF",
+    "ink": "#202024",
+    "ink2": "#62636D",
+    "accent": "#1164D8",
+    "onAccent": "#FFFFFF",
+    "line": "#DBDCE2",
+    "danger": "#C63436"
+  }
+}

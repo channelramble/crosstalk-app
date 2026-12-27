@@ -122,6 +122,8 @@ test("Add for me stops taking taps while it is starting the agent's own command"
   await add.click();
   // Either off, or busy: what must not happen is a control that looks idle while it is working.
   await expect(add).toBeDisabled();
+  // Answered before the test ends: a request still waiting then goes on to the shared test hub, which runs it.
+  await expect(page.getByRole("dialog", { name: "Adding setup tools to Claude Code" })).toBeVisible();
 });
 
 // EXPECTED TO FAIL. Same two lines: nothing holds the second tap, so the hub spawns a second `claude mcp add` in its

@@ -1,0 +1,13 @@
+Package: crosstalk
+Version: @VERSION@
+Architecture: all
+Section: net
+Priority: optional
+Maintainer: Crosstalk <maintainer@crosstalk.invalid>
+Homepage: https://github.com/channelramble/crosstalk-app
+Depends: python3 (>= 3.10), python3-gi, python3-gi-cairo, python3-cryptography, gir1.2-gtk-4.0 (>= 4.12), gir1.2-adw-1 (>= 1.5), gir1.2-webkit-6.0, gir1.2-rsvg-2.0, gir1.2-soup-3.0, gir1.2-secret-1, librsvg2-common, adwaita-icon-theme, bubblewrap, ca-certificates
+Recommends: xdg-desktop-portal, gnome-keyring | keepassxc
+Suggests: xdg-desktop-portal-gnome | xdg-desktop-portal-kde
+Description: Native GNOME client for Crosstalk
+ Pair with your own Crosstalk hub, manage conversations in a native sidebar
+ and receive desktop notifications from your paired machines.

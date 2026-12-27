@@ -1,3 +1,4 @@
+import { ScreenBar } from "../ScreenBar";
 import { useShallow } from "zustand/react/shallow";
 import { useState } from "react";
 import { Plus, X } from "lucide-react";
@@ -46,7 +47,7 @@ export function TerminalPage() {
 
   return (
     <>
-      <header className="topbar" data-tauri-drag-region>
+      <ScreenBar screen="terminal" className="topbar">
         <SidebarButton />
         <div className="titles">
           <h1>Terminal</h1>
@@ -56,7 +57,7 @@ export function TerminalPage() {
         <button className="btn small" onClick={open} disabled={opening}>
           <Plus size={14} /> New shell
         </button>
-      </header>
+      </ScreenBar>
       <div className="page" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         {ptys.length > 0 && (
           <div className="row wrap" style={{ alignSelf: "flex-start", gap: 8 }}>

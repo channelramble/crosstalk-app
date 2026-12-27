@@ -106,8 +106,8 @@ The rest of this page is for people working on Crosstalk itself: how group chats
 
 ## Older apps (for the release notes)
 
-- The native apps bundle their own web build. One from before group chats opens a group chat (every former room, after
-  the hub folds them) in its one-agent chat screen: its controls change the lead only, it has no agents panel, and a
+- The first native apps, up to 0.16.0, bundled their own web build (today's load the page from the hub). One from before
+  group chats opens a group chat (every former room, after the hub folds them) in its one-agent chat screen: its controls change the lead only, it has no agents panel, and a
   draft naming another agent becomes an Ask others question instead of a message for that agent. Update the apps with
   the hub. The hub can't tell them apart: only `/api/ws` and history carry the app's protocol version (`?v=`), not
   `/api/state` or the other calls that return a room, so it can't hide `chat.group` from them.

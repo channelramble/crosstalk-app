@@ -2,10 +2,12 @@
 // sign-in, and hands it to the share sheet when the browser can share files, else saves it as a download.
 
 import { settingsPath, markdownFileName } from "@crosstalk/shared";
+import { native } from "./nativeHost";
 import { ApiError, currentConnection, type Connection } from "./api";
 
 /** "shared": the share sheet took it. "saved": the browser downloaded it. "cancelled": the share sheet was closed. */
-export type Exported = "shared" | "saved" | "cancelled";
+/** "app": the app around the page saves it, and says itself where to and when it's there. */
+export type Exported = "shared" | "saved" | "cancelled" | "app";
 
 /** What went wrong, from the hub's answer, in words that say what to do. */
 export function exportProblem(status: number, hubSaid: string): string {
@@ -48,6 +50,9 @@ function download(file: File) {
 
 /** The chat as a Markdown file: shared or saved. Throws an ApiError with a sentence that says what to do. */
 export async function exportMarkdown(room: { id: string; name: string }, c: Connection | null = currentConnection()): Promise<Exported> {
+  const name = markdownFileName(room.name);
+  const file = `/api/chats/${encodeURIComponent(room.id)}/export.md`;
+  if (native?.file("save", file, name, c?.baseUrl)) return "app";
   const ctl = new AbortController();
   // A long chat from a slow machine can take a while: a minute.
   const timer = setTimeout(() => ctl.abort(), 60_000);
@@ -62,7 +67,6 @@ export async function exportMarkdown(room: { id: string; name: string }, c: Conn
   } finally {
     clearTimeout(timer);
   }
-  const name = markdownFileName(room.name);
   const toShare = shareable(text, name);
   if (toShare) {
     try {

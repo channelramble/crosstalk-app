@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { native, useNativeList } from "./nativeHost";
+import { ScreenBar } from "./ScreenBar";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Loader2, X } from "lucide-react";
 import type { Room } from "@crosstalk/shared";
 import { api, type Connection } from "./api";
@@ -19,37 +21,57 @@ import { NewGroupDialog } from "./views/NewGroupDialog";
 import { SignInHost } from "./views/SignInHost";
 import { useSidebar } from "./sidebar";
 import { useShortcuts } from "./shortcuts";
+import { takeWaitingCount } from "./jobs";
 import { resumeSends } from "./send";
 import { showInSettings } from "./navigation";
 import { thisDevice, timeShort, useBookPosture, useIsMobile } from "./ui";
+import { beingLookedAt, onLookedAt } from "./visible";
 import { EntranceScope, FlipGroup, leave } from "./motion";
 
-export function App() {
+export function bootApp() {
+  return useStore.getState().boot().catch((e) => {
+    // A revoked sign-in is handled by its machine (it's forgotten, with a note); anything else is worth saying.
+    if (e?.status !== 401) useStore.getState().toast("error", e?.message ?? String(e));
+  });
+}
+
+/** Attachments the page before this one still held (read before any message box counts its own). */
+let lost = takeWaitingCount();
+
+export function App({ startup }: { startup?: Promise<void> }) {
   const conn = useStore((s) => s.conn);
   const [booting, setBooting] = useState(true);
 
   useEffect(() => {
-    useStore
-      .getState()
-      .boot()
-      .catch((e) => {
-        // A revoked sign-in is handled by its machine (it's forgotten, with a note); anything else is worth saying.
-        if (e?.status !== 401) useStore.getState().toast("error", e?.message ?? String(e));
-      })
-      .finally(() => setBooting(false));
+    void (startup ?? bootApp()).finally(() => setBooting(false));
     resumeSends();
-  }, []);
+    if (lost) useStore.getState().toast("warn", `This page had to load again, so ${lost === 1 ? "an attachment you hadn't sent is" : `${lost} attachments you hadn't sent are`} gone. Attach ${lost === 1 ? "it" : "them"} again.`);
+    lost = 0;
+  }, [startup]);
 
   if (booting && !conn) return null;
   return (
     <>
-      {conn ? <Shell /> : <Pairing />}
+      {conn ? <Shell booting={booting} /> : <Pairing />}
       <Toasts />
     </>
   );
 }
 
-function Shell() {
+// The Mac opens its own full sidebar. Avoid building and measuring the
+// home page twice while the first snapshot arrives. A slow hub must still
+// expose the welcome controls, even when WebKit suspends animation frames.
+function MacHome({ booting }: { booting: boolean }) {
+  const [expired, setExpired] = useState(false);
+  useEffect(() => {
+    if (!booting) return;
+    const limit = setTimeout(() => setExpired(true), 100);
+    return () => clearTimeout(limit);
+  }, [booting]);
+  return booting && !expired ? null : <HomeScreen />;
+}
+
+function Shell({ booting }: { booting: boolean }) {
   const view = useStore((s) => s.view);
   const active = useStore((s) => s.active);
   const roomId = useStore((s) => s.roomId);
@@ -79,7 +101,7 @@ function Shell() {
       case "screen":
         return <ScreenPage />;
       default:
-        return <HomeScreen />;
+        return native?.host.platform === "macos" && native.draws("list") ? <MacHome booting={booting} /> : <HomeScreen />;
     }
   })();
 
@@ -92,7 +114,8 @@ function Shell() {
   const setDrawer = useSidebar((s) => s.setDrawer);
   const creating = useSidebar((s) => s.creating);
   const setCreating = useSidebar((s) => s.setCreating);
-  const docked = book || (!mobile && !collapsed);
+  const byApp = useNativeList();
+  const docked = !byApp && (book || (!mobile && !collapsed));
   // ⌘K / Ctrl+K searches the chats and ⌥N / Alt+N starts one, wherever the list is.
   useShortcuts({ docked, mobile });
   // Each screen starts its own clock: what's drawn with it comes in still, what appears on it later can move in.
@@ -108,7 +131,7 @@ function Shell() {
   return (
     <div className={`app mobile single ${docked ? "docked" : ""}`}>
       <div className="shell">
-        {docked && <ChatSidebar />}
+        {(docked || byApp) && <ChatSidebar byApp={byApp} />}
         {/* Half-folded like a book the list is its half of the screen: nothing to drag. */}
         {docked && !book && <SidebarResizer />}
         <div className="main">
@@ -122,7 +145,7 @@ function Shell() {
           </EntranceScope>
         </div>
       </div>
-      {!docked && drawer && <Drawer onClose={() => setDrawer(false)} />}
+      {!byApp && !docked && drawer && <Drawer onClose={() => setDrawer(false)} />}
       {creating?.kind === "group" ? (
         <NewGroupDialog
           onClose={() => {
@@ -200,15 +223,7 @@ function Drawer({ onClose }: { onClose: () => void }) {
   );
 }
 
-function useVisible(): boolean {
-  const [visible, setVisible] = useState(() => document.visibilityState === "visible");
-  useEffect(() => {
-    const changed = () => setVisible(document.visibilityState === "visible");
-    document.addEventListener("visibilitychange", changed);
-    return () => document.removeEventListener("visibilitychange", changed);
-  }, []);
-  return visible;
-}
+const useLookedAt = () => useSyncExternalStore(onLookedAt, beingLookedAt);
 
 /**
  * The chat on screen is read, up to its last reply, while it's loaded and the app is visible. Its machine keeps that, and
@@ -217,7 +232,7 @@ function useVisible(): boolean {
 function useMarkRead(machine: string, room: Room | undefined) {
   const id = room?.id;
   const loaded = useStore((s) => !!id && !!s.roomData[id]?.loaded);
-  const visible = useVisible();
+  const visible = useLookedAt();
   const reply = room?.lastReplyAt ?? null;
   const unread = !!room && isUnread(room);
   // Only coalesce the same receipt. Another machine may have a copy of this chat, and another
@@ -229,6 +244,7 @@ function useMarkRead(machine: string, room: Room | undefined) {
     const store = hubStore(machine);
     if (!store || asking.current.has(key)) return;
     asking.current.add(key);
+    if (native?.host.can.includes("notes")) native.post({ t: "seen", machine, tag: "done-" + id });
     api<Room>("POST", `/api/rooms/${id}/read`, { at: reply }, store.getState().conn)
       .then((r) =>
         store.setState((s) => {
@@ -315,12 +331,12 @@ function ChatPending({ roomId }: { roomId: string }) {
   }
   return (
     <>
-      <header className="topbar" data-tauri-drag-region>
+      <ScreenBar screen="missing" className="topbar">
         <SidebarButton />
         <div className="titles">
           <h1>{title}</h1>
         </div>
-      </header>
+      </ScreenBar>
       <div className="messages chat-pending">
         <div className="empty" role="status">
           <div>{body ?? <Loader2 size={22} className="spin muted" aria-label="Opening chat…" />}</div>
@@ -360,7 +376,8 @@ const sentence = (text: string) => (/[.!?…]$/.test(text.trim()) ? text.trim() 
 /**
  * Under each screen's header: the machine on screen can't be reached (one steady line, naming it, with Try now once
  * it's been a while), it's catching up (only when that takes a while; why it can't, and Try now, once that has gone on
- * a while), or the app was updated. A drop that's back within BLIP_MS (hubStore.ts) says nothing.
+ * a while), or the app was updated. A drop that's back within BLIP_MS (hubStore.ts) says nothing. A native app says the
+ * first itself, over the page, with its own way to try again (native/PROTOCOL.md).
  */
 function ConnStrip() {
   const status = useStore((s) => s.status);
@@ -400,6 +417,7 @@ function ConnStrip() {
       {trying ? "Trying…" : "Try now"}
     </button>
   );
+  if (native && status !== "open") return null;
   if (down) {
     const long = now - downSince >= LONG_DOWN_MS;
     return (
@@ -483,6 +501,7 @@ function UpdateBanner() {
   const reload = () => {
     // Drafts are saved, but attachments only live in this page until they're sent.
     if (pending && !confirm(`Reloading removes ${pending} attachment${pending === 1 ? "" : "s"} you haven't sent yet. Reload anyway?`)) return;
+    takeWaitingCount(); // asked and agreed: nothing to say about them afterwards
     location.reload();
   };
   return (

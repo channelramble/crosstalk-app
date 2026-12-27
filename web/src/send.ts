@@ -8,7 +8,7 @@ import { checkAskList, postAsks } from "./askApi";
 import { askProblem, insertQuote, isOwnAgent, mayName, mentionedChoices, ownAgent, planFor, type SendPlan } from "./asks";
 import { keepOutgoing, outgoing, outgoingChats, readDraft, savedOutgoing, writeDraft, type Outgoing } from "./drafts";
 import { uuid } from "./folders";
-import { deskFor, dropEmptyDesk, waitingAttachments } from "./jobs";
+import { deskFor, dropEmptyDesk, keepWaitingCount } from "./jobs";
 import { SEND_FRESH_MS, sentHere } from "./sent";
 import { hubStore, pairedHub, useMachines, useStore, type Machine } from "./store";
 
@@ -137,6 +137,7 @@ async function carry(id: string, out: Outgoing, work: (note: Note) => Promise<vo
     out = { ...out, ...now };
     keepOutgoing(id, out);
     desk.sending = status;
+    keepWaitingCount();
     desk.box?.draw(true);
   };
   note("Sending…", {});
@@ -154,10 +155,8 @@ async function carry(id: string, out: Outgoing, work: (note: Note) => Promise<vo
   } finally {
     desk.sending = null;
     desk.box?.draw(true);
-    if (!desk.box) {
-      dropEmptyDesk(id);
-      useStore.setState({ pendingAttachments: waitingAttachments() });
-    }
+    if (!desk.box) dropEmptyDesk(id);
+    useStore.setState({ pendingAttachments: keepWaitingCount() });
   }
 }
 

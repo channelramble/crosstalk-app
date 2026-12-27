@@ -1,3 +1,4 @@
+import { ScreenBar } from "../ScreenBar";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { ChevronRight, Laptop, Plus, RefreshCw, Settings } from "lucide-react";
@@ -95,14 +96,14 @@ export function AgentScreen({ provider }: { provider: ChatProvider }) {
 
   return (
     <>
-      <header className="topbar tinted" style={{ ["--c" as string]: info.color }} data-tauri-drag-region>
+      <ScreenBar screen="agent" heading={info.name} className="topbar tinted" style={{ ["--c" as string]: info.color }}>
         <SidebarButton />
         <div className="titles" />
         <MachinePicker />
         <button className="icon-btn" onClick={() => setView("settings")} aria-label="Settings" title="Settings">
           <Settings size={20} />
         </button>
-      </header>
+      </ScreenBar>
       <div className="page">
         <div className="page-inner">
           <section className="agent-hero" style={{ ["--c" as string]: info.color }} aria-label={info.name}>

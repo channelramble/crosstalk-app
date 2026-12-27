@@ -1,3 +1,5 @@
+import { signOutQuestion } from "../nativeHost";
+import { ScreenBar } from "../ScreenBar";
 import { useEffect, useState } from "react";
 import { ComputersCard } from "./ComputersCard";
 import QRCode from "qrcode";
@@ -32,7 +34,7 @@ export function DevicesPage() {
   }, []);
 
   const revoke = async (d: Device) => {
-    if (!confirm(d.current ? "Sign this device out? You'll need a new pairing code to come back." : `Sign "${d.name}" out?`)) return;
+    if (!confirm(d.current ? signOutQuestion(useStore.getState().active) : `Sign "${d.name}" out?`)) return;
     try {
       await api("DELETE", `/api/devices/${d.id}`);
       if (d.current) disconnect();
@@ -50,7 +52,7 @@ export function DevicesPage() {
 
   return (
     <>
-      <header className="topbar" data-tauri-drag-region>
+      <ScreenBar screen="devices" className="topbar">
         {mobile && (
           <button className="icon-btn" onClick={() => setView("setup")} aria-label="Back">
             <ChevronLeft size={22} />
@@ -63,7 +65,7 @@ export function DevicesPage() {
         <button className="btn small primary" onClick={() => setPairing(true)}>
           <Plus size={14} /> Pair a device
         </button>
-      </header>
+      </ScreenBar>
       <div className="page">
         <div className="page-inner">
           {error && <div role="alert"><p>{error}</p><button className="btn" onClick={load}>Retry</button></div>}
@@ -314,6 +316,12 @@ export function PairDialog({ onClose }: { onClose: () => void }) {
             Install <a href="https://tailscale.com/download" target="_blank" rel="noreferrer">Tailscale</a> on this machine and on your phone, sign in to both with the same account, turn on HTTPS Certificates on its{" "}
             <a href="https://login.tailscale.com/admin/dns" target="_blank" rel="noreferrer">DNS page</a>, then run Crosstalk's install line here once more. It ends with a QR code for the phone.
           </p>
+          {/* The app for this very computer (Settings → This device → Get the app) opens that address too: it needs only the code. */}
+          <p className="small" style={{ marginBottom: 6 }}>For the Crosstalk app on this machine, enter this code in the app:</p>
+          <div style={{ textAlign: "center" }}>
+            <div className="code-big">{code.code}</div>
+            <p className="tiny muted">Works once · expires at {until(code.expiresAt)}</p>
+          </div>
         </div>
       ) : (
         <div style={{ textAlign: "center" }}>

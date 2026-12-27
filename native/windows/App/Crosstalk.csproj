@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>Crosstalk</RootNamespace>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <WindowsSdkPackageVersion>10.0.26100.87</WindowsSdkPackageVersion>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <Version>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/../../VERSION').Trim())</Version>
+    <ApplicationIcon>../../hub-tray/src-tauri/icons/icon.ico</ApplicationIcon>
+    <CrosstalkBuild Condition="'$(GITHUB_RUN_NUMBER)' != ''">$(GITHUB_RUN_NUMBER)</CrosstalkBuild>
+    <CrosstalkBuild Condition="'$(CrosstalkBuild)' == ''">1</CrosstalkBuild>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x64;ARM64</Platforms>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <SelfContained>true</SelfContained>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <!-- Without this, publishing leaves out Crosstalk.pri, which holds WinUI's own texts: the first one it looks up ends the app. -->
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <PublishTrimmed>false</PublishTrimmed>
+    <PublishReadyToRun>false</PublishReadyToRun>
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <!-- The normal app never compiles the fixture driver, even in Debug. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Fixture'">
+    <OutputType>Exe</OutputType>
+    <DisableWinExeOutputInference>true</DisableWinExeOutputInference>
+    <DefineConstants>$(DefineConstants);CROSSTALK_FIXTURE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'Fixture'">
+    <Compile Include="../Live/Fixture.cs" />
+    <Compile Include="../Audit/AxeReport.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="CrosstalkBuild" Value="$(CrosstalkBuild)" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.9457" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" />
+    <Content Include="../../hub-tray/src-tauri/icons/icon.ico" Link="icon.ico"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <EmbeddedResource Include="../../legacy.js" LogicalName="Crosstalk.legacy.js" />
+    <ProjectReference Include="../Core/Crosstalk.Core.csproj" />
+    <Content Condition="'$(Configuration)' == 'Fixture'" Include="../../protocol/fixtures/signed-out-by-home.json;../../protocol/fixtures/chrome.json;../../protocol/fixtures/list.json;../../protocol/demo.html"
+             Link="Demo/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

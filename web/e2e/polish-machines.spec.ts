@@ -208,14 +208,16 @@ test("the pairing dialog says when its code has run out", async ({ page }) => {
   await expect(dialog).toContainText(/expired|ran out|no longer works|make a new/i, { timeout: 8_000 });
 });
 
-test("a machine only this computer can open: the pairing dialog says what a phone needs, instead of a code that can't work", async ({ page }) => {
+test("a machine only this computer can open: the pairing dialog says what a phone needs, and has a code only for an app on that computer", async ({ page }) => {
   await page.route(home("/api/pairing-codes"), (route) => route.fulfill({ json: { code: "ABCD-EFGH", expiresAt: Date.now() + 60_000, url: null } }));
   await page.goto("/#/settings/devices");
   await page.getByRole("button", { name: "Pair a new device", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Pair a device", exact: true });
   await expect(dialog.getByRole("note")).toContainText("Another device can't reach this machine yet.");
+  // The Crosstalk app on that very machine can: it gets its code here too.
+  await expect(dialog.getByText("For the Crosstalk app on this machine, enter this code in the app:")).toBeVisible();
+  await expect(dialog.locator(".code-big")).toHaveText("ABCD-EFGH");
   await expect(dialog.getByRole("link", { name: "Tailscale", exact: true })).toHaveAttribute("href", "https://tailscale.com/download");
-  await expect(dialog.locator(".code-big")).toHaveCount(0);
   await expect(dialog.getByRole("img", { name: "Pairing QR code" })).toHaveCount(0);
   await noHorizontalOverflow(page);
 });

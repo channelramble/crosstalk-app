@@ -35,11 +35,11 @@ import "./styles/eras/windows.css";
 import "./styles/eras/shared.css";
 // Last: every duration, curve and moving rule, and the Reduce Motion policy over them all.
 import "./styles/motion.css";
-import { App } from "./App";
-import { initNative } from "./native";
+import { App, bootApp } from "./App";
+import { candidate, native } from "./nativeHost";
 import { trackSegments, trackVisualViewport } from "./viewport";
 import { initZoom } from "./zoom";
-import { initTheme } from "./themeDevice";
+import { initTheme, lookReady } from "./themeDevice";
 import { initNavPlace } from "./navPlace";
 import { loadMachines, machineKey } from "./machines";
 import { keepPushWorking } from "./push";
@@ -57,7 +57,7 @@ initTheme();
 initZoom();
 // Where this device keeps the screens' bar: at the top, or at the bottom (Settings → This device).
 initNavPlace();
-trackVisualViewport();
+if (!candidate || !candidate.can?.includes("resizes")) trackVisualViewport();
 trackSegments();
 // Exact springs where they run smoothly, and no smooth scrolling under Reduce Motion.
 initMotion();
@@ -66,18 +66,30 @@ watchSpend();
 // Icon-only buttons say what they are under a mouse.
 initTooltips();
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <ErrorScreen>
-      <App />
-    </ErrorScreen>
-  </StrictMode>,
-);
-
-void initNative();
+function render() {
+  // Once the native session is installed, open the socket in parallel with
+  // React mounting the shell. App observes that same startup, even in Strict Mode.
+  const startup = native ? bootApp() : undefined;
+  createRoot(document.getElementById("root")!).render(
+    <StrictMode>
+      <ErrorScreen>
+        <App startup={startup} />
+      </ErrorScreen>
+    </StrictMode>,
+  );
+}
+/** Draws the app in its theme from the first frame (at once, but for a system's own look). */
+function draw() {
+  const look = lookReady();
+  if (look) void look.then(render);
+  else render();
+}
+const host = candidate;
+if (host) void import("./native/bridge").then(({ start }) => start(host)).finally(draw);
+else draw();
 
 const secure = location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1";
-if ("serviceWorker" in navigator && secure && !location.hostname.endsWith("tauri.localhost")) {
+if (!candidate && "serviceWorker" in navigator && secure) {
   navigator.serviceWorker
     .register("./sw.js")
     .then(async (reg) => {

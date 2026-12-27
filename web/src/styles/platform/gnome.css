@@ -1,0 +1,61 @@
+@import "./controls.css";
+
+:root[data-platform-look="gnome"][data-scheme="light"] {
+  --p-scheme: light;
+  --p-page: #fafafa;
+  --p-panel: #ffffff;
+  --p-raised: #ececef;
+  --p-ink: #222226;
+  --p-sub: #49494f;
+  --p-line: #b0b0b7;
+  --p-accent: #135aab;
+  --p-on: #ffffff;
+  --p-danger: #a51d2d;
+  --p-warn: #7c4100;
+  --p-ok: #11632f;
+}
+:root[data-platform-look="gnome"][data-scheme="dark"] {
+  --p-scheme: dark;
+  --p-page: #222224;
+  --p-panel: #303033;
+  --p-raised: #39393d;
+  --p-ink: #f9f9fc;
+  --p-sub: #d1d1d8;
+  --p-line: #767681;
+  --p-accent: #8ec3ff;
+  --p-on: #071c31;
+  --p-danger: #ff949f;
+  --p-warn: #ffc579;
+  --p-ok: #8ae5a1;
+}
+:root[data-platform-look="gnome"] {
+  --p-font: "Adwaita Sans", Cantarell, system-ui;
+  --p-type: 15px;
+  --p-label: 14px;
+  --p-height: 34px;
+  --p-row: 50px;
+  --p-control: 10px;
+  --p-field: 10px;
+  --p-card: 14px;
+  --p-popup: 20px;
+  --p-compose: 13px;
+  --p-message: 16px;
+  --p-sw: 48px;
+  --p-sh: 26px;
+  --p-stroke: 1px;
+
+  --p-pad: 16px; --p-btn-pad: 5px 16px; --p-weight: 650;
+  --p-shadow: 0 1px 3px #0001; --p-bubble: var(--accent-2); --p-bubble-ink: var(--text);
+  .settings-heading { color: var(--text); text-transform: none; letter-spacing: 0; font-size: 15px; font-weight: 700; }
+  .list-group { overflow: hidden; }
+  .list-row { padding-block: 12px; border-color: var(--sep); }
+  .btn:not(.primary,.danger) { border: 0; }
+  .dialog .dialog-head { min-height: 48px; padding: 8px 12px; }
+  .dialog .dialog-head h3 { flex: 1; text-align: center; font-weight: 700; }
+  .dialog .dialog-foot .btn { border-radius: 50px; flex: 1; min-height: 44px; }
+  .composer { border-width: 1px; min-height: 44px; }
+  .composer:focus-within { box-shadow: 0 0 0 1px var(--accent); }
+  .composer textarea:focus-visible { outline: none; box-shadow: none; }
+  .composer .send { border-radius: 50%; }
+  .switch input:checked + span::after { background-color: var(--accent-text); }
+}

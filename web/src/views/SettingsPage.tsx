@@ -1,3 +1,4 @@
+import { ScreenBar } from "../ScreenBar";
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeft } from "lucide-react";
 import { EFFORT_LABELS, PERMISSION_MODES, PROVIDER_INFO, isServiceOnlyAgent, permissionInfo, type AgentDefaults, type HubSettings, type ModelCatalog, type Provider, type RoomDefaults } from "@crosstalk/shared";
@@ -64,7 +65,7 @@ export function SettingsPage() {
 
   return (
     <>
-      <header className="topbar" data-tauri-drag-region>
+      <ScreenBar screen="preferences" className="topbar">
         {mobile && (
           <button className="icon-btn" onClick={() => setView("setup")} aria-label="Back">
             <ChevronLeft size={22} />
@@ -80,7 +81,7 @@ export function SettingsPage() {
         <button className="btn small primary" onClick={save} disabled={!dirty || busy}>
           {busy ? "Saving…" : "Save"}
         </button>
-      </header>
+      </ScreenBar>
       <div className="page">
         <div className="page-inner">
           <UsagePauseSetting />

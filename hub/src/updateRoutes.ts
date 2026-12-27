@@ -15,6 +15,12 @@ function personOnly(device: Device) {
 
 export function updateRoutes(app: App): Route[] {
   return [
+    route("GET", "/api/native", async ({ device, url }) => {
+      personOnly(device);
+      const apps = await app.selfUpdate.apps(url.searchParams.get("refresh") === "1");
+      if (!apps) throw new HttpError(503, "No verified app list is available. Check the hub’s connection and try again.");
+      return apps;
+    }),
     route("GET", "/api/update", ({ device }) => (personOnly(device), app.selfUpdate.status())),
     // "Check now": asks GitHub. A machine that's offline isn't an error: the answer says it couldn't check.
     route("POST", "/api/update/check", async ({ device }) => {

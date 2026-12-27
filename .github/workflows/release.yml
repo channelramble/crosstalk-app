@@ -1,11 +1,6 @@
-# Builds the hub for every platform and publishes a GitHub Release when a version tag (v1.2.3) is pushed.
-# The release has what install.sh and install.ps1 download: the hub per platform, both platform installers, SHA256SUMS,
-# and SHA256SUMS.sig: the list of checksums signed with Crosstalk's release key, which the app's own Update button
-# insists on (hub/src/selfUpdate.ts RELEASE_KEYS has the public half).
-#
-# Building and publishing are separate jobs. The jobs that build run the repo's code and everything it depends on, and
-# may only read the repo. The jobs that publish run none of it: they take the finished files, sign the list, and are
-# the only ones that may write a release or see the signing key. Every action is named by its exact commit.
+# Platform builds and optional app assembly have read-only access. The
+# isolated Android signer and the release signer never check out source
+# code. Only publish can write, once, after all files have been collected.
 name: Release
 
 on:
@@ -20,15 +15,23 @@ jobs:
   build:
     # macOS: Apple silicon hubs must carry a signature, and codesign is only here. Everything else cross-compiles.
     runs-on: macos-latest
+    outputs:
+      mode: ${{ steps.native.outputs.mode }}
+      previous: ${{ steps.native.outputs.previous }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.2
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
+      - name: Compare native sources with the last published release
+        id: native
+        continue-on-error: true
+        run: bun native/scripts/release.ts plan >> "$GITHUB_OUTPUT"
       - name: Build the hub (web app embedded) for macOS and Linux
         run: bun hub/scripts/build.ts darwin-arm64 darwin-x64 linux-x64 linux-arm64
       - name: Collect the release files
@@ -40,7 +43,6 @@ jobs:
           cp deploy/install-macos.sh dist/install-macos.sh
           cp deploy/install.sh dist/install-linux.sh
           cp install.sh install.ps1 dist/
-          cd dist && shasum -a 256 * > SHA256SUMS && cat SHA256SUMS
       - name: What the release says, and the keys this version trusts
         run: |
           TAG="${GITHUB_REF_NAME}"
@@ -57,49 +59,11 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  publish:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: release
-      - name: Sign the list of checksums
-        env:
-          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
-        run: |
-          set -euo pipefail
-          [ -n "$RELEASE_SIGNING_KEY" ] || { echo "This repo has no RELEASE_SIGNING_KEY secret, so the release can't be signed and isn't published."; exit 1; }
-          umask 077
-          KEY="$RUNNER_TEMP/release-key.pem"
-          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$KEY"
-          trap 'rm -f "$KEY"' EXIT
-          # The key that signs must be one the version being released knows, or its own Update button would refuse the
-          # release after it.
-          PUB="$(openssl pkey -in "$KEY" -pubout -outform DER | base64 -w0)"
-          grep -qxF "$PUB" meta/release-keys || { echo "The signing key isn't one of this version's RELEASE_KEYS."; exit 1; }
-          openssl pkeyutl -sign -inkey "$KEY" -rawin -in dist/SHA256SUMS -out "$RUNNER_TEMP/sums.sig"
-          base64 -w0 "$RUNNER_TEMP/sums.sig" > dist/SHA256SUMS.sig
-          echo >> dist/SHA256SUMS.sig
-          # Read back the way the app reads it.
-          openssl pkey -in "$KEY" -pubout -out "$RUNNER_TEMP/pub.pem"
-          base64 -d dist/SHA256SUMS.sig > "$RUNNER_TEMP/check.sig"
-          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/pub.pem" -rawin -in dist/SHA256SUMS -sigfile "$RUNNER_TEMP/check.sig"
-      - name: Publish the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        # A release that exists already is left as it is: nothing here replaces a published file.
-        run: gh release create "${GITHUB_REF_NAME}" dist/* --title "Crosstalk ${GITHUB_REF_NAME#v}" --notes-file meta/notes.md --verify-tag
-
-  # Crosstalk Hub, the menu-bar app for Apple silicon Macs: the Mac installer adds it when this release has one.
-  # It's an extra: if it doesn't build, the release above still stands and installs go on without it.
   hub-app:
     needs: build
     runs-on: macos-latest
     continue-on-error: true
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -117,25 +81,307 @@ jobs:
           codesign -v --strict "$APP"
           mkdir "$GITHUB_WORKSPACE/app"
           ditto -c -k --keepParent "$APP" "$GITHUB_WORKSPACE/app/Crosstalk-Hub-macos-arm64.zip"
-          cd "$GITHUB_WORKSPACE/app" && shasum -a 256 Crosstalk-Hub-macos-arm64.zip > Crosstalk-Hub-macos-arm64.zip.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: hub-app
+          name: package-tray
           path: app
           if-no-files-found: error
           retention-days: 3
 
-  publish-hub-app:
-    needs: [publish, hub-app]
+  macos:
+    needs: build
+    if: needs.build.outputs.mode == 'build'
+    continue-on-error: true
+    timeout-minutes: 40
+    # The apps are made and tested with Xcode 27. macos-latest has 26.
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: bash native/scripts/install-xcodegen.sh
+      - run: python3 -B native/apple/Scripts/package.py macos dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: package-macos
+          path: dist
+          if-no-files-found: error
+          retention-days: 3
+
+  ios:
+    needs: build
+    if: needs.build.outputs.mode == 'build'
+    continue-on-error: true
+    timeout-minutes: 40
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: bash native/scripts/install-xcodegen.sh
+      - run: python3 -B native/apple/Scripts/package.py ios dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: package-ios
+          path: dist
+          if-no-files-found: error
+          retention-days: 3
+
+  windows:
+    needs: build
+    if: needs.build.outputs.mode == 'build'
+    continue-on-error: true
+    timeout-minutes: 40
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        run: New-Item -ItemType Directory -Path dist
+      - name: Package Windows x64
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          ./native/windows/package.ps1 -Architecture x64 -Output "$PWD/stage-x64"
+          ./native/windows/smoke.ps1 -Installer "$PWD/stage-x64/Crosstalk-windows-x64-setup.exe"
+          Move-Item -LiteralPath "stage-x64/Crosstalk-windows-x64-setup.exe" -Destination dist
+      - name: Package Windows arm64
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          ./native/windows/package.ps1 -Architecture arm64 -Output "$PWD/stage-arm64"
+          Move-Item -LiteralPath "stage-arm64/Crosstalk-windows-arm64-setup.exe" -Destination dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: package-windows
+          path: dist
+          if-no-files-found: error
+          retention-days: 3
+
+  linux:
+    needs: build
+    if: needs.build.outputs.mode == 'build'
+    continue-on-error: true
+    timeout-minutes: 40
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: mkdir dist
+      - name: Package Debian
+        continue-on-error: true
+        run: |
+          python3 native/linux/package.py deb stage-deb
+          sudo apt-get update
+          sudo apt-get install -y ./stage-deb/crosstalk_*_all.deb xvfb xauth xdotool dbus-x11 python3-pyatspi at-spi2-core gnome-keyring
+          bash native/linux/package-smoke.sh deb
+          mv stage-deb/crosstalk_*_all.deb dist/
+      - name: Package Flatpak
+        continue-on-error: true
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak xvfb xauth xdotool dbus-x11 python3-pyatspi at-spi2-core gnome-keyring
+          python3 native/linux/package.py flatpak stage-flatpak
+          bash native/linux/package-smoke.sh flatpak stage-flatpak/Crosstalk.flatpak
+          mv stage-flatpak/Crosstalk.flatpak dist/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: package-linux
+          path: dist
+          if-no-files-found: error
+          retention-days: 3
+
+  android:
+    needs: build
+    if: needs.build.outputs.mode == 'build'
+    continue-on-error: true
+    timeout-minutes: 40
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - working-directory: native/android
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease
+      - name: Start an independently signed copy of the release APK on a disposable emulator
+        env:
+          CT_ANDROID_RUNNER: ${{ runner.environment }}
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          sdkmanager 'emulator' 'system-images;android-35;google_apis;x86_64'
+          echo no | avdmanager create avd -n preview -k 'system-images;android-35;google_apis;x86_64' --device pixel_6
+          echo 'disk.dataPartition.size=2G' >> "$ANDROID_AVD_HOME/preview.avd/config.ini"
+          bash native/android/ci-emulator.sh release
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unsigned-android
+          path: native/android/build/outputs/apk/release/Crosstalk-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 3
+
+  # No checkout, build scripts or repository access. The only step with
+  # nonempty key variables is the fixed Android SDK signing command.
+  android-sign:
+    needs: android
+    runs-on: ubuntu-latest
+    permissions: {}
+    continue-on-error: true
+    timeout-minutes: 40
+    env:
+      ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        env:
+          ANDROID_KEYSTORE: ""
+          ANDROID_KEYSTORE_PASSWORD: ""
+        with:
+          name: unsigned-android
+      - name: Prepare Android SDK signing tool
+        env:
+          ANDROID_KEYSTORE: ""
+          ANDROID_KEYSTORE_PASSWORD: ""
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"'
+      - name: Sign and verify APK if a keystore is configured
+        id: sign
+        run: |
+          set -euo pipefail
+          if [ -z "$ANDROID_KEYSTORE" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            echo "::notice::No Android signing credentials. Omitting the APK."
+            exit 0
+          fi
+          umask 077
+          key="$(mktemp "$RUNNER_TEMP/android-key.XXXXXXXX")"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE" | base64 -d > "$key"
+          unset ANDROID_KEYSTORE
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$signer" sign --ks "$key" --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --out Crosstalk-android.apk Crosstalk-release-unsigned.apk
+          unset ANDROID_KEYSTORE_PASSWORD
+          "$signer" verify --verbose Crosstalk-android.apk
+          echo "signed=yes" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.sign.outputs.signed == 'yes'
+        env:
+          ANDROID_KEYSTORE: ""
+          ANDROID_KEYSTORE_PASSWORD: ""
+        with:
+          name: package-android
+          path: Crosstalk-android.apk
+          if-no-files-found: error
+          retention-days: 3
+
+  collect:
+    needs: [build, hub-app, macos, ios, windows, linux, android-sign]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 40
+    outputs:
+      complete: ${{ steps.done.outputs.complete }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile
+      - run: bun test hub/test/workflows.test.ts native/scripts/release.test.ts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: package-*
+          path: packages
+      - name: Assemble only completed packages or verify and reuse the last signed apps
+        env:
+          MODE: ${{ needs.build.outputs.mode }}
+          PREVIOUS: ${{ needs.build.outputs.previous }}
+        run: bun native/scripts/release.ts collect "$MODE" "$PREVIOUS"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: extras
+          path: extras
+          if-no-files-found: error
+          retention-days: 3
+      - id: done
+        run: echo "complete=yes" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: [build, collect]
+    if: ${{ !cancelled() && needs.build.result == 'success' && github.ref_type == 'tag' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: hub-app
-      - name: Add it to the release
+          name: release
+      - name: Download only the finished optional files
+        id: optional
+        if: needs.collect.outputs.complete == 'yes'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: extras
+          path: extras
+      - name: Add the available apps and their installation notes
+        if: steps.optional.outcome == 'success'
+        run: |
+          set -euo pipefail
+          for file in extras/*; do
+            case "${file#extras/}" in
+              Crosstalk-Hub-macos-arm64.zip|Crosstalk-Hub-macos-arm64.zip.sha256|apps.json|Crosstalk-macos.zip|Crosstalk-ios-unsigned.ipa|Crosstalk-windows-x64-setup.exe|Crosstalk-windows-arm64-setup.exe|Crosstalk-android.apk|Crosstalk.flatpak) ;;
+              *) [[ "$file" =~ ^extras/crosstalk_[0-9]+\.[0-9]+\.[0-9]+_all\.deb$ ]] || exit 1 ;;
+            esac
+            [ -f "$file" ] && [ ! -L "$file" ] && [ ! -e "dist/${file#extras/}" ] || exit 1
+            mv "$file" dist/
+          done
+          {
+            echo
+            echo 'Use the web app without a download, or choose the file for your device.'
+            if [ -f dist/Crosstalk-macos.zip ]; then echo '- Mac — Unzip and drag to Applications. After checking the download, use Privacy & Security → Open Anyway if macOS asks.'; fi
+            if [ -f dist/Crosstalk-ios-unsigned.ipa ]; then echo '- iPhone and iPad — Sign the unsigned IPA yourself on your Mac before installing.'; fi
+            if compgen -G 'dist/Crosstalk-windows-*-setup.exe' >/dev/null; then echo '- Windows — Choose x64 or ARM64. These installers are unsigned. SmartScreen may show More info → Run anyway. Verify the file first.'; fi
+            if [ -f dist/Crosstalk-android.apk ]; then echo '- Android — Android may ask you to allow Install unknown apps for the app opening this APK. You can turn it off again afterwards.'; fi
+            if [ -f dist/Crosstalk.flatpak ]; then echo '- Linux — Open the Flatpak bundle or install the Debian package with apt.'; fi
+          } >> meta/notes.md
+      - name: Sign the list of checksums
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [ ! -e dist/SHA256SUMS ] && [ ! -e dist/SHA256SUMS.sig ] || exit 1
+          (cd dist && sha256sum -- * > SHA256SUMS && sha256sum --check SHA256SUMS)
+          [ -n "$RELEASE_SIGNING_KEY" ] || { echo "This repo has no RELEASE_SIGNING_KEY secret, so the release can't be signed and isn't published."; exit 1; }
+          umask 077
+          KEY="$RUNNER_TEMP/release-key.pem"
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$KEY"
+          trap 'rm -f "$KEY"' EXIT
+          # The key that signs must be one the version being released knows, or its own Update button would refuse the
+          # release after it.
+          PUB="$(openssl pkey -in "$KEY" -pubout -outform DER | openssl base64 -A)"
+          grep -qxF "$PUB" meta/release-keys || { echo "The signing key isn't one of this version's RELEASE_KEYS."; exit 1; }
+          openssl pkeyutl -sign -inkey "$KEY" -rawin -in dist/SHA256SUMS -out "$RUNNER_TEMP/sums.sig"
+          openssl base64 -A -in "$RUNNER_TEMP/sums.sig" -out dist/SHA256SUMS.sig
+          echo >> dist/SHA256SUMS.sig
+          # Read back the way the app reads it.
+          openssl pkey -in "$KEY" -pubout -out "$RUNNER_TEMP/pub.pem"
+          openssl base64 -A -d -in dist/SHA256SUMS.sig -out "$RUNNER_TEMP/check.sig"
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/pub.pem" -rawin -in dist/SHA256SUMS -sigfile "$RUNNER_TEMP/check.sig"
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release upload "${GITHUB_REF_NAME}" Crosstalk-Hub-macos-arm64.zip Crosstalk-Hub-macos-arm64.zip.sha256
+        # A release that exists already is left as it is: nothing here replaces a published file.
+        run: gh release create "${GITHUB_REF_NAME}" dist/* --title "Crosstalk ${GITHUB_REF_NAME#v}" --notes-file meta/notes.md --verify-tag

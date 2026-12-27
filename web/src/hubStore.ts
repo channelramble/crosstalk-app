@@ -5,6 +5,7 @@ import { createStore, type StoreApi } from "zustand/vanilla";
 import { mergeTextDelta, type TextDelta } from "./stream";
 import { applyStepDelta, mergeStep, withFullDetail, type StepDelta } from "./steps";
 import { hubWasUpdated } from "./version";
+import { beingLookedAt } from "./visible";
 import type { AccountSpend, Ask, PromptTemplate, SignInNeed, SignInSession } from "@crosstalk/shared";
 import { mergeAsks } from "./asks";
 import { accountKey } from "./accounts";
@@ -724,7 +725,7 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
             if (status === "open") {
               // It let this device in: the next drop asks again at once.
               signInAskedAt = 0;
-              live?.send({ t: "presence", visible: document.visibilityState === "visible" });
+              live?.send({ t: "presence", visible: beingLookedAt() });
               // A new connection: anything sent while there was none is missing. A start waiting for this asks itself.
               if (opening) opening();
               else void get().refresh({ missed: true }).catch(() => {});

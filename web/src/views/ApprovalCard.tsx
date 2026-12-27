@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { native } from "../nativeHost";
+import { useLayoutEffect, useEffect, useRef, useState, type RefObject } from "react";
 import { Check, MessageCircleQuestion, ShieldAlert, ShieldCheck, ShieldX } from "lucide-react";
 import { PROVIDER_INFO, type AgentQuestion, type Approval, type ApprovalDecision, type Member } from "@crosstalk/shared";
 import { api } from "../api";
@@ -6,6 +7,7 @@ import { hubStore, useStore } from "../store";
 import { MemberAvatar, useInterval } from "../ui";
 import { Diff } from "./ActivityBlock";
 import { countdown, questionOutcome, startsWhenSeen } from "../answers";
+import { beingLookedAt, onLookedAt } from "../visible";
 
 const KIND_LABEL: Record<Approval["kind"], string> = {
   command: "wants to run a command",
@@ -45,14 +47,29 @@ function PermissionCard({ approval: a, member, showRoom, machine }: CardProps) {
     }
   };
   const pending = a.status === "pending";
+  useLayoutEffect(() => {
+    if (!native || !pending || busy || showRoom || machine !== undefined) return;
+    // A stale shortcut must never apply to the next outstanding approval.
+    let used = false;
+    function choose(decision: "approve" | "deny") {
+      const state = useStore.getState();
+      if (used || state.roomId !== a.roomId || state.approvals[a.id]?.status !== "pending") return;
+      used = true;
+      void decide(decision);
+    }
+    return native.chatCommands(a.roomId, [
+      {id: "approve." + a.id, label: "Approve", key: "mod+shift+y", run: () => choose("approve")},
+      {id: "deny." + a.id, label: "Deny", key: "mod+shift+j", run: () => choose("deny")},
+    ]);
+  }, [a.id, a.roomId, pending, busy, showRoom, machine]);
   return (
     <div className={`approval ${pending ? "" : "done"}`} data-approval={a.id}>
       <div className="a-head">
         {pending ? <ShieldAlert size={16} color="var(--orange)" /> : a.status === "approved" ? <ShieldCheck size={16} color="var(--green)" /> : <ShieldX size={16} color="var(--red)" />}
         {member && <MemberAvatar member={member} size="sm" />}
         <span style={{ flex: 1 }}>
-          @{member?.handle ?? "agent"} {KIND_LABEL[a.kind]}
-          {showRoom && room ? <span className="muted"> · {room.name}</span> : null}
+          <bdi>@{member?.handle ?? "agent"}</bdi> {KIND_LABEL[a.kind]}
+          {showRoom && room ? <span className="muted"> · <bdi>{room.name}</bdi></span> : null}
         </span>
         {!pending && (
           <span className={`pill ${a.status === "approved" ? "green" : a.status === "denied" ? "red" : ""}`}>
@@ -93,8 +110,8 @@ function Words({ text }: { text: string }) {
 const OTHER = "__other__";
 
 /**
- * Calls `fn` once, the first time the element is on screen in a page that's showing (a card scrolled out of view, or
- * the app in the background, isn't seen), while `active`.
+ * Calls `fn` once, the first time the element is on screen in an app that's being looked at (a card scrolled out of
+ * view, or the app in the background, isn't seen), while `active`.
  */
 function useFirstSeen(ref: RefObject<HTMLElement | null>, active: boolean, fn: () => void) {
   const saved = useRef(fn);
@@ -105,7 +122,7 @@ function useFirstSeen(ref: RefObject<HTMLElement | null>, active: boolean, fn: (
     let inView = typeof IntersectionObserver === "undefined";
     let done = false;
     const check = () => {
-      if (done || !inView || document.visibilityState !== "visible") return;
+      if (done || !inView || !beingLookedAt()) return;
       done = true;
       saved.current();
     };
@@ -120,11 +137,11 @@ function useFirstSeen(ref: RefObject<HTMLElement | null>, active: boolean, fn: (
           { threshold: [0, 0.25, 0.5] },
         );
     io?.observe(el);
-    document.addEventListener("visibilitychange", check);
+    const stop = onLookedAt(check);
     check();
     return () => {
       io?.disconnect();
-      document.removeEventListener("visibilitychange", check);
+      stop();
     };
   }, [active, ref]);
 }
@@ -192,8 +209,8 @@ function QuestionCard({ approval: a, member, showRoom, machine }: CardProps) {
         <MessageCircleQuestion size={16} color={pending ? "var(--accent)" : "var(--text-3)"} />
         {member && <MemberAvatar member={member} size="sm" />}
         <span style={{ flex: 1 }}>
-          @{member?.handle ?? "agent"} {KIND_LABEL.question}
-          {showRoom && room ? <span className="muted"> · {room.name}</span> : null}
+          <bdi>@{member?.handle ?? "agent"}</bdi> {KIND_LABEL.question}
+          {showRoom && room ? <span className="muted"> · <bdi>{room.name}</bdi></span> : null}
         </span>
         {!pending && (
           <span className={`pill ${a.status === "approved" ? "green" : ""}`}>

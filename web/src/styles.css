@@ -387,6 +387,8 @@ a {
   font-weight: 550;
   cursor: pointer;
   white-space: nowrap;
+  /* A link can be a button too (Download): not underlined as other links are. */
+  text-decoration: none;
   -webkit-user-select: none;
   user-select: none;
 }
@@ -2409,24 +2411,6 @@ a {
   }
 }
 
-/* ------------------------------------------------------------ native shells */
-
-/* macOS app: the title bar is transparent and the traffic lights sit over the sidebar. */
-.native-mac .sidebar {
-  padding-top: 30px;
-}
-.native-mac .brand {
-  padding-top: 6px;
-}
-.native-mac .app:not(.mobile) .topbar {
-  min-height: 52px;
-}
-.native .side-item,
-.native .btn,
-.native .tabbar button {
-  cursor: default;
-}
-
 /* Long paths and URLs must never widen the page on phones. */
 .page {
   overflow-x: hidden;
@@ -3876,6 +3860,11 @@ h1 .api-badge {
     opacity: 1;
     overflow: visible;
   }
+  /* With something to press under your message (Try again, Interrupt), their row has its place before the pointer comes:
+     opening it then moved the whole chat up, and the click landed on something else. */
+  .your-msg:has(> :is(.not-answered, .msg-quiet, .read-now)) > .msg-actions {
+    height: auto;
+  }
 }
 /* A press held a moment on one of these (a finger that rests, on a small screen) mustn't select its word and bring up
    the phone's Copy / Select all bar instead of the tap: they're buttons, not text. */
@@ -4399,6 +4388,16 @@ a.get-repo {
 }
 .field-details[open] > summary {
   margin-bottom: 8px;
+}
+/* "Get the app for Mac": the same, with its download inside. On the pairing page too, whose text is centred. */
+.get-app {
+  margin: 12px 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+/* An accent isn't always easy to read on a theme's card. Underlined, the link is clear enough. */
+.get-app p a {
+  color: inherit;
 }
 
 /* ---- Chat replies, Stop and the status line (QOL batch 1) ---- */

@@ -1,3 +1,4 @@
+import { GetApp } from "./GetApp";
 import { settingsPath } from "@crosstalk/shared";
 import { useEffect, useState } from "react";
 import { api, isNative, normalizeBaseUrl, pairDevice } from "../api";
@@ -143,6 +144,7 @@ export function Pairing() {
         <button className="btn primary large block" disabled={busy}>
           {busy ? "Pairing…" : "Pair this device"}
         </button>
+        <GetApp />
       </form>
     </div>
   );

@@ -1,3 +1,4 @@
+import { GetApp } from "./GetApp";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check } from "lucide-react";
 import { CHAT_PROVIDERS, PROVIDER_INFO, type ChatProvider } from "@crosstalk/shared";
@@ -104,6 +105,7 @@ export function WelcomeCard() {
         ))}
       </ol>
       <WelcomeAlso />
+      <GetApp />
     </section>
   );
 }

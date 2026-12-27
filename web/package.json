@@ -1,6 +1,6 @@
 {
   "name": "@crosstalk/web",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -14,9 +14,6 @@
   "dependencies": {
     "@crosstalk/shared": "workspace:*",
     "@novnc/novnc": "1.7.0",
-    "@tauri-apps/api": "^2",
-    "@tauri-apps/plugin-notification": "^2",
-    "@tauri-apps/plugin-opener": "^2",
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/xterm": "^5.5.0",
     "lucide-react": "^0.460.0",

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { DEFAULT_SETTINGS, deserialize, isPristine, luminance, devicePaint, serialize, TEXTURE_ATTR, textureAttr, THEME_KEY, toHex, type Paint, type PictureInfo, type ThemeSettings } from "./theme";
+import { platformLook, DEFAULT_SETTINGS, deserialize, isPristine, luminance, devicePaint, serialize, TEXTURE_ATTR, textureAttr, THEME_KEY, toHex, type Paint, type PictureInfo, type ThemeSettings } from "./theme";
 
 /**
  * The theme on this device (theme.ts works out what it paints): kept in localStorage with what it paints, so
@@ -46,9 +46,21 @@ function setMeta(name: string, content: string) {
   document.querySelector(`meta[name="${name}"]`)?.setAttribute("content", content);
 }
 
+/** The styles of the system look in use: a file of their own, fetched the first time a page wears one. Null: none needed. */
+let lookStyles: Promise<unknown> | null = null;
+/**
+ * Resolves when those styles are on the page, or null when the page has all it needs. The app is drawn after that, or its
+ * first frame would be in the theme's plain colours and change a moment later, at every start. A machine that's slow to
+ * send them holds nothing up: the plain colours read well too.
+ */
+export const lookReady = () => lookStyles && Promise.race([lookStyles, new Promise((go) => setTimeout(go, 1000))]);
+
 /** Puts a look on the page: what the last one set and this one doesn't is taken off, so nothing of it lingers. */
 function apply(paint: Paint | null) {
   const root = document.documentElement;
+  const platform = paint?.attrs["data-platform-look"] ?? (settings.texture === "flat" && platformLook(paint?.attrs["data-theme"] ?? ""));
+  if (platform && paint) paint.attrs["data-platform-look"] = platform;
+  lookStyles = platform && paint ? import(`./styles/platform/${platform}.css`).catch(() => {}) : null;
   for (const k of Object.keys(applied?.vars ?? {})) if (!paint || !(k in paint.vars)) root.style.removeProperty(k);
   for (const k of Object.keys(applied?.attrs ?? {})) if (!paint || !(k in paint.attrs)) root.removeAttribute(k);
   if (paint) {
@@ -356,3 +368,7 @@ export function terminalColors(): { background: string; foreground: string; curs
 
 /** Calls `fn` whenever the theme changes; returns how to stop. */
 export const onTheme = subscribe;
+
+// A live system palette is transient. Saving it would replace the user's own choice.
+export const currentTheme = () => settings;
+export const applyNativePaint = (paint: Paint) => apply(paint);

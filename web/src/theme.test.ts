@@ -30,6 +30,7 @@ import {
   paintFor,
   paintOf,
   parseColor,
+  platformPresets,
   PRESET_GROUPS,
   PRESETS,
   presetsFor,
@@ -84,6 +85,8 @@ function worst(spec: ThemeSpec, calm = false, texture: Texture = "flat") {
     green: least("--green", on(["--surface", "--surface-2"])),
     orange: least("--orange", on(["--surface", "--surface-2"])),
     red: least("--red", on(["--surface", "--surface-2"])),
+    // Code in your own message, on its trace of colour over the bubble.
+    ownCode: Math.min(...grounds.map((g) => contrast(hex(v["--human-code-text"]), over(css(v["--human-code-bg"]), over(css(v["--human-bubble"]), g))))),
     // Words on a filled button, and on the accent.
     primary: contrast(hex(v["--primary-text"]), hex(v["--primary-bg"])),
     onAccent: contrast(hex(v["--accent-text"]), hex(v["--accent"])),
@@ -99,7 +102,7 @@ function worst(spec: ThemeSpec, calm = false, texture: Texture = "flat") {
 function expectReadable(spec: ThemeSpec, name: string, calm = false, texture: Texture = "flat") {
   const w = worst(spec, calm, texture);
   const said = (k: string, n: number) => `${name}: ${k} ${n.toFixed(2)}`;
-  for (const k of ["text", "text2", "text3", "primary", "onAccent", "send"] as const) expect([said(k, w[k]), w[k] >= 4.5]).toEqual([said(k, w[k]), true]);
+  for (const k of ["text", "text2", "text3", "ownCode", "primary", "onAccent", "send"] as const) expect([said(k, w[k]), w[k] >= 4.5]).toEqual([said(k, w[k]), true]);
   for (const k of ["accent", "green", "orange", "red"] as const) expect([said(k, w[k]), w[k] >= (spec.backdrop ? 3 : 4.5)]).toEqual([said(k, w[k]), true]);
 }
 
@@ -768,4 +771,17 @@ describe("what's kept on the device", () => {
     expect(speck.hi).toBeLessThan(0.01);
     expect(pictureStats(new Uint8ClampedArray(0))).toEqual({ average: "#000000", lo: 0, hi: 0 });
   });
+});
+
+test("a platform's look has one page colour and one accent: its style file's, and its preset's (the browser's bar, the tile)", () => {
+  const files = { ios: "ios", android: "android", macos: "macos", windows: "windows", linux: "gnome" };
+  for (const [platform, preset] of Object.entries(platformPresets)) {
+    const styles = readFileSync(join(import.meta.dir, `styles/platform/${files[platform as keyof typeof files]}.css`), "utf8");
+    for (const scheme of ["light", "dark"]) {
+      const block = styles.split(`[data-scheme="${scheme}"] {`)[1].split("}")[0];
+      const [page, accent] = ["page", "accent"].map((name) => new RegExp(`--p-${name}: (#[0-9a-f]{6});`).exec(block)?.[1]);
+      const { bg, accent: own } = presetById(`${preset}-${scheme}`)!.spec!;
+      expect([preset, scheme, page, accent]).toEqual([preset, scheme, bg as string, own]);
+    }
+  }
 });

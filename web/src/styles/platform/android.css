@@ -1,0 +1,70 @@
+@import "./controls.css";
+
+:root[data-platform-look="android"][data-scheme="light"] {
+  --p-scheme: light;
+  --p-page: #f8f9ff;
+  --p-panel: #f0f3fc;
+  --p-raised: #e4eaf6;
+  --p-ink: #171c25;
+  --p-sub: #414955;
+  --p-line: #777f8d;
+  --p-accent: #224f8e;
+  --p-on: #ffffff;
+  --p-danger: #a32220;
+  --p-warn: #794202;
+  --p-ok: #13623b;
+}
+:root[data-platform-look="android"][data-scheme="dark"] {
+  --p-scheme: dark;
+  --p-page: #111318;
+  --p-panel: #1c2027;
+  --p-raised: #272d36;
+  --p-ink: #e6eaf3;
+  --p-sub: #bcc6d5;
+  --p-line: #828d9c;
+  --p-accent: #a6c8ff;
+  --p-on: #002f62;
+  --p-danger: #ffb4aa;
+  --p-warn: #ffd19a;
+  --p-ok: #8ddbae;
+}
+:root[data-platform-look="android"] {
+  --p-font: Roboto, system-ui;
+  --p-type: 16px;
+  --p-label: 14px;
+  --p-height: 44px;
+  --p-row: 56px;
+  --p-control: 90px;
+  --p-field: 16px;
+  --p-card: 28px;
+  --p-popup: 28px;
+  --p-compose: 27px;
+  --p-message: 22px;
+  --p-sw: 52px;
+  --p-sh: 32px;
+  --p-stroke: 1px;
+
+  --p-pad: 18px; --p-btn-pad: 10px 20px; --p-border: transparent;
+  --p-sheet: var(--surface); --p-button: var(--accent-2);
+  --p-bubble: var(--accent-2); --p-bubble-ink: var(--text);
+  .msg.human .bubble { border-end-end-radius: 6px; }
+  :is(.card,.approval,.cs-fold,.list-group) { border: 0; }
+  .switch span { background: var(--surface-2); box-shadow: inset 0 0 0 2px var(--sep-strong); }
+  .switch input:not(:checked) + span::after { background: var(--text-2); transform: scale(.61); }
+  .switch input:checked + span::after { background: var(--accent-text); }
+  .seg { padding: 0; border: 1px solid var(--sep-strong); border-radius: 32px; }
+  .seg button { min-height: 42px; }
+  .seg button.on { background: var(--accent-2); box-shadow: none; }
+  .settings-heading { color: var(--accent); font-size: 14px; text-transform: none; }
+  .composer { background: var(--surface-2); min-height: 52px; border-color: transparent; }
+  .chat-controls .ctl { color: var(--text-2); font-size: 14px; }
+  input[type=range] { min-height: 32px; }
+
+  .settings-view, .settings-panel, .settings-scroll, .overlay .dialog { background-color: var(--p-sheet); }
+  .overlay { align-items: end; padding: 0; }
+  .overlay .dialog { width: 100%; margin: 0 auto; border: 0; border-radius: var(--p-popup) var(--p-popup) 0 0; }
+  .dialog::before { content: ""; width: 36px; height: 5px; flex: none; border-radius: 8px; background: var(--sep-strong); margin: 8px auto; }
+  .dialog-body { padding-bottom: max(18px, var(--safe-bottom)); }
+  .btn { min-width: 44px; }
+  .msg .time { font-size: 12px; }
+}

@@ -1,0 +1,12 @@
+{
+  "t": "session",
+  "machines": [
+    {
+      "key": "",
+      "name": "Workspace",
+      "url": "https://hub.invalid",
+      "token": "example-only",
+      "home": true
+    }
+  ]
+}

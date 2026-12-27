@@ -1,3 +1,4 @@
+import { native } from "../nativeHost";
 // A chat's name in its bar, which is also where it's changed: a tap (or a click) turns it into a box with the name
 // selected, Enter or leaving the box saves it, Escape puts it back. The same rename as Chat settings → This chat → Name
 // (chatName.ts says what counts as a change), without opening anything.
@@ -25,10 +26,10 @@ export function ChatTitle({ room, badge }: { room: Room; badge?: ReactNode }) {
   }, [editing]);
   // The chat has the new name (or another device gave it one): nothing of ours to show any more.
   useEffect(() => setSent(null), [room.name]);
-  const close = (save: boolean, refocus = false) => {
-    if (atOpen === null) return;
+  const close = (save: boolean, refocus = false, start = atOpen, value = typed) => {
+    if (start === null) return;
     // Against the name it's about to have: renamed back before the machine has said so, the old name is a change again.
-    const said = nameEdit(typed, atOpen, sent ?? room.name);
+    const said = nameEdit(value, start, sent ?? room.name);
     setAtOpen(null);
     // Back on the name, for a keyboard: the box it was in is gone.
     if (refocus) requestAnimationFrame(() => button.current?.focus());
@@ -52,6 +53,11 @@ export function ChatTitle({ room, badge }: { room: Room; badge?: ReactNode }) {
         disabled={editing}
         aria-hidden={editing || undefined}
         onClick={() => {
+          if (native?.draws("alerts")) {
+            const start = sent ?? room.name;
+            native.rename(start, value => { if (button.current?.isConnected) close(true, false, start, value); });
+            return;
+          }
           setTyped(sent ?? room.name);
           setAtOpen(sent ?? room.name);
         }}

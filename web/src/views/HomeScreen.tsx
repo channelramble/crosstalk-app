@@ -1,3 +1,4 @@
+import { ScreenBar } from "../ScreenBar";
 import { useMemo, useState } from "react";
 import { ChevronRight, Settings, Users } from "lucide-react";
 import { CHAT_PROVIDERS, PROVIDER_INFO, type ChatProvider, type UsageWindow } from "@crosstalk/shared";
@@ -55,7 +56,7 @@ export function HomeScreen() {
   useInterval(() => tick((n) => n + 1), 60_000);
   return (
     <>
-      <header className="topbar" data-tauri-drag-region>
+      <ScreenBar screen="home" className="topbar">
         <SidebarButton />
         <Logo />
         <div className="titles">
@@ -65,7 +66,7 @@ export function HomeScreen() {
         <button className="icon-btn" onClick={() => setView("settings")} aria-label="Settings" title="Settings">
           <Settings size={20} />
         </button>
-      </header>
+      </ScreenBar>
       <div className="page">
         <div className="page-inner">
           <UpdateReady />

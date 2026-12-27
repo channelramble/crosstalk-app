@@ -189,9 +189,8 @@ inside (`tauri build --bundles app`), signs it ad hoc and checks it with `codesi
 (`~/.cargo/bin`), bun and Xcode's command line tools.
 
 `../node_modules/.bin/tauri build --bundles app` in `native/hub-tray` alone builds an app without a hub inside: it works,
-but can't install one. Only the `.app` is built here: Tauri's `.dmg` step scripts Finder, which fails on a headless Mac
-(`native/scripts/package-macos.sh` shows how to make one with `hdiutil`). Xcode 27's `strip` breaks proc-macros, so the
-workspace's `Cargo.toml` keeps build-time tools unstripped, as the client app does.
+but can't install one. Only the `.app` is built here: Tauri's `.dmg` step scripts Finder, which fails on a headless Mac. Xcode 27's `strip` breaks proc-macros, so the
+workspace's `Cargo.toml` keeps build-time tools unstripped.
 
 For a release, sign it with the Apple Development identity instead of ad hoc:
 `codesign --force --deep --options runtime --sign "Apple Development: …" "Crosstalk Hub.app"`, then check it with

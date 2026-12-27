@@ -26,7 +26,7 @@
 | `shared/` | Protocol types shared by the hub and the app |
 | `hub/` | Server, turn engine, agent drivers, terminals, Web Push, installers' embedded copies |
 | `web/` | The React app (also served by the hub) |
-| `native/` | Tauri shells for macOS, Windows, Linux, iOS and Android; `native/hub-tray` is the hub's menu-bar/tray app |
+| `native/` | Native clients for macOS, Windows, Linux, iOS and Android. `native/hub-tray` is the hub's menu-bar/tray app |
 | `deploy/` | Platform installers (`install-macos.sh`, `install.sh` for Linux) |
 | `editor/` | The optional image editor's phone page (a ComfyUI custom node) |
 
@@ -66,18 +66,7 @@ Release that `install.sh` and `install.ps1` download from (with `SHA256SUMS`).
 
 ## Native apps
 
-```bash
-cd native
-./scripts/package-macos.sh                                  # macOS .app + .dmg
-./node_modules/.bin/tauri ios build                         # iOS (simulator: --target aarch64-sim --debug)
-./node_modules/.bin/tauri android build --apk               # Android (needs ANDROID_HOME, NDK_HOME, JDK 21)
-./node_modules/.bin/tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc   # Windows, from macOS
-```
-
-- Build the Linux desktop app on Linux (needs `libwebkit2gtk-4.1-dev`).
-- Use the workspace CLI (`./node_modules/.bin/tauri`); `bunx tauri` resolves to an unrelated package.
-- macOS builds are ad-hoc signed; Windows builds are unsigned. Background push for the native iOS/Android apps isn't
-  implemented: use the installed web app for notifications.
+[How the native apps work](NATIVE.md) says how to build, test and package them, [Crosstalk as an app](APPS.md) how people get and use them.
 
 The hub menu-bar/tray app: `native/hub-tray/scripts/build-macos.sh` (see [HUB-APP.md](HUB-APP.md)).
 

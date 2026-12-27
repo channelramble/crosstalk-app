@@ -518,3 +518,8 @@
   .hide-whom { display: none; }
 }
 .limit-wait .try-again { color: var(--text); font-weight: 600; }
+
+/* On a translucent sheet the extra highlight behind a small note can wash out its text. */
+:root[data-texture="aqua"][data-backdrop] .cs-sheet .cs-when {
+  color: var(--text);
+}

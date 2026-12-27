@@ -1,11 +1,12 @@
 {
   "name": "@crosstalk/shared",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "private": true,
   "type": "module",
   "main": "src/protocol.ts",
   "types": "src/protocol.ts",
   "exports": {
-    ".": "./src/protocol.ts"
+    ".": "./src/protocol.ts",
+    "./native": "./src/native.ts"
   }
 }

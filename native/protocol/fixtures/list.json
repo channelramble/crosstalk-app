@@ -1,0 +1,615 @@
+{
+  "t": "list",
+  "rev": 1,
+  "search": {
+    "act": "search",
+    "label": "Search chats",
+    "value": ""
+  },
+  "new": [
+    {
+      "act": "create",
+      "label": "New chat",
+      "icon": {
+        "name": "plus"
+      },
+      "key": "mod+n",
+      "role": "main"
+    }
+  ],
+  "machines": [
+    {
+      "act": "machine",
+      "label": "Workspace",
+      "icon": {
+        "name": "computer"
+      },
+      "on": true
+    }
+  ],
+  "sections": [
+    {
+      "id": "pins",
+      "title": "Pinned",
+      "act": "fold.pins",
+      "folded": false,
+      "rows": [
+        {
+          "id": "garden",
+          "title": "Garden planner",
+          "line": "Added a planting calendar and a frost warning.",
+          "time": "Now",
+          "mark": {
+            "name": "codex",
+            "label": "Codex",
+            "color": "#14876B"
+          },
+          "state": "idle",
+          "stateWords": "Ready",
+          "unread": false,
+          "count": 0,
+          "pinned": true,
+          "selected": true,
+          "act": "open.garden",
+          "menu": [
+            {
+              "act": "pin.garden",
+              "label": "Unpin",
+              "icon": {
+                "name": "pin"
+              }
+            },
+            {
+              "act": "rename.garden",
+              "label": "Rename",
+              "icon": {
+                "name": "edit"
+              }
+            },
+            {
+              "act": "archive.garden",
+              "label": "Archive",
+              "icon": {
+                "name": "archive"
+              }
+            }
+          ],
+          "swipe": {
+            "start": [
+              {
+                "act": "pin.garden",
+                "label": "Unpin",
+                "icon": {
+                  "name": "pin"
+                }
+              }
+            ],
+            "end": [
+              {
+                "act": "archive.garden",
+                "label": "Archive",
+                "icon": {
+                  "name": "archive"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "chat1",
+          "title": "Field recordings",
+          "line": "Cleaning up the wind noise…",
+          "time": "9:42 AM",
+          "mark": {
+            "name": "claude",
+            "label": "Claude Code",
+            "color": "#CD643D"
+          },
+          "state": "working",
+          "stateWords": "Working",
+          "unread": false,
+          "count": 0,
+          "pinned": true,
+          "selected": false,
+          "act": "open.chat1",
+          "menu": [
+            {
+              "act": "pin.chat1",
+              "label": "Unpin",
+              "icon": {
+                "name": "pin"
+              }
+            },
+            {
+              "act": "rename.chat1",
+              "label": "Rename",
+              "icon": {
+                "name": "edit"
+              }
+            },
+            {
+              "act": "archive.chat1",
+              "label": "Archive",
+              "icon": {
+                "name": "archive"
+              }
+            }
+          ],
+          "swipe": {
+            "start": [
+              {
+                "act": "pin.chat1",
+                "label": "Unpin",
+                "icon": {
+                  "name": "pin"
+                }
+              }
+            ],
+            "end": [
+              {
+                "act": "archive.chat1",
+                "label": "Archive",
+                "icon": {
+                  "name": "archive"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "recent",
+      "title": "Recent",
+      "act": "fold.recent",
+      "folded": false,
+      "rows": [
+        {
+          "id": "chat2",
+          "title": "Trail maps",
+          "line": "Ready to export the offline map.",
+          "time": "9:31 AM",
+          "mark": {
+            "name": "group",
+            "label": "Group chat",
+            "color": "#7358BC"
+          },
+          "state": "waiting",
+          "stateWords": "Needs approval",
+          "unread": true,
+          "count": 2,
+          "pinned": false,
+          "selected": false,
+          "act": "open.chat2",
+          "menu": [
+            {
+              "act": "pin.chat2",
+              "label": "Pin",
+              "icon": {
+                "name": "pin"
+              }
+            },
+            {
+              "act": "rename.chat2",
+              "label": "Rename",
+              "icon": {
+                "name": "edit"
+              }
+            },
+            {
+              "act": "archive.chat2",
+              "label": "Archive",
+              "icon": {
+                "name": "archive"
+              }
+            }
+          ],
+          "swipe": {
+            "start": [
+              {
+                "act": "pin.chat2",
+                "label": "Pin",
+                "icon": {
+                  "name": "pin"
+                }
+              }
+            ],
+            "end": [
+              {
+                "act": "archive.chat2",
+                "label": "Archive",
+                "icon": {
+                  "name": "archive"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "chat3",
+          "title": "Studio lighting",
+          "line": "Three setups for a small room.",
+          "time": "9:08 AM",
+          "mark": {
+            "name": "builtin",
+            "label": "Crosstalk",
+            "color": "#306EC9"
+          },
+          "state": "idle",
+          "stateWords": "Ready",
+          "unread": true,
+          "count": 1,
+          "pinned": false,
+          "selected": false,
+          "act": "open.chat3",
+          "menu": [
+            {
+              "act": "pin.chat3",
+              "label": "Pin",
+              "icon": {
+                "name": "pin"
+              }
+            },
+            {
+              "act": "rename.chat3",
+              "label": "Rename",
+              "icon": {
+                "name": "edit"
+              }
+            },
+            {
+              "act": "archive.chat3",
+              "label": "Archive",
+              "icon": {
+                "name": "archive"
+              }
+            }
+          ],
+          "swipe": {
+            "start": [
+              {
+                "act": "pin.chat3",
+                "label": "Pin",
+                "icon": {
+                  "name": "pin"
+                }
+              }
+            ],
+            "end": [
+              {
+                "act": "archive.chat3",
+                "label": "Archive",
+                "icon": {
+                  "name": "archive"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "chat4",
+          "title": "Recipe index",
+          "line": "The ingredient filters are working.",
+          "time": "8:55 AM",
+          "mark": {
+            "name": "codex",
+            "label": "Codex",
+            "color": "#14876B"
+          },
+          "state": "idle",
+          "stateWords": "Ready",
+          "unread": false,
+          "count": 0,
+          "pinned": false,
+          "selected": false,
+          "act": "open.chat4",
+          "menu": [
+            {
+              "act": "pin.chat4",
+              "label": "Pin",
+              "icon": {
+                "name": "pin"
+              }
+            },
+            {
+              "act": "rename.chat4",
+              "label": "Rename",
+              "icon": {
+                "name": "edit"
+              }
+            },
+            {
+              "act": "archive.chat4",
+              "label": "Archive",
+              "icon": {
+                "name": "archive"
+              }
+            }
+          ],
+          "swipe": {
+            "start": [
+              {
+                "act": "pin.chat4",
+                "label": "Pin",
+                "icon": {
+                  "name": "pin"
+                }
+              }
+            ],
+            "end": [
+              {
+                "act": "archive.chat4",
+                "label": "Archive",
+                "icon": {
+                  "name": "archive"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "chat5",
+          "title": "Transit dashboard",
+          "line": "Waiting to start",
+          "time": "Yesterday",
+          "mark": {
+            "name": "claude",
+            "label": "Claude Code",
+            "color": "#CD643D"
+          },
+          "state": "queued",
+          "stateWords": "Queued",
+          "unread": false,
+          "count": 0,
+          "pinned": false,
+          "selected": false,
+          "act": "open.chat5",
+          "menu": [
+            {
+              "act": "pin.chat5",
+              "label": "Pin",
+              "icon": {
+                "name": "pin"
+              }
+            },
+            {
+              "act": "rename.chat5",
+              "label": "Rename",
+              "icon": {
+                "name": "edit"
+              }
+            },
+            {
+              "act": "archive.chat5",
+              "label": "Archive",
+              "icon": {
+                "name": "archive"
+              }
+            }
+          ],
+          "swipe": {
+            "start": [
+              {
+                "act": "pin.chat5",
+                "label": "Pin",
+                "icon": {
+                  "name": "pin"
+                }
+              }
+            ],
+            "end": [
+              {
+                "act": "archive.chat5",
+                "label": "Archive",
+                "icon": {
+                  "name": "archive"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "chat6",
+          "title": "Reading list",
+          "line": "Grouped the essays by topic.",
+          "time": "Yesterday",
+          "mark": {
+            "name": "builtin",
+            "label": "Crosstalk",
+            "color": "#306EC9"
+          },
+          "state": "idle",
+          "stateWords": "Ready",
+          "unread": false,
+          "count": 0,
+          "pinned": false,
+          "selected": false,
+          "act": "open.chat6",
+          "menu": [
+            {
+              "act": "pin.chat6",
+              "label": "Pin",
+              "icon": {
+                "name": "pin"
+              }
+            },
+            {
+              "act": "rename.chat6",
+              "label": "Rename",
+              "icon": {
+                "name": "edit"
+              }
+            },
+            {
+              "act": "archive.chat6",
+              "label": "Archive",
+              "icon": {
+                "name": "archive"
+              }
+            }
+          ],
+          "swipe": {
+            "start": [
+              {
+                "act": "pin.chat6",
+                "label": "Pin",
+                "icon": {
+                  "name": "pin"
+                }
+              }
+            ],
+            "end": [
+              {
+                "act": "archive.chat6",
+                "label": "Archive",
+                "icon": {
+                  "name": "archive"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "chat7",
+          "title": "Photo journal",
+          "line": "Sync paused. Check the connection.",
+          "time": "Mon",
+          "mark": {
+            "name": "claude",
+            "label": "Claude Code",
+            "color": "#CD643D"
+          },
+          "state": "error",
+          "stateWords": "Connection error",
+          "unread": false,
+          "count": 0,
+          "pinned": false,
+          "selected": false,
+          "act": "open.chat7",
+          "menu": [
+            {
+              "act": "pin.chat7",
+              "label": "Pin",
+              "icon": {
+                "name": "pin"
+              }
+            },
+            {
+              "act": "rename.chat7",
+              "label": "Rename",
+              "icon": {
+                "name": "edit"
+              }
+            },
+            {
+              "act": "archive.chat7",
+              "label": "Archive",
+              "icon": {
+                "name": "archive"
+              }
+            }
+          ],
+          "swipe": {
+            "start": [
+              {
+                "act": "pin.chat7",
+                "label": "Pin",
+                "icon": {
+                  "name": "pin"
+                }
+              }
+            ],
+            "end": [
+              {
+                "act": "archive.chat7",
+                "label": "Archive",
+                "icon": {
+                  "name": "archive"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "chat8",
+          "title": "Paper prototypes",
+          "line": "Updated both layouts.",
+          "time": "Sun",
+          "mark": {
+            "name": "codex",
+            "label": "Codex",
+            "color": "#14876B"
+          },
+          "state": "idle",
+          "stateWords": "Ready",
+          "unread": false,
+          "count": 0,
+          "pinned": false,
+          "selected": false,
+          "act": "open.chat8",
+          "menu": [
+            {
+              "act": "pin.chat8",
+              "label": "Pin",
+              "icon": {
+                "name": "pin"
+              }
+            },
+            {
+              "act": "rename.chat8",
+              "label": "Rename",
+              "icon": {
+                "name": "edit"
+              }
+            },
+            {
+              "act": "archive.chat8",
+              "label": "Archive",
+              "icon": {
+                "name": "archive"
+              }
+            }
+          ],
+          "swipe": {
+            "start": [
+              {
+                "act": "pin.chat8",
+                "label": "Pin",
+                "icon": {
+                  "name": "pin"
+                }
+              }
+            ],
+            "end": [
+              {
+                "act": "archive.chat8",
+                "label": "Archive",
+                "icon": {
+                  "name": "archive"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "empty": "No chats yet",
+  "foot": [
+    {
+      "act": "bookmarks",
+      "label": "Bookmarks",
+      "icon": {
+        "name": "bookmark"
+      }
+    },
+    {
+      "act": "settings",
+      "label": "Settings",
+      "icon": {
+        "name": "settings"
+      },
+      "key": "mod+,"
+    }
+  ]
+}

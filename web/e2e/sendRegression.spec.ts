@@ -340,6 +340,31 @@ test("a message that can't go comes back above the words typed since, with its p
   }
 });
 
+test("attachments that waited when the page had to load again: it says once that they're gone, and keeps the words", async ({ page }) => {
+  test.skip(!/-390$/.test(test.info().project.name), "Once per browser.");
+  await page.goto("/#/");
+  const { ids } = await given(page);
+  await page.route("**/uploads?name=*", (r) => r.fulfill({ json: { filename: "error.png" } }));
+  await page.goto(`/#/room/${ids.long}`);
+  await page.reload();
+  const photo = { name: "error.png", mimeType: "image/png", buffer: Buffer.from("png") };
+  await messageBox(page).fill("Look at this photo.");
+  await page.locator('input[aria-label="Choose attachments"]').setInputFiles(photo);
+  await expect(page.locator(".composer-file")).toContainText("Ready");
+  // What a phone does to a page while another app is in front.
+  await page.reload();
+  await expect(page.locator(".toast")).toContainText("This page had to load again, so an attachment you hadn't sent is gone. Attach it again.");
+  await expect(messageBox(page)).toHaveValue("Look at this photo.");
+  await expect(page.locator(".composer-file")).toHaveCount(0);
+  // Attached again and taken off, there's nothing to say any more.
+  await page.locator('input[aria-label="Choose attachments"]').setInputFiles(photo);
+  await page.locator(".composer-file").getByRole("button", { name: /^Remove/ }).click();
+  await expect(page.locator(".composer-file")).toHaveCount(0);
+  await page.reload();
+  await expect(messageBox(page)).toHaveValue("Look at this photo.");
+  await expect(page.locator(".toast")).toHaveCount(0);
+});
+
 test("a message on its way in one tab is left alone by a tab opened meanwhile, which has its words once the first is closed", async ({ page, context }) => {
   test.skip(!/-390$/.test(test.info().project.name), "Once per browser.");
   await page.goto("/#/");

@@ -341,11 +341,13 @@ test("a relayed notification puts the machine in the title, as it's called now",
   const { sha256 } = await import("../src/util/ids");
   const kv = new Map<string, string>();
   const shown: import("../src/push").PushNote[] = [];
+  const dropped: [string, string | undefined][] = [];
   const machines = new Machines({
     kvGet: (k) => kv.get(k) ?? null,
     kvSet: (k, v) => void kv.set(k, v),
     self: () => ({ id: "h_mac", name: "Mac mini", url: null }),
     notify: async (note) => void shown.push(note),
+    dropNote: (tag, text) => void dropped.push([tag, text]),
     agentsOn: () => false,
     pairingCode: async () => ({ code: "ABCD-EFGH", expiresAt: Date.now() + 60_000 }),
     getDevice: () => null,
@@ -355,11 +357,106 @@ test("a relayed notification puts the machine in the title, as it's called now",
   });
   kv.set("machines.relays", JSON.stringify([{ id: "rl1", name: "linux-box", hash: await sha256("relay-key"), createdAt: Date.now() }]));
   await machines.relay("relay-key", { title: "Fix login", body: "Codex needs your OK: npm test", url: "./#/room/r1", tag: "ap1" });
-  expect(shown.at(-1)).toEqual({ title: "Fix login · linux-box", body: "Codex needs your OK: npm test", url: "./#/room/r1", tag: "rl1-ap1" });
+  expect(shown.at(-1)).toEqual({ title: "Fix login · linux-box", body: "Codex needs your OK: npm test", url: "./#/room/r1", tag: "rl1-ap1", room: "r1" });
   // Renamed since it was linked: the name it has now.
   kv.set("machines.links", JSON.stringify([{ id: "h_linux", name: "Linux box", url: "https://linux-box.example", addedAt: 0, token: "t", deviceId: "d", scope: "full", relayId: "rl1" }]));
   await machines.relay("relay-key", { title: "Fix login", body: "Codex finished: Done.", url: "./#/room/r1", tag: "done-r1" });
   expect(shown.at(-1)).toMatchObject({ title: "Fix login · Linux box", body: "Codex finished: Done." });
+  // A request says it is one and where it came from: an app paired there too shows only that one. Nothing in this one
+  // can be answered, since the answer would go to this machine.
+  const from = { url: "https://linux-box.example", name: "Linux box" };
+  await machines.relay("relay-key", { title: "Fix login", body: "Codex needs your OK: npm test", url: "./#/room/r1", tag: "ap2", room: "r9", request: true, approval: { id: "ap2", kind: "command", canAlways: true }, reply: true, from: { url: "https://elsewhere.example", name: "Elsewhere" } });
+  expect(shown.at(-1)).toEqual({ title: "Fix login · Linux box", body: "Codex needs your OK: npm test", url: "./#/room/r1", tag: "rl1-ap2", room: "r1", request: true, from });
+  await machines.relay("relay-key", { title: "Garden", body: "Codex has a question: Which bed?", url: "./#/room/r1", tag: "ap3", question: true, request: "yes" });
+  expect(shown.at(-1)).toEqual({ title: "Garden · Linux box", body: "Codex has a question: Which bed?", url: "./#/room/r1", tag: "rl1-ap3", room: "r1", question: true, from });
+  await machines.relay("relay-key", { title: "Low on storage", body: "1 GB left", url: "./#/settings/storage", tag: "storage", room: "r1" });
+  expect(shown.at(-1)).toEqual({ title: "Low on storage · Linux box", body: "1 GB left", url: "./#/settings/machines", tag: "rl1-storage", from });
+  // Answered there: it's taken back here, and nothing new is shown.
+  const before = shown.length;
+  expect(await machines.relay("relay-key", { withdraw: "ap2", text: "Already answered" })).toEqual({ ok: true, withdraws: true });
+  expect([dropped, shown.length]).toEqual([[["rl1-ap2", "Already answered"]], before]);
+});
+
+test("a request passed on to a linked machine is taken back there once it's answered; an older hub isn't asked to", async () => {
+  const { Machines } = await import("../src/machines");
+  const kv = new Map<string, string>();
+  const got: { hub: string; body: Record<string, unknown> }[] = [];
+  let open = () => {};
+  const slow = new Promise<void>((resolve) => (open = resolve));
+  const hub = (name: string, answer: unknown, status = 200) => Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+    const body = await req.json() as Record<string, unknown>;
+    got.push({ hub: name, body });
+    if (name === "new" && !body.withdraw) await slow;
+    return Response.json(answer, { status });
+  } });
+  const servers = [hub("new", { ok: true, withdraws: true }), hub("old", { ok: true }), hub("gone", { error: "unauthorized" }, 401)];
+  const machines = new Machines({
+    kvGet: (k) => kv.get(k) ?? null, kvSet: (k, v) => void kv.set(k, v), self: () => ({ id: "h_box", name: "Linux box", url: null }),
+    notify: async () => {}, dropNote: () => {}, agentsOn: () => false, pairingCode: async () => ({ code: "ABCD-EFGH", expiresAt: 0 }),
+    getDevice: () => null, revokeDevice: () => {}, setDeviceHub: () => {}, devicesOfHub: () => [],
+  });
+  const forwards = () => (JSON.parse(kv.get("machines.forwards")!) as { name: string }[]).map((f) => f.name);
+  kv.set("machines.forwards", JSON.stringify(["new", "old", "gone"].map((name, i) => ({ name, token: `${name}-key`, url: `http://127.0.0.1:${servers[i].port}/api/push/relay` }))));
+  const until = async (ok: () => boolean) => { for (let i = 0; !ok() && i < 200; i++) await Bun.sleep(5); expect(ok()).toBe(true); };
+  try {
+    machines.forward({ title: "Fix login", body: "Codex needs your OK: npm test", url: "./#/room/r1", tag: "ap1", request: true });
+    await until(() => got.length === 3 && forwards().length === 2);
+    // The hub that unlinked this one gets no more.
+    expect(forwards()).toEqual(["new", "old"]);
+    // Answered before that machine even said it took it: taken back all the same, after it.
+    machines.withdraw("ap1", "Already answered");
+    await Bun.sleep(20);
+    expect(got.length).toBe(3);
+    open();
+    await until(() => got.length === 4);
+    expect(got[3]).toEqual({ hub: "new", body: { withdraw: "ap1", text: "Already answered" } });
+    // Once is enough, and what never went anywhere isn't taken back.
+    machines.withdraw("ap1", "Already answered");
+    machines.withdraw("ap_other", "Already answered");
+    await Bun.sleep(30);
+    expect(got.length).toBe(4);
+  } finally {
+    for (const s of servers) s.stop(true);
+  }
+});
+
+test("an app that listens for its notifications counts as a device that gets them, for a month", async () => {
+  const store = new Store(":memory:");
+  const push = new Push(store, () => null);
+  await push.init();
+  const now = Date.now();
+  const device = (id: string, extra = {}) => store.insertDevice({ id, name: id, platform: "macOS", createdAt: now, lastSeenAt: now, ...extra }, `${id}-hash`);
+  try {
+    device("mac");
+    device("phone");
+    expect(push.summary()).toEqual({ devices: 0, apple: 0, lastOkAt: null });
+    const stop = push.watch("mac", () => true);
+    expect(push.summary()).toEqual({ devices: 1, apple: 0, lastOkAt: null });
+    // Confirmed by the app: delivered.
+    const sending = push.send({ title: "Garden", body: "Codex finished: Done.", url: "./", tag: "done-r1" });
+    push.got("mac", "done-r1");
+    expect(await sending).toEqual({ sent: 1, failed: 0 });
+    expect(push.summary().lastOkAt).toBeGreaterThanOrEqual(now);
+    // A device with both is one device.
+    store.db.query("INSERT INTO push_subs (endpoint, device_id, created_at) VALUES (?,?,?)").run("https://push.example.invalid/mac", "mac", now);
+    expect(push.summary().devices).toBe(1);
+    push.watch("phone", () => true)();
+    expect(push.summary().devices).toBe(2);
+    // Closed for a while it still counts; after a month it was probably removed, unless it never stopped listening.
+    store.db.query("UPDATE push_listeners SET heard_at = ?").run(now - 31 * 24 * 3600_000);
+    store.db.query("DELETE FROM push_subs").run();
+    expect(push.summary().devices).toBe(1);
+    stop();
+    expect(push.summary().devices).toBe(1);
+    store.db.query("UPDATE push_listeners SET heard_at = ?").run(now - 31 * 24 * 3600_000);
+    expect(push.summary().devices).toBe(0);
+    push.watch("phone", () => true)();
+    push.removeDevice("phone");
+    expect(push.summary().devices).toBe(0);
+    expect(store.db.query("SELECT device_id FROM push_listeners").all()).toEqual([{ device_id: "mac" }]);
+  } finally {
+    store.close();
+  }
 });
 
 test("a push that didn't get through is tried again shortly, unless the device took the note meanwhile", async () => {

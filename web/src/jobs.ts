@@ -144,6 +144,33 @@ export const waitingAttachments = (): number => {
   return n;
 };
 
+/**
+ * They live in this page only, and a phone may end the page while another app is in front. How many waited is kept for
+ * the page that loads next: it can't bring them back, but it says that they're gone (App.tsx). Those already on their
+ * way with a message are that message's to tell about (send.ts).
+ */
+const WAITED = "crosstalk.attachmentsWaiting";
+export const keepWaitingCount = (): number => {
+  let left = 0;
+  for (const desk of desks.values()) if (!desk.sending) left += desk.files.length + desk.folders.length;
+  try {
+    if (left) sessionStorage.setItem(WAITED, String(left));
+    else sessionStorage.removeItem(WAITED);
+  } catch {
+    // no storage here: the next page says nothing
+  }
+  return waitingAttachments();
+};
+export const takeWaitingCount = (): number => {
+  try {
+    const n = Number(sessionStorage.getItem(WAITED));
+    sessionStorage.removeItem(WAITED);
+    return n > 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+};
+
 /** Nothing waiting in this chat: let its desk go. Anything waiting stays, and its uploads carry on. */
 export const dropEmptyDesk = (roomId: string): void => {
   const desk = desks.get(roomId);
@@ -151,3 +178,6 @@ export const dropEmptyDesk = (roomId: string): void => {
   desk.close();
   desks.delete(roomId);
 };
+
+/** A native document update must wait for all drafts' transient upload and send state. */
+export const busyDesks = () => [...desks.values()].some(desk => !desk.empty);

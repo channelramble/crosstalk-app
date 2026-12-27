@@ -41,6 +41,28 @@ test("folder picker uploads whole folders, lists them, downloads and removes uns
   }
 });
 
+test("a browser that can't pick folders says so, and how to send a .zip of one instead", async ({ page, request, token }) => {
+  const auth = { authorization: `Bearer ${token}` };
+  const room = await (await request.post("http://127.0.0.1:8451/api/rooms", { headers: auth, data: { name: "No folders", mode: "direct" } })).json();
+  await request.post(`http://127.0.0.1:8451/api/rooms/${room.id}/members`, { headers: auth, data: { provider: "mock" } });
+  try {
+    await page.goto(`/#/room/${room.id}`);
+    const sheet = page.getByRole("dialog", { name: "Attach" });
+    await page.getByRole("button", { name: "Attach files or a folder" }).click();
+    await expect(sheet.getByRole("button", { name: /^A zipped folder/ })).toContainText("It's unpacked on the computer.");
+    await sheet.getByRole("button", { name: "Close" }).click();
+    // An old phone's browser takes the folder button for one that picks files, and hands them over without their folder.
+    const pick = page.locator('input[aria-label="Choose a folder"]');
+    await pick.evaluate((el) => { el.removeAttribute("webkitdirectory"); el.removeAttribute("directory"); });
+    await pick.setInputFiles({ name: "loose.txt", mimeType: "text/plain", buffer: Buffer.from("loose") });
+    await expect(page.getByText("This browser can't pick folders. Attach a .zip of the folder instead.")).toBeVisible();
+    await expect(sheet.getByRole("button", { name: /^A zipped folder/ })).toContainText("tap Compress");
+    await expect(page.getByLabel("Attached folders", { exact: true })).toHaveCount(0);
+  } finally {
+    await request.delete(`http://127.0.0.1:8451/api/rooms/${room.id}`, { headers: auth });
+  }
+});
+
 test("a group chat's settings save a rename and exact review limits as they're made, and open an agent by keyboard", async ({ page, request, token }, testInfo) => {
   const auth = { authorization: `Bearer ${token}` };
   const room = await (await request.post("http://127.0.0.1:8451/api/rooms", { headers: auth, data: { name: "Settings browser test", mode: "review" } })).json();

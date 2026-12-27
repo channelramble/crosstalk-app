@@ -53,6 +53,30 @@ async function standIn(load: () => Promise<unknown>, width: number) {
   }
 }
 
+test("the system's text size counts on top of the chosen one, as far as the window has the room", async () => {
+  const { zoom, resize, done } = await standIn(() => import("./zoom.ts?system"), 900);
+  try {
+    zoom.setSystemZoom(17 / 13);
+    expect([zoom.zoomFactor(), zoom.zoomStep()]).toEqual([1.31, 100]);
+    zoom.setZoom(110);
+    expect([zoom.zoomFactor(), zoom.layoutZoom(), zoom.zoomStep()]).toEqual([1.44, 144, 110]);
+    // Never narrower than 250 points: 500 wide holds twice the size, and 200 what was chosen (100% always does).
+    zoom.setSystemZoom(2);
+    resize(500);
+    expect(zoom.zoomFactor()).toBe(2);
+    resize(200);
+    expect([zoom.zoomFactor(), zoom.zoomStep()]).toEqual([1, 100]);
+    resize(900);
+    expect(zoom.zoomFactor()).toBe(2.2);
+    zoom.setSystemZoom(0.8);
+    expect(zoom.zoomFactor()).toBe(0.88);
+    zoom.setSystemZoom(1);
+    expect(zoom.zoomFactor()).toBe(1.1);
+  } finally {
+    done();
+  }
+});
+
 test("while the size is changed in Settings, the layout keeps the size it had until it's let go", async () => {
   const { zoom, done } = await standIn(() => import("./zoom.ts?layout-hold"), 1000);
   try {

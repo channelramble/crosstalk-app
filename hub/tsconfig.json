@@ -4,6 +4,6 @@
     "types": ["bun"],
     "lib": ["ES2023"]
   },
-  "include": ["src", "test", "scripts"],
+  "include": ["src", "test", "scripts", "../native/scripts"],
   "exclude": ["src/agents/codex-protocol"]
 }

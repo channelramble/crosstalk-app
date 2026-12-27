@@ -1,3 +1,4 @@
+import { ScreenBar } from "../ScreenBar";
 import { teamworkLabel } from "../teamwork";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -127,7 +128,7 @@ export function RoomView({ room }: { room: Room }) {
 
   return (
     <>
-      <header className="topbar" data-tauri-drag-region>
+      <ScreenBar screen="room" className="topbar">
         {mobile ? (
           <button className="icon-btn" onClick={() => openRoom(null)} aria-label="Back to chats">
             <ChevronLeft size={22} />
@@ -153,7 +154,7 @@ export function RoomView({ room }: { room: Room }) {
             <Settings size={18} />
           </button>
         </div>
-      </header>
+      </ScreenBar>
 
       <div className="messages" ref={scroller} onScroll={onScroll}>
         <RoomFilesContext.Provider value={room.id}>

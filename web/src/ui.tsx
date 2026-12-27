@@ -1,3 +1,4 @@
+import { native } from "./nativeHost";
 import { AgentMark } from "./agentMarks";
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -124,6 +125,9 @@ export function Dialog({ title, onClose, children, footer, wide, icon, dirty = f
     if (dirty) setDiscarding(true);
     else close();
   };
+  const request = useRef(requestClose);
+  useLayoutEffect(() => { request.current = requestClose; });
+  useLayoutEffect(() => native?.bar(dialog.current!, "dialog", undefined, then => request.current(then)), []);
   // What had the focus as the dialog opened, read as it first renders: a part of it that takes the focus as it mounts (a
   // terminal does) runs its effects before the one below, which then finds the focus inside the dialog already.
   const [opener] = useState(() => (typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null)));

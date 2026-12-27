@@ -1,0 +1,9 @@
+# WebKitGTK needs a user namespace to isolate the web process on Ubuntu.
+# Scope the exception to the installed launcher, never to Python or bwrap.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile crosstalk-desktop /usr/bin/crosstalk-desktop flags=(unconfined) {
+  userns,
+  include if exists <local/usr.bin.crosstalk-desktop>
+}

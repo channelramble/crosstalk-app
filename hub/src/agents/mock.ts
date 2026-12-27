@@ -113,7 +113,8 @@ export class MockDriver implements AgentDriver {
       const decision = await sink.approval({
         kind: "command",
         title: "npm test",
-        detail: `Run \`npm test\` in ${this.ctx.room.cwd}`,
+        // As Codex asks: the folder, then the command.
+        detail: `in ${this.ctx.room.cwd}\nnpm test`,
       });
       if (sink.signal.aborted) return { ok: false, error: "stopped" };
       const act = sink.activity({ kind: "command", title: "npm test", detail: decision === "deny" ? "Denied by the human." : "" });

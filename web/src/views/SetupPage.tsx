@@ -1,3 +1,4 @@
+import { ScreenBar } from "../ScreenBar";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { CheckCircle2, CircleAlert, CircleDashed, Copy, CornerDownLeft, Cpu, ExternalLink, KeyRound, LogIn, LogOut, RefreshCw, Download, MonitorSmartphone, SlidersHorizontal, SquareTerminal } from "lucide-react";
@@ -81,7 +82,7 @@ export function SetupPage() {
   const ready = AGENTS.filter((p) => providers[p]?.installed && (providers[p]?.signedIn || Object.values(accounts).some((a) => a.provider === p && a.signedIn))).length;
   return (
     <>
-      <header className="topbar" data-tauri-drag-region>
+      <ScreenBar screen="setup" className="topbar">
         <div className="titles">
           <h1>Agents &amp; sign-ins</h1>
           <div className="sub">
@@ -91,7 +92,7 @@ export function SetupPage() {
         <button className="btn small" onClick={refreshAll} disabled={refreshing}>
           <RefreshCw size={14} className={refreshing ? "spin" : ""} /> Check again
         </button>
-      </header>
+      </ScreenBar>
       <div className="page">
         <div className="page-inner">
           <p className="lede">

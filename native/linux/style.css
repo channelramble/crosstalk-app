@@ -1,0 +1,11 @@
+.chat-line { padding: 9px 4px; }
+.group-title { margin: 0 8px; min-height: 16px; }
+.section { margin: 10px 18px 4px; }
+.empty { margin: 28px; }
+.chat-line .ct-request-count { min-width: 18px; min-height: 18px; border-radius: 99px; color: inherit; background: transparent; border: 1px solid currentColor; padding: 0 3px; }
+.unread-dot { min-width: 9px; min-height: 9px; border-radius: 99px; background: currentColor; }
+.chat-line .dim-label { opacity: .78; }
+.active-tab { background: alpha(currentColor, 0.10); }
+.pairing { margin: 28px; }
+.mark { min-width: 34px; min-height: 34px; border-radius: 10px; }
+.sheet-shade { background-color: rgba(0,0,0,.30); }

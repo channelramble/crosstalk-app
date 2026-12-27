@@ -2,6 +2,7 @@
 // opens its chat at the message, can be copied, or taken out. Each machine keeps its own chats' bookmarks, so each is
 // asked on its own: one that can't answer says so under the list and never holds back the others.
 
+import { ScreenBar } from "../ScreenBar";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Bookmark as BookmarkIcon, BookmarkX, MessageSquareText, Search } from "lucide-react";
 import { PROVIDER_INFO } from "@crosstalk/shared";
@@ -90,13 +91,13 @@ export function BookmarksPage() {
 
   return (
     <>
-      <header className="topbar" data-tauri-drag-region>
+      <ScreenBar screen="bookmarks" className="topbar">
         <SidebarButton />
         <div className="titles">
           <h1>Bookmarks</h1>
           <div className="sub">Messages you kept, from every chat</div>
         </div>
-      </header>
+      </ScreenBar>
       <div className="page">
         <div className="page-inner bookmarks">
           {showBookmarkFilter(all.length, filter) && (

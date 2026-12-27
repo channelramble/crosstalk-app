@@ -1,6 +1,11 @@
+import { GetApp } from "./GetApp";
+import { AppUpdate } from "./AppUpdate";
+import { native, forgetProfile, signOutQuestion, useNativeDraws } from "../nativeHost";
+import { ScreenBar } from "../ScreenBar";
 import { foldKnown, foldParts, setFoldParts } from "../viewport";
 import { navAtBottom, setNavAtBottom } from "../navPlace";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { Setting } from "@crosstalk/shared/native";
 import { ChevronLeft, ChevronRight, Monitor, Plus, SquareTerminal } from "lucide-react";
 import { CHAT_PROVIDERS, IDLE_SIGN_OUT_DAYS, PROVIDER_INFO, idleSignOutDays, type ChatProvider, type Device, type HubSettings, type RoomDefaults, type ScreenStatus } from "@crosstalk/shared";
 import { api, ApiError } from "../api";
@@ -154,7 +159,7 @@ export function AppSettings() {
   const label = page ? settingsPage(page).label : "Settings";
   return (
     <>
-      <header className="topbar" data-tauri-drag-region>
+      <ScreenBar screen="settings" className="topbar">
         {/* The chats stay one tap away on every page (and what needs you in them shows on the button). */}
         <SidebarButton />
         {page && (
@@ -168,7 +173,7 @@ export function AppSettings() {
         </div>
         {/* Which machine's settings these are, when this device has several. On the Machines page each machine has its own place instead. */}
         {page !== "machines" && <MachinePicker />}
-      </header>
+      </ScreenBar>
       <div className="page" ref={scroller} role="region" id={SETTINGS_PANEL_ID} aria-label={label} tabIndex={-1}>
         <div className={`page-inner settings-page${went.current.way ? ` m-tab-${went.current.way}` : ""}`} key={page ?? "list"}>
           {page === null && <SettingsIndex onShow={land} />}
@@ -268,14 +273,92 @@ function UsageCostsPage() {
   );
 }
 
+/** The app's own rows, as it says they are now: those about notifications are with them. */
+function useAppRows(about?: "notifications"): Setting[] {
+  const rows = useSyncExternalStore(native?.subscribe ?? NOTHING, () => native?.settings ?? NO_ROWS);
+  return rows.filter((row) => row.about === about);
+}
+const NOTHING = () => () => {};
+const NO_ROWS: Setting[] = [];
+
+/** A switch when it's on or off, a button otherwise: what it does is the app's. */
+function AppRow({ row }: { row: Setting }) {
+  const words = (
+    <span className="row-text">
+      <span className="title">{row.label}</span>
+      {row.hint && <span className="subtitle">{row.hint}</span>}
+    </span>
+  );
+  if (row.on === undefined)
+    return (
+      <button type="button" className="list-row settings-page-row" disabled={row.off} onClick={() => native?.setting(row.act)}>
+        {words}
+        <ChevronRight size={18} aria-hidden className="settings-page-chev" />
+      </button>
+    );
+  return (
+    <label className="list-row settings-page-row">
+      {words}
+      <span className="switch">
+        <input type="checkbox" checked={row.on} disabled={row.off} onChange={(e) => native?.setting(row.act, e.currentTarget.checked)} />
+        <span />
+      </span>
+    </label>
+  );
+}
+
+/** Notifications inside an app: its own rows for them, or what it does about them. */
+function AppNotifications() {
+  const rows = useAppRows("notifications");
+  if (rows.length)
+    return (
+      <div className="list-group">
+        {rows.map((row) => <AppRow key={row.act} row={row} />)}
+      </div>
+    );
+  return (
+    <div className="card">
+      {native?.host.can.includes("notes") ? "This app shows your notifications." : "This app can't show notifications. To get them on this device, open Crosstalk in its browser and turn them on there."}
+    </div>
+  );
+}
+
+function AppPreferences() {
+  const rows = useAppRows();
+  if (!native) return null;
+  const { host } = native;
+  function forgetAll() {
+    // Forget the trusted origin last. Its removal tears down the entire web view.
+    const { removeMachine } = useStore.getState();
+    for (const m of useMachines.getState().list) if (m.key) removeMachine(m.key);
+    removeMachine("");
+  }
+  return <>
+    <h2 className="settings-heading" id="this-app">This app</h2>
+    <div className="list-group">
+      <div className="list-row"><span style={{ flex: 1 }}>Crosstalk</span>
+        <span className="muted">Version {host.app.version}</span>
+      </div>
+      <AppUpdate />
+      {rows.map((row) => <AppRow key={row.act} row={row} />)}
+      <div className="list-row">
+        <ConfirmButton label="Sign out of this app" question={forgetProfile} confirmLabel="Sign out" onConfirm={forgetAll} />
+      </div>
+    </div>
+  </>;
+}
+
 /** This device: its notifications, its theme, its text size, where its bar is, and the devices paired with the machine. */
 function DevicePage() {
+  const appBar = useNativeDraws("bar");
   return (
     <>
+      {native && <AppPreferences />}
+      <GetApp />
       <h2 className="settings-heading" id="notifications">
         Notifications
       </h2>
-      <NotificationsCard />
+      {native ? <AppNotifications /> : <NotificationsCard />}
 
       <h2 className="settings-heading" id="appearance">
         Theme
@@ -288,10 +371,14 @@ function DevicePage() {
       <ZoomCard />
       <FoldCard />
 
-      <h2 className="settings-heading" id="navigation">
-        Navigation
-      </h2>
-      <NavPlaceCard />
+      {!appBar && (
+        <>
+          <h2 className="settings-heading" id="navigation">
+            Navigation
+          </h2>
+          <NavPlaceCard />
+        </>
+      )}
 
       <h2 className="settings-heading" id="devices">
         Paired devices
@@ -753,7 +840,7 @@ function DevicesSection() {
                       <ConfirmButton
                         label="Sign out"
                         ariaLabel={`Sign ${d.name} out`}
-                        question={d.current ? "Sign this device out? You'll need a new pairing code to come back." : `Sign "${d.name}" out?`}
+                        question={d.current ? signOutQuestion(useStore.getState().active) : `Sign "${d.name}" out?`}
                         confirmLabel="Sign out"
                         onConfirm={() => void signOut(d)}
                       />

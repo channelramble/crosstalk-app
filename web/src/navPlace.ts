@@ -13,8 +13,18 @@ export function navAtBottom(): boolean {
   }
 }
 
+let byApp = false;
+/**
+ * An app that draws the bar itself (native/look.ts) has a place of its own for it. The choice is kept for the themes
+ * the page draws all of, there too.
+ */
+export function barDrawnByApp(is: boolean) {
+  byApp = is;
+  apply(navAtBottom());
+}
+
 function apply(on: boolean) {
-  if (on) document.documentElement.dataset.nav = "bottom";
+  if (on && !byApp) document.documentElement.dataset.nav = "bottom";
   else delete document.documentElement.dataset.nav;
 }
 

@@ -1,3 +1,4 @@
+import { native } from "../nativeHost";
 import { useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { Check, ImagePlus, Minus, Plus } from "lucide-react";
 import {
@@ -46,6 +47,7 @@ const collections = ["All", ...ERA_GROUPS, "Yours"] as const;
 export function ThemeSection() {
   const [collection, browse] = useState<(typeof collections)[number]>("All");
   const theme = useTheme();
+  const system = native?.followsSystem() ?? false;
   const picture = usePictureUrl();
   const deviceCalm = useDeviceLessGlass();
   const set = (next: Partial<ThemeSettings>) => setTheme({ ...theme, ...next });
@@ -65,6 +67,12 @@ export function ThemeSection() {
     <>
       <div className="card theme-card">
         <div className="help">How Crosstalk looks on this device. Your other devices keep their own look.</div>
+        {native && (
+          <button className="btn" data-native-system="" aria-pressed={system} onClick={() => {
+            native?.selectSystem(true);
+            set({ theme: "oled", texture: "flat" });
+          }}>Follow system appearance</button>
+        )}
         <div className="theme-collections" role="group" aria-label="Theme collections">
           {collections.map((name) => (
             <button type="button" key={name} aria-pressed={collection === name} onClick={() => browse(name)}>{name}</button>
@@ -88,9 +96,9 @@ export function ThemeSection() {
                       id={p.id}
                       name={p.name}
                       about={p.for ? `${p.about} Made for the ${textureName(p.for)} texture.` : p.about}
-                      on={theme.theme === p.id}
+                      on={!system && theme.theme === p.id}
                       vars={presetPreview(p.id)}
-                      onPick={() => set({ theme: p.id })}
+                      onPick={() => { native?.selectSystem(p.id !== "oled"); set({ theme: p.id }); }}
                       note={p.for ? (p.for === theme.texture ? "Recommended" : textureName(p.for)) : undefined}
                       recommended={!!p.for && p.for === theme.texture}
                     />
@@ -178,11 +186,12 @@ export function ThemeSection() {
         <ConfirmButton
           className="btn small"
           label="Reset theme"
-          question="Back to OLED black and the Flat texture, and your own theme and picture are removed from this device."
+          question={native ? "Follow the system appearance and remove your own theme and picture from this device?" : "Back to OLED black and the Flat texture, and your own theme and picture are removed from this device."}
           confirmLabel="Reset"
-          disabled={isPristine(theme)}
+          disabled={isPristine(theme) && (!native || system)}
           onConfirm={() => {
             browse("All");
+            native?.selectSystem(true);
             void resetTheme();
           }}
         />

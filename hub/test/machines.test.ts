@@ -88,7 +88,19 @@ test("linking a machine: one-tap add on other devices, notifications come throug
     expect(relayed.note.body).toBe("Codex finished: Done.");
     expect(relayed.note.url).toBe("./#/room/r_abc");
     expect(relayed.opts).toMatchObject({ skipVisible: true, relayed: true });
+    expect(relayed.note).toMatchObject({ room: "r_abc", from: { url: linux.base, name: "Linux box" } });
     expect(linux.sent.filter((s) => s.note.title === "Side project")).toHaveLength(1);
+    // A request answered there is taken back here too, from an app that shows it.
+    const showing: unknown[] = [];
+    const stop = mac.app.push.watch(mac.device.device.id, (event) => (showing.push(event), true));
+    void linux.app.push.send({ title: "Side project", body: "Codex needs your OK: npm test", url: "./#/room/r_abc", tag: "ap_1", room: "r_abc", request: true }, { skipVisible: true });
+    await settle();
+    const tag = mac.sent.find((s) => s.note.body.startsWith("Codex needs your OK"))!.note.tag;
+    expect(showing).toMatchObject([{ t: "note", note: { tag, request: true, room: "r_abc", from: { url: linux.base } } }]);
+    linux.app.push.drop("ap_1");
+    await settle();
+    expect(showing.slice(1)).toEqual([{ t: "withdraw", tag }]);
+    stop();
     // A made-up relay key is refused, and links can only point inside the app.
     const fake = await fetch(`${mac.base}/api/push/relay`, { method: "POST", headers: { authorization: "Bearer nope" }, body: "{}" });
     expect(fake.status).toBe(401);

@@ -210,6 +210,11 @@ export interface Preset {
   for?: Exclude<Texture, "flat">;
 }
 
+export const platformPresets = { ios: "iphone", android: "android", macos: "macos27", windows: "windows11", linux: "adwaita" } as const;
+export function platformLook(theme: string) {
+  const entry = Object.entries(platformPresets).find(([, id]) => theme === id + "-light" || theme === id + "-dark");
+  return entry?.[0] === "linux" ? "gnome" : entry?.[0];
+}
 export const DEFAULT_THEME = "oled";
 export const CUSTOM_THEME = "custom";
 
@@ -233,6 +238,16 @@ export const PRESETS: Preset[] = [
   { id: "ember", name: "Ember", group: "Dark", about: "Warm dark, like a low fire.", spec: { scheme: "dark", bg: "#16110e", accent: "#ff9a5a", tint: "#ffd2ad", ink: "#f6ede4", depth: 1.1 } },
   { id: "terminal", name: "Terminal", group: "Dark", about: "Neon green on true black.", spec: { scheme: "dark", bg: "#000000", accent: "#00ffa2", tint: "#39ff14", ink: "#39ff14", depth: 1.05, round: 30 } },
   { id: "light", name: "Light", group: "Light", about: "Clean and bright.", spec: { scheme: "light", bg: "#ffffff", accent: "#045ed2", tint: "#14142b" } },
+  { id: "iphone-light", name: "iPhone light", group: "Light", about: "Light controls and grouped lists on iPhone and iPad.", spec: { scheme: "light", bg: "#ffffff", accent: "#005dc5", round: 72 } },
+  { id: "iphone-dark", name: "iPhone dark", group: "Dark", about: "Dark controls and grouped lists on iPhone and iPad.", spec: { scheme: "dark", bg: "#000000", accent: "#74bbff", round: 72 } },
+  { id: "android-light", name: "Android light", group: "Light", about: "Light Material controls and tonal surfaces.", spec: { scheme: "light", bg: "#f8f9ff", accent: "#224f8e", round: 86 } },
+  { id: "android-dark", name: "Android dark", group: "Dark", about: "Dark Material controls and tonal surfaces.", spec: { scheme: "dark", bg: "#111318", accent: "#a6c8ff", round: 86 } },
+  { id: "macos27-light", name: "macOS 27 light", group: "Light", about: "The light look of macOS 27.", spec: { scheme: "light", bg: "#f5f5f7", accent: "#005bb9", round: 72 } },
+  { id: "macos27-dark", name: "macOS 27 dark", group: "Dark", about: "The dark look of macOS 27.", spec: { scheme: "dark", bg: "#1e1e20", accent: "#85c2ff", round: 72 } },
+  { id: "windows11-light", name: "Windows 11 light", group: "Light", about: "The light look of Windows 11.", spec: { scheme: "light", bg: "#f3f3f3", accent: "#005a9e", round: 28 } },
+  { id: "windows11-dark", name: "Windows 11 dark", group: "Dark", about: "The dark look of Windows 11.", spec: { scheme: "dark", bg: "#202020", accent: "#60cdff", round: 28 } },
+  { id: "adwaita-light", name: "GNOME Adwaita light", group: "Light", about: "The light look of GNOME Adwaita.", spec: { scheme: "light", bg: "#fafafa", accent: "#135aab", round: 53 } },
+  { id: "adwaita-dark", name: "GNOME Adwaita dark", group: "Dark", about: "The dark look of GNOME Adwaita.", spec: { scheme: "dark", bg: "#222224", accent: "#8ec3ff", round: 53 } },
   { id: "paper", name: "Paper", group: "Light", about: "Warm, like a page.", spec: { scheme: "light", bg: "#f6f0e4", accent: "#9c4001", tint: "#5c3d14", ink: "#2a231c", depth: 1.25 } },
   { id: "sunlight", name: "Sunlight", group: "Light", about: "Strong contrast for reading outdoors.", spec: { scheme: "light", bg: "#ffffff", accent: "#0032b1", ink: "#000000", bold: true, depth: 1.5 } },
   {
@@ -655,6 +670,10 @@ export function paintOf(spec: ThemeSpec, id: string, calm = false, texture: Text
   const anywhere = under(s1, s2, s3, human, code, ...floats, ...cards);
 
   const text = readable(ink, anywhere, spec.backdrop ? 4.5 : 7);
+  // Code in your own message stands on a trace of the text's colour over the bubble: as much of it as still reads.
+  const bubble = grounds.map((g) => over(whole(human), g));
+  let trace = dark ? 0.16 : 0.08;
+  while (trace > 0.02 && veiled(bubble, text, trace).some((u) => contrast(text, u) < 4.6)) trace -= 0.01;
   const text2 = readable(mix(bg, text, spec.bold ? 0.86 : dark ? 0.66 : 0.72), anywhere, spec.bold ? 7 : 4.5);
   // The small words also label a code block, on its header: the code's panel with a trace of the text colour over it.
   const codeHead = grounds.map((g) => over(alpha(text, 0.03), over(whole(code), g)));
@@ -699,7 +718,7 @@ export function paintOf(spec: ThemeSpec, id: string, calm = false, texture: Text
     "--human-bubble": toCss(human),
     "--human-text": toHex(text),
     "--human-link": toHex(text),
-    "--human-code-bg": toCss(alpha(text, dark ? 0.16 : 0.08)),
+    "--human-code-bg": toCss(alpha(text, trace)),
     "--human-code-text": toHex(text),
     "--code-bg": toCss(code),
     "--card-top": toCss(cards[0]),
@@ -834,6 +853,8 @@ export function paintFor(settings: ThemeSettings, calm = false): Paint | null {
  */
 export function devicePaint(settings: ThemeSettings, calm = false): Paint | null {
   const paint = paintFor(settings, calm);
+  const platform = platformLook(settings.theme);
+  if (paint && platform && settings.texture === "flat") paint.attrs["data-platform-look"] = platform;
   if (paint && settings.texture === "flat" && isEra(presetById(settings.theme)?.group)) paint.attrs["data-era"] = settings.theme;
   return paint;
 }

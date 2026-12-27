@@ -1,6 +1,6 @@
 // An isolated real hub. Agent/provider operations are stand-ins: browser tests never
 // run an installed agent, change sign-ins, or consume the owner's subscriptions.
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Provider } from "@crosstalk/shared";
@@ -39,6 +39,11 @@ process.env.FAKE_CLAUDE_MAIN_DIR = process.env.CLAUDE_CONFIG_DIR;
 // It keeps its conversations, one folder per sign-in, as Claude Code does.
 process.env.FAKE_CLAUDE_KEEPS = "1";
 process.env.CODEX_HOME = join(dir, "codex");
+const nativeWeb = process.env.CT_NATIVE_TEST_WEB;
+if (nativeWeb) {
+  process.env.CROSSTALK_WEB_DIR = nativeWeb;
+  process.env.CROSSTALK_UPDATE_URL = "http://127.0.0.1:9";
+}
 process.env.CROSSTALK_HOME = join(dir, "home");
 mkdirSync(process.env.CROSSTALK_HOME);
 process.env.CROSSTALK_WORKSPACES = join(dir, "workspaces");
@@ -76,11 +81,34 @@ const screen = fakeVnc({ password: "screen-pw", width: 640, height: 400 });
 process.env.CROSSTALK_SCREEN_PORT = String(screen.port);
 screen.paint(0, 0, 640, 400, [20, 60, 140]);
 screen.paint(40, 30, 200, 120, [240, 240, 240]);
+let restarting = false;
+let revision = 1;
 const screenControl = Bun.serve({
   hostname: "127.0.0.1",
   port: 8452,
   async fetch(req) {
     const url = new URL(req.url);
+    if (nativeWeb && url.pathname === "/api/test/restart" && req.method === "POST") {
+      if (req.headers.has("origin") || url.hostname !== "127.0.0.1") return new Response(null, { status: 403 });
+      if (restarting) return new Response(null, { status: 409 });
+      const index = join(nativeWeb, "index.html");
+      const html = readFileSync(index, "utf8");
+      const entry = html.match(/assets\/index-[\w-]+\.js/)?.[0];
+      if (!entry) throw new Error("No production bundle in the restart fixture");
+      const next = "assets/index-test" + (++revision) + ".js";
+      // A copied Vite entry would start React twice. The bridge chunk imports the original
+      // entry by its hash, so the replacement entry must share that same module identity.
+      writeFileSync(join(nativeWeb, next), 'import "./' + entry.slice("assets/".length) + '";\n');
+      restarting = true;
+      setTimeout(async () => {
+        await server.stop(true);
+        writeFileSync(index, html.replace(entry, next).replace(/<html(?: data-native-revision="\d+")?/, '<html data-native-revision="' + revision + '"'));
+        await Bun.sleep(3000);
+        server = startServer(app);
+        restarting = false;
+      }, 100);
+      return Response.json({ revision }, { status: 202 });
+    }
     const cors = { "access-control-allow-origin": "*" };
     if (url.pathname === "/events") {
       const events = screen.events.splice(0);
@@ -97,7 +125,7 @@ const screenControl = Bun.serve({
 const device = (await app.auth.pair((await app.auth.createPairingCode()).code, "Browser tests", "Web"))!;
 writeFileSync(statePath, JSON.stringify({ token: device.token, workspaceRoot: dir }), { mode: 0o600 });
 await app.start();
-const server = startServer(app);
+let server = startServer(app);
 
 async function close() {
   server.stop(true);

@@ -22,12 +22,14 @@ async function hubState(api: APIRequestContext) {
     if (!res.ok()) throw new Error(`The browser test hub didn't answer ${path}: ${res.status()} ${await res.text()}`);
     return res.json();
   };
-  const [state, settings, defaults] = await Promise.all([get("/api/state"), get("/api/settings/hub"), get("/api/settings/defaults")]);
+  const [state, settings, defaults, terminals] = await Promise.all([get("/api/state"), get("/api/settings/hub"), get("/api/settings/defaults"), get("/api/pty")]);
   return {
     rooms: (state.rooms as { id: string }[]).map((r) => r.id).sort(),
     accounts: (state.accounts as { provider: string; id: string }[]).map((a) => `${a.provider}/${a.id}`).sort(),
     settings,
     defaults,
+    // An installer left running shows on the welcome card and in Settings of every test after it.
+    installers: (terminals as { id: string; purpose: string; alive: boolean }[]).filter((t) => t.purpose === "install" && t.alive).map((t) => t.id),
     // In their order (Settings → Templates).
     templates: ((state.templates ?? []) as SavedTemplate[]).map(templateWords),
   };
@@ -78,6 +80,7 @@ export const test = base.extend<{ token: string; cleanHub: void }>({
         for (const id of after.rooms.filter((id) => !before.rooms.includes(id))) await api.delete(`/api/rooms/${id}`);
         if (JSON.stringify(after.defaults) !== JSON.stringify(before.defaults)) await api.put("/api/settings/defaults", { data: before.defaults });
         if (JSON.stringify(after.settings) !== JSON.stringify(before.settings)) await api.put("/api/settings/hub", { data: before.settings });
+        for (const id of after.installers.filter((id) => !before.installers.includes(id))) await api.delete(`/api/pty/${id}`);
         for (const key of after.accounts.filter((key) => !before.accounts.includes(key))) await api.delete(`/api/accounts/${key}`);
         if (JSON.stringify(after.templates) !== JSON.stringify(before.templates)) await restoreTemplates(api, before.templates);
         expect(await hubState(api), "The test hub must be left as the test found it").toEqual(before);

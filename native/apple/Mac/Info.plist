@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>LSFileQuarantineEnabled</key><true/>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Turn your speech into text in the message box when you choose Dictate.</string>
+    <key>NSMicrophoneUsageDescription</key>
+	<string>Record a voice message or dictate text into the composer.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Take a picture or video to attach to your chat.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Select photos and videos to share in your chat.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>CTAppGroup</key>
+	<string>$(CT_APP_GROUP)</string>
+	<key>LSMultipleInstancesProhibited</key>
+	<true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Crosstalk</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>crosstalk</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Chat attachment</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.data</string>
+				<string>public.folder</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Add to Crosstalk</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>addToCrosstalk</string>
+			<key>NSPortName</key>
+			<string>Crosstalk</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>public.utf8-plain-text</string>
+				<string>public.url</string>
+				<string>public.file-url</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSSupportsAutomaticTermination</key>
+	<false/>
+</dict>
+</plist>

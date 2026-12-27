@@ -228,6 +228,11 @@ test("Stop while new settings wait for the helpers: it stops at once, and Try ag
     await expect(again).toBeVisible();
     await expect(page.getByText("Turn 3", { exact: false })).toHaveCount(0);
     await noHorizontalOverflow(page);
+    // A pointer that reaches the message opens its row (Edit, Unsend…) and leaves the button where it is.
+    const at = await again.boundingBox();
+    await again.hover();
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 50)))));
+    expect(await again.boundingBox()).toEqual(at);
     await again.click();
     await expect(page.locator(".msg.agent").last()).toContainText("Turn 3");
     await expect(page.locator(".msg.agent").last()).toContainText("Also add tests");

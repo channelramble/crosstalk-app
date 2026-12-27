@@ -1,3 +1,6 @@
+import { displayFolderPath, native } from "../nativeHost";
+import type { ListInput } from "../native/list";
+import { useMessageSearch } from "../useMessageSearch";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { Bookmark, ChevronDown, MonitorSmartphone, HardDrive, PanelLeft, PanelLeftClose, Pin, Plus, Search, Server, Settings, SquareTerminal, X } from "lucide-react";
 import { helperAtWork, type Member, type Room } from "@crosstalk/shared";
@@ -121,11 +124,20 @@ function openSettingsAt(id: string) {
   setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }), 150);
 }
 
+// Mount the existing message-search hook only for a native list. A change in
+// results updates the list without redrawing the rest of the sidebar.
+function NativeSidebar({ input }: { input: ListInput }) {
+  const term = searchTerm(input.query);
+  const matches = useMessageSearch(term, input.machines);
+  useLayoutEffect(() => { native?.list(term ? { ...input, matches } : input); });
+  return null;
+}
+
 /**
  * Every chat on every machine, by state — Pinned, Needs you, Working, Recent — each row saying its state in words, plus
  * new chat, search, and the row of Screen, Bookmarks, Terminal and Settings under it.
  */
-export function ChatSidebar({ drawer = false }: { drawer?: boolean }) {
+export function ChatSidebar({ drawer = false, byApp = false }: { drawer?: boolean; byApp?: boolean }) {
   const view = useStore((s) => s.view);
   const roomId = useStore((s) => s.roomId);
   const active = useStore((s) => s.active);
@@ -329,7 +341,7 @@ export function ChatSidebar({ drawer = false }: { drawer?: boolean }) {
   };
   // What the New chat menu offers: the agents, the AI services added here, and the servers running here that aren't
   // added yet (only looked for while the menu is open).
-  const starters = useChatStarters(newMenu);
+  const starters = useChatStarters(newMenu || byApp);
   const canStart = starters.agents.length > 0 || starters.yours.length > 0;
   const q = query.trim().toLowerCase();
   const identityOf = (r: Room, m: Machine) => chatIdentity(r, groupOf(r, m)[0], m.accounts);
@@ -363,7 +375,7 @@ export function ChatSidebar({ drawer = false }: { drawer?: boolean }) {
   const lines: string[] = [];
 
   // A chat's row: whose it is (its avatar), its name, and its state in words, or where it lives and when.
-  const row = (c: Row) => {
+  const describe = (c: Row) => {
     const { room: r, machine, state, key } = c;
     const members = groupOf(r, machine);
     const group = r.chat?.group ? members : null;
@@ -372,7 +384,7 @@ export function ChatSidebar({ drawer = false }: { drawer?: boolean }) {
     const unread = isUnread(r);
     const facts: RowFacts = {
       name: r.name,
-      cwd: r.cwd,
+      cwd: native ? displayFolderPath(r.cwd) : r.cwd,
       updatedAt: r.updatedAt,
       state,
       requests: requests.get(machine.key)?.get(r.id),
@@ -387,6 +399,10 @@ export function ChatSidebar({ drawer = false }: { drawer?: boolean }) {
       who: group?.length ? groupNames(group) : null,
     };
     const options = pins.row(c);
+    return { chat: c, r, machine, state, key, group, identity, unread, facts, options };
+  };
+  const row = (c: Row) => {
+    const { r, machine, state, key, group, identity, unread, facts, options } = describe(c);
     lines.push(`r:${key}`);
     // Its options open: the row is taller, so the lines under it move.
     if (options.open) lines.push(`t:${key}`);
@@ -427,6 +443,16 @@ export function ChatSidebar({ drawer = false }: { drawer?: boolean }) {
     ...sectionFold(section, inside),
     onFold: (v) => setFolded(section, v),
   });
+
+  if (byApp) return <NativeSidebar input={{
+    waiting: rows.reduce((n, c) => n + (requests.get(c.machine.key)?.get(c.room.id)?.count || Number(isUnread(c.room))), 0),
+    query, setQuery, starters, create: setCreating, machines, activate, active, view, roomId, openRoom, setView,
+    screen: hubScreen !== undefined, empty: q ? "No chats match." : loading ? "Loading chats…" : "No chats yet.",
+    sections: sections.map(({ section, rows }) => {
+      const fold = foldOf(section, rows);
+      return { section, folded: fold.folded, fold: !q && fold.foldable ? () => setFolded(section, !fold.folded) : undefined, rows: rows.map(describe) };
+    }),
+  }} />;
 
   // The list, line by line, top to bottom (`lines` follows it).
   const list: ReactNode[] = [];

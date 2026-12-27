@@ -1,3 +1,4 @@
+import { native, useLargeText } from "../nativeHost";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { CornerDownLeft, FolderUp, Loader2, Mic, Plus, ShieldAlert, Square, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
@@ -10,7 +11,7 @@ import { ApprovalCard } from "./ApprovalCard";
 import { Arrive, WorkingPanel } from "./WorkingPanel";
 import { droppedItems, formatBytes, pickedFolderFiles, toFolders, uuid, type FolderFile, type PendingFile, type PendingFolder } from "../folders";
 import { makeZip } from "../zip";
-import { UPLOAD_FAILED, deskFor, dropEmptyDesk, waitingAttachments, type AttachmentDesk, type BoxOnScreen, type Job } from "../jobs";
+import { UPLOAD_FAILED, deskFor, dropEmptyDesk, keepWaitingCount, type AttachmentDesk, type BoxOnScreen, type Job } from "../jobs";
 import { recipientPreview } from "../teamwork";
 import { ChatControls } from "./ChatControls";
 import type { SheetAt } from "../chatSettings";
@@ -73,10 +74,16 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
   const { sending } = desk;
   const [files, setFiles] = useState<PendingFile[]>(desk.files);
   const pending = useRef<PendingFile[]>(desk.files);
+  const phonePicker = native && ["ios","android"].includes(native.host.platform);
+  const largeText = useLargeText();
+  const camera = useRef<HTMLInputElement>(null);
+  const photos = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const folderPicker = useRef<HTMLInputElement>(null);
   const zipPicker = useRef<HTMLInputElement>(null);
   const [folderMenu, setFolderMenu] = useState(false);
+  /** This browser handed back loose files instead of a folder: the sheet says how to make a .zip of it. */
+  const [noFolders, setNoFolders] = useState(false);
   const [folders, setFolders] = useState<PendingFolder[]>(desk.folders);
   const pendingFolders = useRef<PendingFolder[]>(desk.folders);
   const updateFolders = (items: PendingFolder[]) => { pendingFolders.current = items; if (deskRef.current) deskRef.current.folders = items; setFolders(items); };
@@ -116,7 +123,7 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
       // Nothing is cancelled here: an upload outlives a look at another chat. Only an empty desk is let go.
       if (d.box === box) d.box = null;
       dropEmptyDesk(id);
-      useStore.setState({ pendingAttachments: waitingAttachments() });
+      useStore.setState({ pendingAttachments: keepWaitingCount() });
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const runJob = (id: string, work: (job: Job, signal: AbortSignal) => Promise<string>) => deskRef.current?.jobs.run(id, work);
@@ -162,8 +169,9 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
   const removeJob = (id: string) => deskRef.current?.jobs.remove(id);
   // Tell the update banner how many unsent attachments a reload would lose — in every chat, not only this one.
   useEffect(() => {
-    useStore.setState({ pendingAttachments: waitingAttachments() });
+    useStore.setState({ pendingAttachments: keepWaitingCount() });
   }, [files.length, folders.length]);
+  const folderZip = native?.host.can.includes("folder.zip");
   const addZip = (zip: File | undefined) => {
     if (!zip || deskRef.current?.sending) return;
     if (!/\.zip$/i.test(zip.name)) { toast("error", "Choose a .zip file."); return; }
@@ -174,7 +182,7 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
   const addFolderFiles = (list: FolderFile[], truncated?: ReadonlySet<string>) => {
     if (deskRef.current?.sending || (!list.length && !truncated?.size)) return;
     // Some phone browsers ignore folder picking and hand back loose files without paths.
-    if (list.length && list.every((f) => !f.rel.includes("/"))) { toast("error", "This browser can't pick folders. Attach a .zip of the folder instead."); setFolderMenu(true); return; }
+    if (list.length && list.every((f) => !f.rel.includes("/"))) { toast("error", "This browser can't pick folders. Attach a .zip of the folder instead."); setNoFolders(true); setFolderMenu(true); return; }
     const { folders: added, errors } = toFolders(list, truncated);
     for (const e of errors) toast("error", e);
     if (!added.length) return;
@@ -298,6 +306,17 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
 
   // The words that just left the box, and until when the browser may still put them back.
   const left = useRef({ words: "", until: 0 });
+  // What's shared into the app waits while a message is on its way, as whatever is attached here does.
+  useEffect(() => sending ? undefined : native?.composer(room.id, machineKey, (addition, files, folders) => {
+    folders?.forEach(addZip);
+    if (files.length) addFiles(files);
+    if (!addition) return;
+    const next = [textNow.current, addition].filter(Boolean).join("\n");
+    textNow.current = next;
+    setText(next);
+    saveDraft(next);
+  }), [room.id, machineKey, !!sending]);
+
   const onChange = (v: string) => {
     // They come back in one go, into the empty box: nobody typed them.
     if (!textNow.current && Date.now() < left.current.until && putBack(v, left.current.words)) return;
@@ -500,6 +519,11 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
   // line above the box, and in the button's name). With nothing typed, Stop all is where Send was, as in any chat.
   const stopOnLines = group && working.length > 0;
   const showStop = stoppable && !(stopOnLines && hasDraft);
+  const stopAction = useRef(stop);
+  useLayoutEffect(() => { stopAction.current = stop; });
+  useLayoutEffect(() => stoppable && !stopping ? native?.chatCommands(room.id, [
+    {id: "stop", label: "Stop", key: "mod+.", run: () => stopAction.current()},
+  ]) : undefined, [room.id, stoppable, stopping]);
   const sendWords = group && stoppable ? null : askLabel;
 
   return (
@@ -557,13 +581,21 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
               <span className="choice-card-title">Files or photos</span>
               <span className="choice-card-help">As many as you like, any size.</span>
             </button>
+            {phonePicker && <>
+              <button type="button" className="choice-card" onClick={() => { setFolderMenu(false); camera.current?.click(); }}>
+                <span className="choice-card-title">Take a photo</span>
+              </button>
+              <button type="button" className="choice-card" onClick={() => { setFolderMenu(false); photos.current?.click(); }}>
+                <span className="choice-card-title">Photo library</span>
+              </button>
+            </>}
             <button type="button" className="choice-card" onClick={() => { setFolderMenu(false); folderPicker.current?.click(); }}>
               <span className="choice-card-title">A folder</span>
-              <span className="choice-card-help">Every file in it, any size. Works in desktop and most Android browsers.</span>
+              <span className="choice-card-help">Every file in it, any size.</span>
             </button>
             <button type="button" className="choice-card" onClick={() => { setFolderMenu(false); zipPicker.current?.click(); }}>
               <span className="choice-card-title">A zipped folder</span>
-              <span className="choice-card-help">Works everywhere. On iPhone: in the Files app, long-press the folder, tap Compress, then pick the .zip here.</span>
+              <span className="choice-card-help">{noFolders ? "On an iPhone: hold the folder in the Files app, tap Compress, then pick the .zip here." : "A .zip file. It's unpacked on the computer."}</span>
             </button>
           </div>
         </Dialog>
@@ -598,10 +630,20 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
         </p>
       )}
       <div className={`composer${sendWords ? " asking" : ""}`}>
+        {phonePicker && <>
+          <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={e => { addFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} aria-label="Take a photo" />
+          <input ref={photos} type="file" accept="image/*,video/*" multiple hidden onChange={e => { addFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} aria-label="Photo library" />
+        </>}
         <input ref={picker} type="file" multiple hidden onChange={(e) => { addFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} aria-label="Choose attachments" />
-        {/* One + for everything: it opens a choice of files, a folder, or a zipped folder (what iPhones can send). */}
+        {/* One + for everything: it opens a choice of files, a folder, or a zipped folder (what iPhones before iOS 18.4 can send). */}
         <button className="composer-icon attach-button" onClick={() => setFolderMenu(true)} disabled={!!sending} aria-label="Attach files or a folder" title="Attach files or a folder"><Plus size={20} /></button>
-        <input ref={folderPicker} type="file" hidden {...{ webkitdirectory: "", directory: "" }} onChange={(e) => { addFolderFiles(pickedFolderFiles(e.target.files)); e.target.value = ""; }} aria-label="Choose a folder" />
+        <input ref={folderPicker} type="file" hidden aria-label="Choose a folder"
+          {...(folderZip ? { accept: "application/vnd.crosstalk.folder" } : { webkitdirectory: "", directory: "" })}
+          onChange={e => {
+            if (folderZip) addZip(e.target.files?.[0]);
+            else addFolderFiles(pickedFolderFiles(e.target.files));
+            e.target.value = "";
+          }} />
         <input ref={zipPicker} type="file" hidden accept=".zip,application/zip" onChange={(e) => { addZip(e.target.files?.[0]); e.target.value = ""; }} aria-label="Choose a zipped folder" />
         {pop && chat && ask.rows.length > 0 && <AskMentionPop id={popId} rows={ask.rows} index={popIndex} onPick={insertMention} />}
         {pop && candidates.length > 0 && (
@@ -619,7 +661,7 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
           ref={ta}
           rows={1}
           value={text}
-          placeholder={dictation.listening ? "Listening…" : agentName ? `Message ${agentName}` : group ? (members.length ? "Message the group" : "Add an agent to start") : members.length ? `Message ${room.name}${mobile ? "" : " — @ to mention an agent"}` : "Add an agent to start"}
+          placeholder={dictation.listening ? "Listening…" : largeText && members.length ? "Message" : agentName ? `Message ${agentName}` : group ? (members.length ? "Message the group" : "Add an agent to start") : members.length ? `Message ${room.name}${mobile ? "" : " — @ to mention an agent"}` : "Add an agent to start"}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={onKey}
           onPaste={(e) => { const pasted = Array.from(e.clipboardData.files); if (pasted.length) { if (!e.clipboardData.getData("text/plain")) e.preventDefault(); addFiles(pasted); } }}

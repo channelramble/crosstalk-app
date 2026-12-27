@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { StoreApi } from "zustand/vanilla";
 import { hubWasUpdated } from "./version";
+import { beingLookedAt, onLookedAt } from "./visible";
 import { canNavigate, settingsPlaceFor, settingsPlaceNow, showInSettings } from "./navigation";
 import { startHistory, wentTo } from "./back";
 import { SETTINGS_INDEX, settingsPath } from "./settingsTabs";
@@ -10,6 +11,7 @@ import { IDLE_SIGN_OUT_DAYS, PROVIDER_INFO, isPlan, memberAccount, signInAgentWo
 import { api, setConnection, type Connection } from "./api";
 import { createHubStore, emptyHubData, type HubData, type HubHooks, type HubState } from "./hubStore";
 import { loadMachines, machineKey, saveMachines } from "./machines";
+import { native } from "./nativeHost";
 import { requestWords } from "./chatList";
 import { openSignIn } from "./signInSheet";
 
@@ -332,9 +334,11 @@ export const useStore = create<State>((set, get) => {
     signedOut: (why) => {
       const store = hubs.get(key);
       const name = store ? machineName(store.getState().conn, store.getState().hub) : "a machine";
-      get().removeMachine(key);
       // Signed out for going quiet: say so, or it reads as something having gone wrong.
       const quiet = why === "idle" ? ` because it sent no message for ${IDLE_SIGN_OUT_DAYS} days` : "";
+      // An app loads its page from this machine: it asks for a new code there, and keeps all else.
+      if (!key) native?.ended(`This device was signed out of ${name}${quiet}. Pair it again with a new code.`);
+      get().removeMachine(key);
       get().toast(
         "error",
         hubs.size
@@ -584,8 +588,8 @@ export const useStore = create<State>((set, get) => {
 
 // Tell each hub whether this device is looking at the app, so it doesn't send push notifications we'd see anyway.
 // (Coming back doesn't load everything again: each machine's connection checks itself, see Live.)
-document.addEventListener("visibilitychange", () => {
-  const visible = document.visibilityState === "visible";
+onLookedAt(() => {
+  const visible = beingLookedAt();
   for (const store of hubs.values()) store.getState().presence(visible);
   // Coming back to a tab left open for a while: it may be running an app the hub has since replaced.
   const home = hubs.get("");

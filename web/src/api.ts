@@ -1,3 +1,4 @@
+import { candidate, native } from "./nativeHost";
 import { PROTOCOL_VERSION, type ClientEvent, type ServerEvent } from "@crosstalk/shared";
 import { ATTACHMENT_URL } from "./links";
 
@@ -9,10 +10,10 @@ export interface Connection {
   deviceName: string;
 }
 
-/** True inside the Tauri shells (desktop + mobile), where the UI is bundled and the hub is remote. */
-export const isNative = typeof window !== "undefined" && ("__TAURI_INTERNALS__" in window || location.protocol === "tauri:" || location.hostname === "tauri.localhost");
+export const isNative = !!candidate;
 
 export function loadConnection(): Connection | null {
+  if (candidate) return native?.load().list.find(c => !c.baseUrl) ?? null;
   try {
     const raw = localStorage.getItem(CONN_KEY);
     if (!raw) return null;
@@ -24,6 +25,7 @@ export function loadConnection(): Connection | null {
 }
 
 export function saveConnection(c: Connection | null) {
+  if (candidate) return native?.save({ list: c ? [c] : [], active: "" });
   try {
     if (c) localStorage.setItem(CONN_KEY, JSON.stringify(c));
     else localStorage.removeItem(CONN_KEY);
@@ -362,7 +364,7 @@ export class Live {
     // The sign-in travels beside the connection's name (socketAuth), not in its address, where a proxy's log or a
     // copied address would keep it. A machine on a version before that knows only the address: when a try without
     // it never opens, the next one is made the old way, and the way that worked is remembered for this machine.
-    const inAddress = oldWay.get(base) ?? this.triedNew;
+    const inAddress = !candidate && (oldWay.get(base) ?? this.triedNew);
     const url = base.replace(/^http/, "ws") + (inAddress ? `/api/ws?token=${encodeURIComponent(this.c.token)}&v=${PROTOCOL_VERSION}` : `/api/ws?v=${PROTOCOL_VERSION}`);
     this.onStatus("connecting");
     const ws = inAddress ? new WebSocket(url) : new WebSocket(url, socketAuth(this.c.token));
