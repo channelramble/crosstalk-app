@@ -88,7 +88,7 @@ own developer team can install it.
    ```
 
    The first time it stops twice, and says what to add on Apple's website: the App Group, then the app in App Store Connect.
-   Run it again after each.
+   Run it again after each. If App Store Connect says an agreement is outdated, accept the new one under **Business** first.
 3. In [App Store Connect](https://appstoreconnect.apple.com), open the app's **TestFlight** page, add a group under
    **Internal Testing** with automatic distribution, and add yourself to it.
 4. On the iPhone, get **TestFlight** from the App Store, accept the invitation and install Crosstalk.
