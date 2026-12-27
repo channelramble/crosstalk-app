@@ -176,11 +176,9 @@ test("optional jobs are bounded and only started desktop packages can be collect
     expect(jobs[name]["timeout-minutes"]).toBe(40);
   }
   const commands = (name: string) => jobs[name].steps.map(s => s.run ?? "").join("\n");
-  for (const name of ["macos", "ios"]) {
-    expect(commands(name)).toContain("install-xcodegen.sh");
-    // The Xcode they're made and tested with. GitHub's other Macs have an older one.
-    expect(jobs[name]["runs-on"]).toBe("xcode-27");
-  }
+  for (const name of ["macos", "ios"]) expect(commands(name)).toContain("install-xcodegen.sh");
+  // The Xcode they're made and tested with. GitHub's other Macs have an older one, and are often all taken.
+  for (const name of ["hub-app", "macos", "ios"]) expect(jobs[name]["runs-on"]).toBe("xcode-27");
   expect(commands("windows")).toMatch(/smoke[.]ps1[^\n]+\nMove-Item/);
   for (const kind of ["deb", "flatpak"]) {
     expect(commands("linux")).toMatch(new RegExp("package-smoke[.]sh " + kind + "[^\\n]*\\nmv stage-" + kind));

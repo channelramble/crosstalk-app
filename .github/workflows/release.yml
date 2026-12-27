@@ -61,7 +61,8 @@ jobs:
 
   hub-app:
     needs: build
-    runs-on: macos-latest
+    # Like the Mac app below. GitHub's other Macs can all be taken for longer than a job waits for one.
+    runs-on: xcode-27
     continue-on-error: true
     timeout-minutes: 40
     steps:
