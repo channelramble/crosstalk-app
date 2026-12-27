@@ -6,6 +6,7 @@
   devices: no cable, no 7 days, and with notifications at once, Crosstalk in the Share menu, widgets and a button for
   Control Center. [The guide](https://github.com/channelramble/crosstalk-app/blob/main/docs/APPS.md#testflight) has the steps.
 - **The iPhone app has its icon.** It was a black square.
+- **Saving a picture from the iPhone app** asks only to add it to your photos, no longer to see them all.
 - **An app's update** says what's new in plain, formatted words under its Update button.
 
 ## 0.17.0

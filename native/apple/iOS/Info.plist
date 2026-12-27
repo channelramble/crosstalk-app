@@ -22,6 +22,8 @@
     <string>Use the camera to take a picture or video for your chat and to scan a pairing code.</string>
     <key>NSPhotoLibraryUsageDescription</key>
     <string>Select photos and videos to share in your chat.</string>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>Save a picture or video from your chat to your photos.</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsLocalNetworking</key>

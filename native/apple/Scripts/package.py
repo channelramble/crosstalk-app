@@ -148,6 +148,7 @@ def validate(app, platform, version, number):
             if not mac:
                 require(set(info["UIDeviceFamily"]) == {1, 2}, "Missing phone or tablet support")
                 require(info.get("CTUpdates") == "", "This archive's updates don't come from TestFlight")
+                require(info.get("NSPhotoLibraryAddUsageDescription"), "Saving a picture would ask for the whole photo library")
         binary = (base / "MacOS" if mac else base) / info["CFBundleExecutable"]
         check_arches(binary)
     if mac:
