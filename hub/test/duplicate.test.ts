@@ -190,7 +190,7 @@ describe("duplicating a chat on this machine", () => {
       // Exactly what the popup showed; what the original may do and its chat settings come along.
       expect([m.provider, m.model, m.config.effort, m.config.helperModel, m.permissionMode, m.config.fast, m.config.ultracode, m.config.forkNext]).toEqual(["claude", "opus", "max", "haiku", "edits", true, true, true]);
       // Its first process forks the original's session where it ends now (the summary line isn't an entry).
-      expect(h.app.store.getMemberSession<Record<string, unknown>>(m.id)).toEqual({ sessionId: SRC, forkDone: false, forkAt: "a-1" });
+      expect(h.app.store.getMemberSession<Record<string, unknown>>(m.id)).toEqual({ sessionId: SRC, forkDone: false, forkAt: "a-1", hasCopied: true });
       expect(h.app.chats.context(copy, m).fork).toBe(true);
       expect(h.texts(copy.id)).toEqual([
         'system:Crosstalk:Copied from "Fix login" (Claude Code)',
@@ -316,20 +316,20 @@ describe("duplicating a chat on this machine", () => {
       // Default model: the copy runs on Codex's default now, not on whatever the original used.
       const copy = await duplicateChat(h.app, src.room.id, req({ provider: "codex", model: null, effort: null, folder: "new" }));
       const m = h.app.chats.member(copy.id)!;
-      expect(h.app.store.getMemberSession<Record<string, unknown>>(m.id)).toEqual({ forkFrom: "th-src", forkAt: "tu-src-2" });
+      expect(h.app.store.getMemberSession<Record<string, unknown>>(m.id)).toEqual({ forkFrom: "th-src", forkAt: "tu-src-2", hasCopied: true });
       expect([m.model, m.config.effort, m.config.forkNext]).toEqual([null, undefined, undefined]);
       expect(h.texts(copy.id)).toEqual(['system:Crosstalk:Copied from "Release script" (Codex)', "human:iPhone:Write the release script", "agent:member:Wrote release.sh."]);
       h.app.engine.postHumanMessage(copy.id, "Add a dry run", "iPhone");
       await h.idle();
       const params = JSON.parse(readFileSync(forks, "utf8").trim().split("\n")[0]);
       expect(params).toMatchObject({ threadId: "th-src", lastTurnId: "tu-src-2", cwd: copy.cwd, model: "gpt-test", sandbox: "workspace-write" });
-      // "Default" effort is the model's default, as the popup showed it: set on the first turn, then the thread keeps it.
+      // "Default" effort is the model's default, as the popup showed it, named with every turn.
       expect(h.app.store.getMemberSession(m.id)).toMatchObject({ threadId: "th-fork", forkFrom: null, model: "gpt-test", effort: "medium" });
       expect(h.texts(copy.id).at(-1)).toBe("agent:member:Done.");
       h.app.engine.postHumanMessage(copy.id, "And a changelog", "iPhone");
       await h.idle();
       const turns = readFileSync(rpc, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((r) => r.method === "turn/start");
-      expect(turns.map((t) => [t.params.threadId, t.params.effort ?? null])).toEqual([["th-fork", "medium"], ["th-fork", null]]);
+      expect(turns.map((t) => [t.params.threadId, t.params.effort ?? null])).toEqual([["th-fork", "medium"], ["th-fork", "medium"]]);
     } finally {
       await h.close();
     }
@@ -361,10 +361,11 @@ describe("duplicating a chat on this machine", () => {
     }
   });
 
-  test("Codex: a fork point that's gone (the original was rewound) forks the whole thread instead", async () => {
+  test("Codex: a fork point that's gone (the original was rewound) starts a new thread told the copy's chat, never the whole of the original's", async () => {
     const h = hub();
     const forks = join(temp("ct-dup-fork-"), "forks.jsonl");
-    registerDriver("codex", (ctx) => new CodexDriver({ ...ctx, env: { ...ctx.env, CODEX_HOME: process.env.CODEX_HOME!, FAKE_CODEX_FORK_LOG: forks, FAKE_CODEX_NO_TURN: "tu-gone" } }, join(FIX, "fake-codex-app")));
+    const rpc = join(temp("ct-dup-rpc-"), "rpc.jsonl");
+    registerDriver("codex", (ctx) => new CodexDriver({ ...ctx, env: { ...ctx.env, CODEX_HOME: process.env.CODEX_HOME!, FAKE_CODEX_FORK_LOG: forks, FAKE_CODEX_RPC_LOG: rpc, FAKE_CODEX_NO_TURN: "tu-gone" } }, join(FIX, "fake-codex-app")));
     try {
       const src = h.chat("codex", "Release script", [["Write the release script", "Wrote release.sh."]]);
       h.app.store.setMemberSession(src.member.id, { threadId: "th-src", lastTurn: "tu-gone" });
@@ -372,8 +373,18 @@ describe("duplicating a chat on this machine", () => {
       h.app.engine.postHumanMessage(copy.id, "Add a dry run", "iPhone");
       await h.idle();
       const calls = readFileSync(forks, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-      expect(calls.map((c) => c.lastTurnId ?? null)).toEqual(["tu-gone", null]);
+      expect(calls.map((c) => c.lastTurnId ?? null)).toEqual(calls.map(() => "tu-gone"));
       expect(h.texts(copy.id).at(-1)).toBe("agent:member:Done.");
+      const turns = readFileSync(rpc, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((r) => r.method === "turn/start");
+      expect(turns).toHaveLength(1);
+      expect(turns[0].params.threadId).toBe("th-1");
+      expect(turns[0].params.input[0].text).toContain("Wrote release.sh.");
+      expect(turns[0].params.input[0].text).toEndWith("Add a dry run");
+      const m = h.app.chats.member(copy.id)!;
+      expect(h.app.store.getMemberSession(m.id)).toMatchObject({ threadId: "th-1" });
+      expect(Object.keys(h.app.store.getMemberSession(m.id))).not.toContain("hasCopied");
+      const reply = h.app.store.listMessages(copy.id, { limit: 500 }).at(-1)!;
+      expect(h.app.store.listActivities(copy.id, [reply.turnId!]).find((a) => a.kind === "notice")?.title).toBe("The original chat changed since this copy was made");
     } finally {
       await h.close();
     }
@@ -541,6 +552,42 @@ describe("duplicating to another machine", () => {
     }
   });
 
+  test("messages hidden from other models stay here, or come along still hidden to a machine that keeps them so", async () => {
+    const mac = hub({ name: "Mac mini" });
+    const src = mac.chat("claude", "My salary is 90,000. Is that fair for a nurse in this town?", []);
+    const said = (authorKind: "human" | "agent", text: string, more: Partial<Message> = {}) => mac.insert(src.room.id, { authorKind, memberId: authorKind === "agent" ? src.member.id : null, authorName: authorKind === "agent" ? "claude" : "iPhone", text, status: "done", createdAt: Date.now(), ...more });
+    const hidden = { hiddenAt: 5, hiddenFor: [src.member.id] };
+    said("human", "My salary is 90,000. Is that fair for a nurse in this town?", hidden);
+    said("agent", "It's a little above the average.", hidden);
+    said("human", "Write the report");
+    said("agent", "Written.");
+    const without = await exportChat(mac.app, src.room.id);
+    const all = await exportChat(mac.app, src.room.id, { hidden: true });
+    await mac.close();
+    expect(without.messages.map((m) => m.text)).toEqual(["Write the report", "Written."]);
+    // Nor is the chat called by its name, which quotes one.
+    expect([without.chat.name, all.chat.name]).toEqual(["a chat", "a chat"]);
+
+    const linux = hub({ name: "Linux box" });
+    try {
+      const copy = receiveDuplicate(linux.app, { ...req({ provider: "codex", model: "gpt-test", folder: "new" }), from: JSON.parse(JSON.stringify(all)) });
+      expect(linux.app.store.listMessages(copy.id, { limit: 10 }).slice(1).map((m) => [m.text, m.hiddenAt])).toEqual([
+        ["My salary is 90,000. Is that fair for a nurse in this town?", 5],
+        ["It's a little above the average.", 5],
+        ["Write the report", undefined],
+        ["Written.", undefined],
+      ]);
+      // Its agent knows none of it.
+      const note = linux.app.store.getMemberSession<{ handoff: string }>(linux.app.chats.member(copy.id)!.id).handoff;
+      expect(note).toContain("Write the report");
+      expect(note).not.toMatch(/salary|average/);
+      expect(copy.name).toBe("a chat (copy)");
+      expect(copy.cwd).not.toContain("salary");
+    } finally {
+      await linux.close();
+    }
+  });
+
   test("the original's line links to the copy on the other machine", async () => {
     const h = hub();
     try {
@@ -559,10 +606,11 @@ describe("what a copy and its original keep apart", () => {
   const lines = (path: string) => readFileSync(path, "utf8").trim().split("\n").map((l) => JSON.parse(l) as string[]);
   const sessionOf = (h: ReturnType<typeof hub>, room: Room) => h.app.store.getMemberSession<Record<string, unknown>>(h.app.chats.member(room.id)!.id);
 
-  test("a fork point that's gone (the original was rewound since) forks the whole conversation, and the copy says so", async () => {
+  test("a fork point that's gone (the original was rewound since): a new conversation that's told the copy's chat, and the copy says so", async () => {
     const h = hub();
     const args = join(temp("ct-dup-args-"), "args.jsonl");
-    registerDriver("claude", (ctx) => new ClaudeDriver({ ...ctx, env: { ...ctx.env, FAKE_CLAUDE_ARGS_OUT: args, FAKE_CLAUDE_PROJECTS: h.projects } }, join(FIX, "fake-claude")));
+    const inputs = join(temp("ct-dup-inputs-"), "inputs.jsonl");
+    registerDriver("claude", (ctx) => new ClaudeDriver({ ...ctx, env: { ...ctx.env, FAKE_CLAUDE_ARGS_OUT: args, FAKE_CLAUDE_INPUT_OUT: inputs, FAKE_CLAUDE_PROJECTS: h.projects } }, join(FIX, "fake-claude")));
     try {
       const src = h.chat("claude", "Fix login", [["Fix the login bug", "Fixed it."]]);
       const path = h.transcript(src.room, src.member);
@@ -573,9 +621,14 @@ describe("what a copy and its original keep apart", () => {
       await h.idle();
       const runs = lines(args);
       expect(runs[0][runs[0].indexOf("--resume-session-at") + 1]).toBe("a-1");
-      expect(runs[1]).toContain("--fork-session");
-      expect(runs[1]).not.toContain("--resume-session-at");
-      expect(sessionOf(h, copy)).toMatchObject({ sessionId: FORK, forkDone: true, forkAt: null });
+      expect(runs).toHaveLength(2);
+      for (const option of ["--fork-session", "--resume", "--resume-session-at"]) expect(runs[1]).not.toContain(option);
+      const prompt = lines(inputs).at(-1) as unknown as string;
+      expect(prompt).toContain("Fixed it.");
+      expect(prompt).toEndWith("Now the signup page");
+      expect(prompt).not.toContain("Something else");
+      expect(h.app.chats.member(copy.id)!.config.forkNext).toBeUndefined();
+      expect(sessionOf(h, copy).forkAt).toBeUndefined();
       const reply = h.app.store.listMessages(copy.id, { limit: 500 }).at(-1)!;
       expect([reply.status, reply.text]).toEqual(["done", "Looking at the files.\n\nDone. @codex please review."]);
       expect(h.app.store.listActivities(copy.id, [reply.turnId!]).find((a) => a.kind === "notice")?.title).toBe("The original chat changed since this copy was made");
@@ -624,7 +677,7 @@ describe("what a copy and its original keep apart", () => {
         return duplicateChat(h.app, src.room.id, req({ provider: "codex", model: "gpt-test", effort: "high" }));
       };
       // Its own "publish" reply (tu-2) was stopped: the copy ends before it, so the turn after it can't come along.
-      expect(sessionOf(h, await dup(["tu-1", "tu-2", "tu-app"]))).toEqual({ forkFrom: "th-src", forkAt: "tu-1" });
+      expect(sessionOf(h, await dup(["tu-1", "tu-2", "tu-app"]))).toEqual({ forkFrom: "th-src", forkAt: "tu-1", hasCopied: true });
       expect(sessionOf(h, await dup(["tu-1", "tu-app"])).forkAt).toBe("tu-app");
     } finally {
       delete process.env.FAKE_CODEX_NO_READ;
@@ -705,6 +758,38 @@ describe("what a copy and its original keep apart", () => {
       const { getUpload } = await import("../src/uploads");
       expect(readFileSync(getUpload(h.app.store.getRoom(fresh.id)!, shot).path, "utf8")).toBe("png bytes");
       expect(readFileSync(getUpload(h.app.store.getRoom(same.id)!, shot).path, "utf8")).toBe("png bytes");
+    } finally {
+      await h.close();
+    }
+  });
+
+  test("a hidden message's files come along to its own agent only, never into another agent's folder", async () => {
+    const h = hub();
+    try {
+      const src = h.chat("claude", "Budget", []);
+      const uploads = join(realpathSync(src.room.cwd), ".crosstalk", "uploads");
+      mkdirSync(uploads, { recursive: true });
+      const [salaries, notes] = ["2f2c4d6e-1a3b-4c5d-8e9f-0a1b2c3d4e5f_salaries.csv", "3f2c4d6e-1a3b-4c5d-8e9f-0a1b2c3d4e5f_notes.txt"];
+      for (const file of [salaries, notes]) {
+        const more: Partial<Message> = file === salaries ? { hiddenAt: 1, hiddenFor: [src.member.id] } : {};
+        writeFileSync(join(uploads, file), file);
+        h.insert(src.room.id, { authorKind: "human", memberId: null, authorName: "iPhone", text: `Look at [this](/api/rooms/${src.room.id}/uploads/${file})`, status: "done", createdAt: Date.now() - 2_000, ...more });
+        h.insert(src.room.id, { authorKind: "agent", memberId: src.member.id, authorName: "claude", text: "Read it.", status: "done", createdAt: Date.now() - 1_000, ...more });
+      }
+      h.transcript(src.room, src.member);
+      const files = (cwd: string) => readdirSync(join(cwd, ".crosstalk", "uploads")).sort();
+      const linked = (id: string) => h.app.store.listMessages(id, { limit: 10 }).filter((m) => m.text.startsWith("Look")).map((m) => m.text.split("/")[3]);
+
+      const other = await duplicateChat(h.app, src.room.id, req({ provider: "codex", model: "gpt-test", folder: "new" }));
+      expect(files(other.cwd)).toEqual([notes]);
+      // Its link still opens, from the original.
+      expect(linked(other.id)).toEqual([src.room.id, other.id]);
+
+      const own = await duplicateChat(h.app, src.room.id, req({ folder: "new" }));
+      expect(files(own.cwd)).toEqual([salaries, notes]);
+      // In the original's folder there's nothing to copy.
+      const same = await duplicateChat(h.app, src.room.id, req({ provider: "codex", model: "gpt-test" }));
+      expect(linked(same.id)).toEqual([same.id, same.id]);
     } finally {
       await h.close();
     }

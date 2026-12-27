@@ -13,6 +13,7 @@ import { layoutZoom, onZoom } from "./zoom";
 import { currentPosture, onPosture } from "./viewport";
 import { EntranceScope, fadeIn, leave } from "./motion";
 import { openedOver } from "./back";
+import { useKeepFocus } from "./useKeepFocus";
 
 /** The room whose messages are being shown, so file links in them can download from its project folder. */
 export const RoomFilesContext = createContext<string | null>(null);
@@ -102,7 +103,7 @@ export type RequestClose = (then?: () => void) => void;
  * A sheet. It rises into place and is live from its first frame; when it closes it's gone at once (its focus back where
  * it was, its role off the page) and a copy slides away (motion.ts). The browser's Back closes it, as Escape does.
  * `step` changes when it moves to its next step (a two-step question's "Are you sure?"): the new words fade in where
- * the last ones were, as they do for "Discard changes?".
+ * the last ones were, as they do for "Discard changes?", and the title gets the focus when what had it has gone.
  */
 export function Dialog({ title, onClose, children, footer, wide, icon, dirty = false, step }: { title: string; onClose: () => void; children: ReactNode | ((requestClose: RequestClose) => ReactNode); footer?: ReactNode | ((requestClose: RequestClose) => ReactNode); wide?: boolean; icon?: ReactNode; dirty?: boolean; step?: string | number }) {
   const [discarding, setDiscarding] = useState(false);
@@ -113,6 +114,7 @@ export function Dialog({ title, onClose, children, footer, wide, icon, dirty = f
   };
   const dialog = useRef<HTMLDivElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const keepEditing = useRef<HTMLButtonElement>(null);
   const requestClose: RequestClose = (then) => {
     // Repeated backdrop taps must preserve the destination already awaiting confirmation.
@@ -125,21 +127,34 @@ export function Dialog({ title, onClose, children, footer, wide, icon, dirty = f
   // What had the focus as the dialog opened, read as it first renders: a part of it that takes the focus as it mounts (a
   // terminal does) runs its effects before the one below, which then finds the focus inside the dialog already.
   const [opener] = useState(() => (typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null)));
+  // A box in it that asks for the focus as it comes up (a name to type) has it from here on, also when the dialog before
+  // this one closes in the same go and gives the focus back to what's below.
+  const box = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (dialog.current?.contains(document.activeElement)) box.current = document.activeElement as HTMLElement;
+  }, []);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
-    dialog.current?.focus();
+    (box.current ?? dialog.current)?.focus();
     return () => {
+      // It led to another sheet (a new account's name, then its sign-in), which has the focus now.
+      if (document.activeElement?.closest('[role="dialog"]')) return;
       if (previous?.isConnected) previous.focus();
       // It was inside the dialog, and went with it: back to what opened it, unless something has taken the focus since.
-      else if (opener?.isConnected && (!document.activeElement || document.activeElement === document.body)) opener.focus();
+      // Where that has gone too (its work is done), to the sheet under this one.
+      else if (!document.activeElement || document.activeElement === document.body) (opener?.isConnected ? opener : [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].at(-1))?.focus();
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // What had the focus went away with the step before, or did its work: the title has it, and says where this is now.
+  useKeepFocus(dialog);
   useEffect(() => {
     if (discarding) keepEditing.current?.focus();
-    else dialog.current?.focus();
+    else if (!dialog.current?.contains(document.activeElement)) dialog.current?.focus();
   }, [discarding]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
+      // A press is for one sheet: the one on top can have closed on it before this one hears of it.
+      if (e.defaultPrevented) return;
       const dialogs = document.querySelectorAll('[role="dialog"]');
       if (dialogs[dialogs.length - 1] !== dialog.current) return;
       if (e.key === "Escape") {
@@ -190,6 +205,8 @@ export function Dialog({ title, onClose, children, footer, wide, icon, dirty = f
     const was = shown.current;
     shown.current = { step, discarding };
     if (was.step === step && was.discarding === discarding) return;
+    // Safari doesn't focus a button that's tapped, the sheet has the focus then: a next step's title is said there too.
+    if (was.step !== step && document.activeElement === dialog.current) heading.current?.focus();
     fadeIn(dialog.current?.querySelectorAll(was.step === step ? ".dialog-body, .dialog-foot" : ".dialog-head h3, .dialog-body, .dialog-foot") ?? []);
   }, [step, discarding]);
   // Portal to the app root: ancestors with backdrop-filter would otherwise trap `position: fixed`.
@@ -199,7 +216,9 @@ export function Dialog({ title, onClose, children, footer, wide, icon, dirty = f
         <div ref={dialog} tabIndex={-1} className={`dialog ${wide ? "wide" : ""}`} role="dialog" aria-modal="true" aria-label={title}>
           <div className="dialog-head">
             {icon}
-            <h3>{title}</h3>
+            <h3 ref={heading} tabIndex={-1} data-focus-here>
+              {title}
+            </h3>
             <button className="icon-btn" onClick={() => discarding ? setDiscarding(false) : requestClose()} aria-label="Close">
               <X size={18} />
             </button>
@@ -363,20 +382,6 @@ export function timeAgo(ts: number): string {
   if (s < 3600) return `${Math.round(s / 60)}m ago`;
   if (s < 86400) return `${Math.round(s / 3600)}h ago`;
   return `${Math.round(s / 86400)}d ago`;
-}
-
-export function timeUntil(ts: number): string {
-  const s = Math.round((ts - Date.now()) / 1000);
-  if (s <= 0) return "now";
-  if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min`;
-  if (s < 86400) {
-    const h = Math.floor(s / 3600);
-    const m = Math.round((s % 3600) / 60);
-    return m ? `${h} h ${m} min` : `${h} h`;
-  }
-  const d = Math.floor(s / 86400);
-  const h = Math.round((s % 86400) / 3600);
-  return h ? `${d} d ${h} h` : `${d} d`;
 }
 
 /** A file or disk size: "12.3 GB", "640 MB", "12 KB". */

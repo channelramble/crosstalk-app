@@ -476,10 +476,50 @@ describe("Codex keeps the chat's model", () => {
       const { d } = codex(c);
       try {
         const r = await turn(d, "V2_HELPER", sink().sink);
-        if (configured === "ultra") {
+        if (configured === "xhigh") expect(r.error).toContain("at xhigh effort instead of ultra");
+        else {
           expect(r.ok).toBe(true);
           expect(lines(c.env.FAKE_CODEX_RPC_LOG!).some((x) => x.method === "turn/interrupt")).toBe(false);
-        } else expect(r.error).toContain("at xhigh effort instead of ultra");
+        }
+      } finally { await d.dispose(); }
+    }
+  });
+
+  test("a helper whose thread can't be read doesn't stop the reply: it's asked again, and only one found on another effort is stopped", async () => {
+    const wait = CodexDriver.helperAgainMs;
+    CodexDriver.helperAgainMs = 60;
+    try {
+      // The reply still works (LONG_STEP) or has ended when the helper's thread can be read.
+      for (const [prompt, configured] of [["V2_HELPER LONG_STEP", "xhigh"], ["V2_HELPER", "xhigh"], ["V2_HELPER", "ultra"]]) {
+        const c = ctx("codex", {}, { config: { effort: "ultra" } });
+        Object.assign(c.env, { FAKE_CODEX_ACTIVITY_EFFORT: "xhigh", FAKE_CODEX_HELPER_EFFORT: configured, FAKE_CODEX_READ_LOG: join(c.room.cwd, "reads"), FAKE_CODEX_READABLE: join(c.room.cwd, "readable") });
+        const reads = () => (existsSync(c.env.FAKE_CODEX_READ_LOG!) ? readFileSync(c.env.FAKE_CODEX_READ_LOG!, "utf8").trim().split("\n").length : 0);
+        const { d } = codex(c);
+        try {
+          const reply = turn(d, prompt, sink().sink);
+          if (prompt === "V2_HELPER") expect(await reply).toEqual({ ok: true });
+          while (reads() < 2) await Bun.sleep(5);
+          writeFileSync(c.env.FAKE_CODEX_READABLE!, "");
+          if (prompt !== "V2_HELPER") expect((await reply).error).toContain("at xhigh effort instead of ultra");
+          const asked = reads();
+          while (reads() === asked && prompt === "V2_HELPER") await Bun.sleep(5);
+          await Bun.sleep(50);
+          expect(lines(c.env.FAKE_CODEX_RPC_LOG!).some((x) => x.method === "turn/interrupt" && x.params.threadId === "helper-1")).toBe(configured === "xhigh");
+        } finally { await d.dispose(); }
+      }
+    } finally { CodexDriver.helperAgainMs = wait; }
+  });
+
+  test("a chat on a model service of your own, with no effort picked, doesn't stop for the effort Codex names for a helper; for another model it does", async () => {
+    for (const model of ["qwen", "gpt-mini"]) {
+      const c = { ...ctx("codex"), endpoint: { id: "ep1", label: "Qwen local", baseUrl: "http://127.0.0.1:8099", models: ["qwen"], contextWindow: 65536, key: "" } };
+      c.env.FAKE_CODEX_MODEL = "qwen";
+      c.env.FAKE_CODEX_HELPER_MODEL = model;
+      const { d } = codex(c);
+      try {
+        const r = await turn(d, "V2_HELPER", sink().sink);
+        if (model === "qwen") expect(r).toEqual({ ok: true });
+        else expect(r.error).toContain("on gpt-mini instead of qwen");
       } finally { await d.dispose(); }
     }
   });
@@ -535,21 +575,14 @@ describe("Codex keeps the chat's model", () => {
       expect((await turn(d, "hello", sink().sink)).ok).toBe(true);
       expect(thread().config.agents).toMatchObject({ default_subagent_model: "gpt-mini", default_subagent_reasoning_effort: "medium" });
     } finally { await d.dispose(); }
-    // Moved to another model in the menu: the session keeps the old model's effort but not the model, so that effort is
-    // the old model's and the new one's default counts.
-    const moved = ctx("codex", { effort: "xhigh" }, { model: "gpt-test", config: { helperModel: "gpt-mini" } });
-    const again = codex(moved);
-    try {
-      expect((await turn(again.d, "hello", sink().sink)).ok).toBe(true);
-      expect(again.thread().config.agents).toMatchObject({ default_subagent_reasoning_effort: "medium" });
-    } finally { await again.d.dispose(); }
-    // Still on the model Codex last named: the effort it said the thread runs at.
-    const same = ctx("codex", { effort: "xhigh", model: "gpt-test" }, { model: "gpt-test", config: { helperModel: "gpt-mini" } });
-    const third = codex(same);
-    try {
-      expect((await turn(third.d, "hello", sink().sink)).ok).toBe(true);
-      expect(third.thread().config.agents).toMatchObject({ default_subagent_reasoning_effort: "xhigh" });
-    } finally { await third.d.dispose(); }
+    // Moved to another model, or back on Default effort after a picked one: what the session keeps of before doesn't count.
+    for (const session of [{ effort: "xhigh" }, { effort: "xhigh", model: "gpt-test" }]) {
+      const again = codex(ctx("codex", session, { model: "gpt-test", config: { helperModel: "gpt-mini" } }));
+      try {
+        expect((await turn(again.d, "hello", sink().sink)).ok).toBe(true);
+        expect(again.thread().config.agents).toMatchObject({ default_subagent_reasoning_effort: "medium" });
+      } finally { await again.d.dispose(); }
+    }
   });
 
   test("a chat on a model Codex keeps out of its picker (More models): its default effort is found like any other's, helpers included", async () => {

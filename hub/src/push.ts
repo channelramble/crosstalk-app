@@ -178,7 +178,11 @@ export class Push {
   /** `relayed`: it came from another machine's hub, so it isn't passed on again. */
   /** Sends a note to every signed-in device (but those showing the app, with skipVisible): how many took it, and failed. */
   async send(note: PushNote, opts: { skipVisible?: boolean; relayed?: boolean } = {}): Promise<{ sent: number; failed: number }> {
-    if (!opts.relayed) this.onSend?.(note);
+    if (!opts.relayed) {
+      this.onSend?.(note);
+      // Its chat is this machine's, also in an app that has another machine with the same chat (a restored copy): web store.ts routeFromHash.
+      note = { ...note, url: note.url.replace(/^\.\/#\/room\/[\w-]+$/, "$&/home") };
+    }
     const tally = { sent: 0, failed: 0 };
     if (!this.signingKey || !this.keys) return tally;
     const subs = this.store.db.query("SELECT s.endpoint, s.device_id FROM push_subs s JOIN devices d ON d.id = s.device_id WHERE d.revoked = 0").all() as { endpoint: string; device_id: string }[];

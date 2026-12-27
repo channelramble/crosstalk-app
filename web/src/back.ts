@@ -74,6 +74,8 @@ let want: Place[] = [];
 /** A step back of the app's own is on its way (the browser takes it later): how many entries there'll be when it lands. */
 let moving: number | null = null;
 let lost: ReturnType<typeof setTimeout> | undefined;
+/** A new address came in before that step landed (a link, a typed one): its screen is up already, and gets its entry once it has. */
+let passed = false;
 /** The browser moved and the app is catching up: what it opens and closes meanwhile isn't a new place. */
 let following = false;
 /** What's open over the screen, in the order it opened, each with what Back does to it (true: it's still open after). */
@@ -84,6 +86,8 @@ function trailOf(state: unknown): Place[] | null {
   const ct = (state as { ct?: unknown } | null)?.ct;
   return Array.isArray(ct) && ct.length > 0 && ct.every((p) => typeof p === "string") && !isOver(ct[0]) ? (ct as Place[]) : null;
 }
+
+const same = (a: Place[], b: Place[]) => a.length === b.length && a.every((p, i) => p === b[i]);
 
 /** The address of an entry: its screen's, or for something open over a screen, that screen's. */
 const addressOf = (trail: Place[]) => [...trail].reverse().find((p) => !isOver(p));
@@ -99,6 +103,7 @@ function settle() {
       // Never seen, but a step back the browser doesn't take must not hold up every later one: then nothing is behind.
       lost = setTimeout(() => {
         moving = null;
+        passed = false;
         have = [trailOf(history.state)?.pop() ?? (location.hash || "#/")];
         history.replaceState({ ct: have }, "");
         settle();
@@ -119,19 +124,23 @@ function settle() {
 function arrived() {
   if (!show) return;
   const kept = trailOf(history.state);
-  if (moving !== null) {
-    // The app's own step back: landed, or not yet (this is about an earlier move).
-    if (kept?.length !== moving) return;
+  if (moving !== null && kept) {
+    // The app's own step back: landed, or not yet (this is about an earlier move; or about the new address that passed
+    // it, told twice).
+    if (passed ? same(kept, have) : kept.length !== moving) return;
+    if (passed) have = kept;
     moving = null;
+    passed = false;
     clearTimeout(lost);
     settle();
     return;
   }
+  passed = moving !== null;
   // An entry the app made says what's under it (less what the app has changed there since); one the browser made (a
-  // link, a typed address) is new, on top.
-  const landed = kept ? [...kept.slice(0, -1).map((p, i) => have[i] ?? p), kept[kept.length - 1]] : [...have, location.hash || "#/"];
+  // link, a typed address) is new, on top: of what the app is on its way back to, if it is.
+  const landed = kept ? [...kept.slice(0, -1).map((p, i) => have[i] ?? p), kept[kept.length - 1]] : [...(passed ? want : have), location.hash || "#/"];
   // Browsers tell of one move twice (popstate, then hashchange).
-  if (kept && landed.length === have.length && landed.every((p, i) => p === have[i])) return;
+  if (kept && same(landed, have)) return;
   have = landed;
   let went = false;
   const staying: Place[] = [];
@@ -141,15 +150,20 @@ function arrived() {
     for (const place of [...over.keys()].reverse()) if (!have.includes(place) && over.get(place)?.() === true) staying.unshift(place);
     const { asked, shown } = show();
     went = asked === shown;
-    if (went && !kept) have = [...have.slice(0, -1), asked];
+    if (went && !kept) {
+      have = [...have.slice(0, -1), asked];
+      // What was open over the last screen isn't left over the new one (a notification tapped with the chat list open).
+      for (const back of [...over.values()].reverse()) back();
+    }
   } finally {
     following = false;
   }
-  history.replaceState({ ct: have }, "");
+  history.replaceState({ ct: have }, "", addressOf(have));
   // The history is now what's on screen. Something that was over the screen and is in the history again (Forward) can't
   // be opened from here, and something that stayed open (a dialog asking about unsaved changes first) gets its entry
-  // back. A screen that refused to be left: `want` stands, and the address goes back to it.
-  if (went) want = [...have.filter((p) => !isOver(p) || over.has(p)), ...staying];
+  // back; over a new screen, so does what's still open. A screen that refused to be left: `want` stands, and the address
+  // goes back to it.
+  if (went) want = kept ? [...have.filter((p) => !isOver(p) || over.has(p)), ...staying] : [...have.filter((p) => !isOver(p)), ...over.keys()];
   settle();
 }
 

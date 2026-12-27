@@ -264,7 +264,7 @@ describe("the presets", () => {
         expect(paint.vars["--surface"]).toMatch(/^rgba\(/);
         expect(paint.vars["--glass-filter"]).toMatch(/blur\(\d+px\)/);
         // A veil layer first (see-through when none is needed), then the backdrop itself.
-        expect(paint.vars["--backdrop"]).toMatch(/^linear-gradient\(rgba\(\d+, \d+, \d+, 0\), rgba\(\d+, \d+, \d+, 0\)\), (linear|radial)-gradient\(/);
+        expect(paint.vars["--backdrop"]).toMatch(/^linear-gradient\(rgba\(\d+, \d+, \d+, 0\), rgba\(\d+, \d+, \d+, 0\)\), (linear-gradient|radial-gradient|url)\(/);
       }
     }
     // As clear as it gets: Nebula under the Liquid glass texture.

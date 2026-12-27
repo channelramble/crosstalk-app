@@ -14,6 +14,8 @@ for (const key of Object.keys(process.env)) if (key.startsWith("CROSSTALK_")) de
 process.env.CROSSTALK_DEV_ORIGINS = "http://127.0.0.1:5198";
 // Plenty of free space, whatever this machine has: a "storage is low" line would change what every screen draws.
 process.env.CROSSTALK_TEST_FREE_GB = "200";
+// The caches Settings → Storage clears are looked for in this folder, never in the real home folder.
+process.env.CROSSTALK_CACHES_HOME = dir;
 process.env.CROSSTALK_TAILSCALE_BIN = join(dir, "no-tailscale");
 process.env.CROSSTALK_TAILSCALE_APP_DIR = join(dir, "no-tailscale-app");
 process.env.CROSSTALK_GITHUB_API = "http://127.0.0.1:9";
@@ -34,6 +36,8 @@ process.env.CROSSTALK_REFUSELESS_URL = "http://127.0.0.1:9";
 process.env.CROSSTALK_ANTHROPIC_API_URL = "http://127.0.0.1:9";
 process.env.CLAUDE_CONFIG_DIR = join(dir, "claude");
 process.env.FAKE_CLAUDE_MAIN_DIR = process.env.CLAUDE_CONFIG_DIR;
+// It keeps its conversations, one folder per sign-in, as Claude Code does.
+process.env.FAKE_CLAUDE_KEEPS = "1";
 process.env.CODEX_HOME = join(dir, "codex");
 process.env.CROSSTALK_HOME = join(dir, "home");
 mkdirSync(process.env.CROSSTALK_HOME);

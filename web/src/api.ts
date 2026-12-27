@@ -43,6 +43,9 @@ export class ApiError extends Error {
   }
 }
 
+/** No answer came from the machine itself (it, or what stands in front of it, was out of reach): it may have done what was asked all the same. */
+export const noAnswer = (e: unknown): boolean => e instanceof ApiError && (e.status === 0 || (e.status >= 502 && e.status <= 504));
+
 let conn: Connection | null = loadConnection();
 
 export function currentConnection() {

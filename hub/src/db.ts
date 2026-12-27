@@ -16,6 +16,7 @@ import type {
   Provider,
   RoomActivity,
 } from "@crosstalk/shared";
+import { newsOf, type News } from "./engine/takeovers";
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -246,6 +247,7 @@ const toMessage = (r: any): Message => ({
   via: r.via ? j(r.via, null) : null,
   ...(r.copy ? { copy: j(r.copy, null) } : {}),
   ...(r.hidden_at ? { hiddenAt: r.hidden_at, ...(r.hidden_for ? { hiddenFor: j<string[]>(r.hidden_for, []) } : {}) } : {}),
+  ...(r.send_id ? { sendId: r.send_id } : {}),
   ...(typeof r.seq === "number" ? { seq: r.seq } : {}),
 });
 
@@ -265,6 +267,7 @@ const toTurn = (r: any): Turn => ({
   startedAt: r.started_at,
   endedAt: r.ended_at,
   ...(r.wait ? { wait: j(r.wait, null) as Turn["wait"] } : {}),
+  ...(r.continues ? { continues: j<string[]>(r.continues, []) } : {}),
 });
 
 const toActivity = (r: any): Activity => ({
@@ -369,6 +372,10 @@ export class Store {
     // A reply waiting for a usage limit to reset (Turn.wait, status "waiting"): kept here, so it still carries on
     // after a restart, a deploy or a reboot.
     if (!cols.includes("wait")) this.db.exec("ALTER TABLE turns ADD COLUMN wait TEXT");
+    // The turns whose work a turn takes up again (Turn.continues): it's hidden from other models when they are.
+    if (!cols.includes("continues")) this.db.exec("ALTER TABLE turns ADD COLUMN continues TEXT");
+    // What a turn told its agent that it wasn't waiting for (News: a helper's report), for when that turn is taken back.
+    if (!cols.includes("news")) this.db.exec("ALTER TABLE turns ADD COLUMN news TEXT");
     const memberCols = (this.db.query("PRAGMA table_info(members)").all() as { name: string }[]).map((c) => c.name);
     // Replies that were still being written when an agent last read the chat: delivered once they're finished.
     if (!memberCols.includes("pending_seen")) this.db.exec("ALTER TABLE members ADD COLUMN pending_seen TEXT NOT NULL DEFAULT '[]'");
@@ -413,6 +420,9 @@ export class Store {
     // Since when the person keeps it from the chat's other models (Message.hiddenAt); null: they may read it.
     if (!messageCols.includes("hidden_at")) this.db.exec("ALTER TABLE messages ADD COLUMN hidden_at INTEGER");
     if (!messageCols.includes("hidden_for")) this.db.exec("ALTER TABLE messages ADD COLUMN hidden_for TEXT");
+    // The id the app sent it with (Message.sendId): once in a chat.
+    if (!messageCols.includes("send_id")) this.db.exec("ALTER TABLE messages ADD COLUMN send_id TEXT");
+    this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS messages_send ON messages(room_id, send_id) WHERE send_id IS NOT NULL");
     const roomCols = (this.db.query("PRAGMA table_info(rooms)").all() as { name: string }[]).map((c) => c.name);
     if (!roomCols.includes("private_agents")) this.db.exec("ALTER TABLE rooms ADD COLUMN private_agents INTEGER NOT NULL DEFAULT 0");
     // When an agent's reply last ended in each room, and up to when the user has read it (on any device).
@@ -752,8 +762,8 @@ export class Store {
   insertMessage(m: Message): number {
     const res = this.db
       .query(
-        `INSERT INTO messages (id,room_id,author_kind,member_id,author_name,text,mentions,turn_id,status,created_at,updated_at,via,copy,hidden_at,hidden_for)
-         VALUES ($id,$roomId,$ak,$memberId,$an,$text,$mentions,$turnId,$status,$createdAt,$updatedAt,$via,$copy,$hidden,$hiddenFor)`,
+        `INSERT INTO messages (id,room_id,author_kind,member_id,author_name,text,mentions,turn_id,status,created_at,updated_at,via,copy,hidden_at,hidden_for,send_id)
+         VALUES ($id,$roomId,$ak,$memberId,$an,$text,$mentions,$turnId,$status,$createdAt,$updatedAt,$via,$copy,$hidden,$hiddenFor,$sendId)`,
       )
       .run({
         id: m.id,
@@ -771,6 +781,7 @@ export class Store {
         copy: m.copy ? JSON.stringify(m.copy) : null,
         hidden: m.hiddenAt ?? null,
         hiddenFor: m.hiddenAt && m.hiddenFor ? JSON.stringify(m.hiddenFor) : null,
+        sendId: m.sendId ?? null,
       });
     return Number(res.lastInsertRowid);
   }
@@ -785,6 +796,11 @@ export class Store {
   }
   getMessage(id: string): Message | null {
     const r = this.db.query("SELECT * FROM messages WHERE id = ?").get(id);
+    return r ? toMessage(r) : null;
+  }
+  /** The chat's message that was sent with this id (Message.sendId). */
+  messageSentAs(roomId: string, sendId: string): Message | null {
+    const r = this.db.query("SELECT * FROM messages WHERE room_id = ? AND send_id = ?").get(roomId, sendId);
     return r ? toMessage(r) : null;
   }
   /** A member's replies up to `upTo` that carry no name of their own were `copy`'s agent's (the chat was switched to another). Returns how many. */
@@ -810,28 +826,51 @@ export class Store {
     const first = this.db.query("SELECT hidden_at FROM messages WHERE room_id = ? AND author_kind = 'human' ORDER BY seq LIMIT 1").get(roomId) as { hidden_at: number | null } | null;
     return !!first?.hidden_at;
   }
+  /**
+   * Where what a duplicated chat brought along ends (duplicate.ts), 0 in any other: at its last copied reply, which has no
+   * turn here. By place, as copying and a first message of its own can happen in the same millisecond.
+   */
+  copiedThrough(roomId: string): number {
+    const row = this.db
+      .query(`SELECT MAX(seq) AS last FROM messages
+              WHERE room_id = $room AND author_kind = 'agent' AND turn_id IS NULL
+                AND (SELECT json_extract(copy, '$.kind') FROM messages WHERE room_id = $room ORDER BY seq LIMIT 1) = 'from'
+                AND seq < COALESCE((SELECT MIN(seq) FROM messages WHERE room_id = $room AND turn_id IS NOT NULL), $end)`)
+      .get({ room: roomId, end: this.maxSeq(roomId) + 1 }) as { last: number | null };
+    return row.last ?? 0;
+  }
   /** For "hide with its answers": include answers still being written and don't truncate the start of a long chat.
-   * No message text is needed to follow the links. */
+   * No message text is needed to follow the links. Of Crosstalk's own lines, those about a turn's work. */
   afterForHide(roomId: string, seq: number) {
     return this.db
-      .query(`SELECT m.id, m.author_kind, m.member_id, m.mentions, m.turn_id, m.hidden_at, t.chain_id
+      .query(`SELECT m.id, m.seq, m.author_kind, m.member_id, m.mentions, m.turn_id, m.hidden_at, t.chain_id, t.continues
               FROM messages m LEFT JOIN turns t ON t.id = m.turn_id
-              WHERE m.room_id = ? AND m.seq > ? AND m.author_kind != 'system' ORDER BY m.seq`)
+              WHERE m.room_id = ? AND m.seq > ? AND (m.author_kind != 'system' OR m.turn_id IS NOT NULL) ORDER BY m.seq`)
       .all(roomId, seq)
       .map((r: any) => ({
         id: r.id as string,
+        seq: r.seq as number,
         roomId,
         authorKind: r.author_kind as Message["authorKind"],
         memberId: r.member_id as string | null,
         mentions: j<string[]>(r.mentions, []),
         turnId: r.turn_id as string | null,
         chainId: r.chain_id as string | null,
+        continues: r.continues ? j<string[]>(r.continues, []) : [],
         hiddenAt: r.hidden_at as number | null,
       }));
   }
   /** The replies a turn wrote (several when a message came in while it worked), in order. */
   repliesOf(turnId: string): (Message & { seq: number })[] {
     return this.db.query("SELECT * FROM messages WHERE turn_id = ? AND author_kind = 'agent' ORDER BY seq").all(turnId).map((r: any) => ({ ...toMessage(r), seq: r.seq }));
+  }
+  /**
+   * Replies in a chat that weren't written there: brought in from an agent's own app, or copied from another chat. Nothing
+   * is known of what was done in them. `first`: the chat's first reply is one.
+   */
+  outsideReplies(roomId: string): { some: boolean; first: boolean } {
+    const first = this.db.query("SELECT turn_id IS NULL AS outside FROM messages WHERE room_id = ? AND author_kind = 'agent' ORDER BY seq LIMIT 1").get(roomId) as { outside: number } | null;
+    return { some: !!this.db.query("SELECT 1 FROM messages WHERE room_id = ? AND author_kind = 'agent' AND turn_id IS NULL LIMIT 1").get(roomId), first: !!first?.outside };
   }
   /** Removes a room's messages from `fromSeq` on (a rewind); returns their ids. */
   deleteMessagesFrom(roomId: string, fromSeq: number): string[] {
@@ -890,6 +929,10 @@ export class Store {
   saidAfter(roomId: string, afterSeq: number): boolean {
     return !!this.db.query("SELECT 1 FROM messages WHERE room_id = ? AND seq > ? AND author_kind != 'system' LIMIT 1").get(roomId, afterSeq);
   }
+  /** The newest message there was in a chat at a time (Message.seq); 0: none. */
+  newestBy(roomId: string, at: number): number {
+    return (this.db.query("SELECT MAX(seq) AS seq FROM messages WHERE room_id = ? AND created_at <= ?").get(roomId, at) as { seq: number | null }).seq ?? 0;
+  }
   /** How many messages there are up to this one (Crosstalk's own lines aside). */
   saidUpTo(roomId: string, seq: number): number {
     return (this.db.query("SELECT COUNT(*) AS n FROM messages WHERE room_id = ? AND seq <= ? AND author_kind != 'system'").get(roomId, seq) as { n: number }).n;
@@ -937,8 +980,8 @@ export class Store {
   insertTurn(t: Turn) {
     this.db
       .query(
-        `INSERT INTO turns (id,room_id,member_id,trigger_message_id,reply_message_id,hop,chain_id,status,error,usage,created_at,started_at,ended_at,provider,origin)
-         VALUES ($id,$roomId,$memberId,$trig,$reply,$hop,$chain,$status,$error,$usage,$createdAt,$startedAt,$endedAt,(SELECT provider FROM members WHERE id = $memberId),$origin)`,
+        `INSERT INTO turns (id,room_id,member_id,trigger_message_id,reply_message_id,hop,chain_id,status,error,usage,created_at,started_at,ended_at,provider,origin,continues)
+         VALUES ($id,$roomId,$memberId,$trig,$reply,$hop,$chain,$status,$error,$usage,$createdAt,$startedAt,$endedAt,(SELECT provider FROM members WHERE id = $memberId),$origin,$continues)`,
       )
       .run({
         id: t.id,
@@ -949,6 +992,7 @@ export class Store {
         hop: t.hop,
         chain: t.chainId,
         origin: t.origin ?? null,
+        continues: t.continues?.length ? JSON.stringify(t.continues) : null,
         status: t.status,
         error: t.error,
         usage: t.usage ? JSON.stringify(t.usage) : null,
@@ -964,7 +1008,7 @@ export class Store {
     this.db
       .query(
         `UPDATE turns SET reply_message_id=$reply, status=$status, error=$error, usage=$usage, started_at=$s, ended_at=$e,
-         trigger_message_id=$trigger, hop=$hop, chain_id=$chain, origin=$origin, wait=$wait WHERE id=$id`,
+         trigger_message_id=$trigger, hop=$hop, chain_id=$chain, origin=$origin, wait=$wait, continues=$continues WHERE id=$id`,
       )
       .run({
         id,
@@ -977,10 +1021,24 @@ export class Store {
         error: n.error,
         usage: n.usage ? JSON.stringify(n.usage) : null,
         wait: n.wait ? JSON.stringify(n.wait) : null,
+        continues: n.continues?.length ? JSON.stringify(n.continues) : null,
         s: n.startedAt,
         e: n.endedAt,
       });
     return n;
+  }
+  /** Notes with a turn what it told its agent (News), once a reply has gone on from that. */
+  noteNews(turnId: string, news: News[]) {
+    const r = this.db.query("SELECT news FROM turns WHERE id = ?").get(turnId) as { news: string | null } | null;
+    this.db.query("UPDATE turns SET news = ? WHERE id = ?").run(JSON.stringify([...newsOf(j(r?.news ?? null, [])), ...news]), turnId);
+  }
+  /** What a member's turns with replies after the message at `seq` had told it (News.read), taken off them. */
+  takeNews(memberId: string, seq: number): News[] {
+    const rows = this.db
+      .query("SELECT id, news FROM turns t WHERE member_id = ? AND news IS NOT NULL AND (SELECT MIN(seq) FROM messages WHERE turn_id = t.id AND author_kind = 'agent') > ? ORDER BY started_at, rowid")
+      .all(memberId, seq) as { id: string; news: string }[];
+    for (const r of rows) this.db.query("UPDATE turns SET news = NULL WHERE id = ?").run(r.id);
+    return rows.flatMap((r) => newsOf(j(r.news, [])).map((n) => ({ ...n, read: r.id })));
   }
   /** Replies waiting for a usage limit to reset: picked up again when the hub starts (Engine.checkWaits). */
   waitingTurns(): Turn[] {
@@ -1018,6 +1076,10 @@ export class Store {
       .query("SELECT * FROM turns WHERE member_id = ? AND status IN ('done','error','stopped') AND started_at IS NOT NULL ORDER BY started_at DESC, rowid DESC LIMIT 1")
       .get(memberId);
     return r ? toTurn(r) : null;
+  }
+  /** The turn a member was on at a time, or had been on last by then. */
+  turnAt(memberId: string, at: number): string | null {
+    return (this.db.query("SELECT id FROM turns WHERE member_id = ? AND started_at <= ? ORDER BY started_at DESC, rowid DESC LIMIT 1").get(memberId, at) as { id: string } | null)?.id ?? null;
   }
   /** The turns that answered (or tried to answer) one message. */
   turnsFor(messageId: string): Turn[] {
@@ -1148,8 +1210,8 @@ export class Store {
     const last = this.db
       .query("SELECT ts, json FROM usage_history WHERE provider = ? ORDER BY ts DESC, rowid DESC LIMIT 1")
       .get(key) as { ts: number; json: string } | null;
-    // A new login in the same Claude profile should get its first point immediately.
-    const prior: UsageSnapshot | null = u.provider === "claude" && last ? JSON.parse(last.json) : null;
+    // Somebody else signed in to the same account should get their first point immediately.
+    const prior: UsageSnapshot | null = last ? JSON.parse(last.json) : null;
     if (!last || u.updatedAt - last.ts > 10 * 60_000 || (prior && (prior.account !== u.account || prior.plan !== u.plan))) {
       this.db.query("INSERT INTO usage_history (provider, ts, json) VALUES (?,?,?)").run(key, u.updatedAt, JSON.stringify(u));
     }
@@ -1166,11 +1228,11 @@ export class Store {
     return (this.db.query("SELECT json FROM usage").all() as any[]).map((r) => JSON.parse(r.json));
   }
   usageHistory(provider: Provider, sinceMs: number, accountId?: string): UsageSnapshot[] {
-    const current = provider === "claude" ? this.getUsage(provider, accountId) : null;
-    if (provider === "claude" && !current) return [];
+    const current = this.getUsage(provider, accountId);
+    if (!current) return [];
     const rows = this.db.query("SELECT json FROM usage_history WHERE provider = ? AND ts >= ? ORDER BY ts").all(usageKey(provider, accountId), sinceMs) as { json: string }[];
-    // Keep historical measurements, but don't show a previous login's email or limits on this plan's chart.
-    return rows.map((r): UsageSnapshot => JSON.parse(r.json)).filter((u) => !current || (u.account === current.account && u.plan === current.plan));
+    // Keep historical measurements, but don't show a previous login's on this one's chart.
+    return rows.map((r): UsageSnapshot => JSON.parse(r.json)).filter((u) => u.account === current.account);
   }
 
   // ---------- devices & pairing ----------

@@ -4,6 +4,7 @@
 
 import { CHAT_PROVIDERS, groupAnswers, isGroupChat, isServiceOnlyAgent, parseMentions, PROVIDER_INFO, settingsPath, slugHandle, turnOrder, type AgentAccount, type ChatProvider, type GroupAnswers, type Member, type Message, type Provider, type Room, type Turn } from "@crosstalk/shared";
 import { accountDescription } from "./accounts";
+import { accountState } from "./accountsList";
 import { serviceWhere, serviceWhereWords, type ServiceWhere } from "./chatIdentity";
 
 export { isGroupChat };
@@ -167,7 +168,7 @@ export function groupAgentOptions(input: { accounts: readonly AgentAccount[]; pr
     if (!st?.installed) continue;
     for (const a of mine) {
       if (a.id === "default") continue;
-      const why = a.signedIn === false ? (a.kind === "signin" || !a.kind ? "Not signed in" : a.kind === "apikey" ? "Key not working" : "Not answering") : null;
+      const why = a.signedIn === false ? accountState(a, null, null).text : null;
       if (a.kind === "endpoint") {
         if (!a.endpoint) continue;
         const model = a.endpoint.models[0] ?? null;
@@ -226,9 +227,10 @@ export function readersOf(members: readonly Member[], seq: number | undefined): 
  * `after`: the messages since it. Another agent's reply there doesn't count (everyone in turn: the first answered, the
  * next was stopped), but one of theirs does: a reply that failed before it read the message has Try again under it.
  */
-export function notAnswered(room: RoomRoute, members: readonly Member[], message: { seq?: number; text: string; mentions: string[] } | undefined, busy: boolean, after: readonly Pick<Message, "authorKind" | "memberId">[] = []): Member[] {
+export function notAnswered(room: RoomRoute, members: readonly Member[], message: { seq?: number; text: string; mentions: string[]; hiddenFor?: string[] } | undefined, busy: boolean, after: readonly Pick<Message, "authorKind" | "memberId">[] = []): Member[] {
   if (!message || busy || typeof message.seq !== "number" || members.some((m) => m.readSeq === undefined)) return [];
-  const named = message.mentions.map((id) => members.find((m) => m.id === id)).filter((m): m is Member => !!m);
+  // Hidden from other models, it's for whom it was said to, whoever leads now.
+  const named = (message.hiddenFor ?? message.mentions).map((id) => members.find((m) => m.id === id)).filter((m): m is Member => !!m);
   // Build & review: the builder answers you (the reviewer gets its work after).
   const chat = whoAnswers(room, members, "");
   const targets = named.length ? named : chat.how === "review" ? chat.who.slice(0, 1) : chat.who;

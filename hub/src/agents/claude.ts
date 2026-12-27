@@ -1,10 +1,11 @@
 import { settingsPath } from "@crosstalk/shared";
 import type { BackgroundTask, PermissionMode, UsageWindow } from "@crosstalk/shared";
-import { autoCompactLimit, CHAT_TOOL_NAMES, endpointOutputLimit, HELPER_TOOL_NAMES, ROOM_TOOL_NAMES, type AgentDriver, type DriverContext, type TurnInput, type TurnResult, type TurnSink } from "./driver";
+import { autoCompactLimit, CHAT_TOOL_NAMES, ConversationGone, endpointOutputLimit, HELPER_TOOL_NAMES, ROOM_TOOL_NAMES, type AgentDriver, type DriverContext, type TurnInput, type TurnResult, type TurnSink } from "./driver";
 import { claudeLimitHit } from "./limits";
 import { claudeAuthHit, claudeMarksOrigin } from "./stale-login";
 import { describeToolCall } from "../mcp/describe";
-import { claudeProjectsDir, claudeSessionsInUse, claudeTranscriptPath } from "../local-sessions";
+import { claudeProjectsDir, claudeSessionsInUse, claudeTranscriptPath, copyClaudeTranscript } from "../local-sessions";
+import { extraClaudeFolder, sharedMcpServers, sharedNotesDir } from "../providers/claudeSetup";
 import { closeSync, fstatSync, mkdirSync, openSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HOME, RUN_DIR } from "../config";
@@ -83,9 +84,13 @@ export const claudeSupports = {
   thinkingDisplay: true,
   /** --resume-session-at (a fork that ends where a chat was duplicated) */
   resumeAt: true,
+  /** --allow-account-switch (going on in a conversation another sign-in began) */
+  accountSwitch: true,
 };
 /** What Claude Code says (and exits) when a fork's end isn't in the conversation it resumes (the original was rewound). */
 const FORK_POINT_GONE = /No message found with message\.uuid/i;
+/** It has no such conversation: it deletes those nobody used for 30 days (cleanupPeriodDays), or their files were removed. */
+const CONVERSATION_GONE = /No conversation found with session ID/i;
 
 /** Claude Code's tools that schedule a prompt for later in the same process (session-only unless made durable). */
 const SCHEDULE_TOOLS = new Set(["CronCreate", "CronDelete", "ScheduleWakeup"]);
@@ -188,9 +193,10 @@ export class ClaudeDriver implements AgentDriver {
   /** A copy of the session was made (or is being made) for this chat: later processes continue the copy. */
   private forked: boolean;
   private forking = false;
-  /** Where the running process's fork ends (--resume-session-at), and whether that point turned out to be gone. */
+  /** Where the running process's fork ends (--resume-session-at). */
   private forkAtUsed: string | null = null;
-  private forkAtGone = false;
+  /** This process said it has no such conversation. */
+  private gone = false;
   /**
    * The model a chat left on "Default" runs on, saved when its first process reported it, so it stays the same model
    * for the chat's life (a later default, after an update, doesn't move a running chat).
@@ -256,8 +262,11 @@ export class ClaudeDriver implements AgentDriver {
       // The person chose another account for helper work (helpers.ts): the tools that hand work to it.
       ...(chat?.helpers && !chat.ephemeral ? { CROSSTALK_HELPERS: "1" } : {}),
     };
+    // On an extra sign-in: what the person set up for Claude Code on this machine that isn't in its own folder (claudeSetup.ts).
+    const extra = extraClaudeFolder(env);
     const mcpConfig = {
       mcpServers: {
+        ...(extra ? sharedMcpServers(extra, room.cwd) : {}),
         crosstalk: { type: "stdio", command: mcp.command, args: mcp.args, env: { ...mcp.env, CROSSTALK_EXPOSE_APPROVE: "1", ...toolset } },
       },
     };
@@ -271,7 +280,7 @@ export class ClaudeDriver implements AgentDriver {
     // A duplicated chat: its first process forks the original's session (up to where it was duplicated, when that's
     // known); later ones continue the copy.
     const fork = !!(chat?.fork && this.sessionId && !this.forked);
-    const forkAt = fork && claudeSupports.resumeAt && !this.forkAtGone && typeof this.ctx.session.forkAt === "string" && /^\w[\w-]{0,63}$/.test(this.ctx.session.forkAt) ? this.ctx.session.forkAt : null;
+    const forkAt = fork && claudeSupports.resumeAt && typeof this.ctx.session.forkAt === "string" && /^\w[\w-]{0,63}$/.test(this.ctx.session.forkAt) ? this.ctx.session.forkAt : null;
     this.forkAtUsed = forkAt;
     // Jobs scheduled in an earlier process went with it.
     const scheduledBefore = this.waitingJobs() ? this.scheduled.size : 0;
@@ -311,6 +320,8 @@ export class ClaudeDriver implements AgentDriver {
     if (effort) args.push("--effort", effort);
     // Ultracode (Claude plans big tasks and runs several agents in parallel) is a per-session setting, not an effort level.
     const settings: Record<string, unknown> = { disableAllHooks: false };
+    const notes = extra ? sharedNotesDir(extra, room.cwd) : null;
+    if (notes) settings.autoMemoryDirectory = notes;
     if (member.config?.ultracode === true && !chat?.ephemeral) settings.ultracode = true;
     // Summarize older messages once the conversation reaches this size, instead of near the model's limit.
     const compactAt = autoCompactLimit(member.config, this.ctx.endpoint);
@@ -344,7 +355,8 @@ export class ClaudeDriver implements AgentDriver {
     settings.env = lock;
     // In a file only this user can read, like the MCP config: an allowed command can carry a secret it was given.
     args.push("--settings", this.writeSettings(settings));
-    if (this.sessionId) args.push("--resume", this.sessionId);
+    // Whoever's sign-in the conversation began on: Crosstalk brought it here because the person switched the chat's account.
+    if (this.sessionId) args.push("--resume", this.sessionId, ...(claudeSupports.accountSwitch ? ["--allow-account-switch"] : []));
     if (fork) {
       args.push("--fork-session");
       if (forkAt) args.push("--resume-session-at", forkAt);
@@ -394,6 +406,7 @@ export class ClaudeDriver implements AgentDriver {
     this.claudeState = null; // until this one says
     this.lastTotal = null; // a new process starts again from part of the old total: its first reply has nothing to difference from
     this.stderrTail = "";
+    this.gone = false;
     this.capabilities = new Set();
     this.modelChecked = false; // until its init names the chat's model, nothing is handed to it mid-reply (steer)
     void this.readStdout(proc);
@@ -408,8 +421,8 @@ export class ClaudeDriver implements AgentDriver {
       // What it ran in the background ended with it, and nothing is left to report that.
       this.workGone(scheduledThen);
       const t = this.turn && this.turn.proc === proc ? this.turn : null;
-      // An older Claude Code that doesn't know --thinking-display (or --resume-session-at) exits at once: drop the
-      // option and resend.
+      // An older Claude Code that doesn't know one of the newer options (claudeSupports) exits at once: drop the option and
+      // resend.
       await Bun.sleep(50); // let the stderr reader catch up
       let dropped: string | null = null;
       if (claudeSupports.thinkingDisplay && /unknown option.*thinking-display/i.test(this.stderrTail)) {
@@ -418,20 +431,17 @@ export class ClaudeDriver implements AgentDriver {
       } else if (claudeSupports.resumeAt && /unknown option.*resume-session-at/i.test(this.stderrTail)) {
         claudeSupports.resumeAt = false;
         dropped = "this Claude Code doesn't support --resume-session-at; a duplicated chat's copy takes the whole conversation";
+      } else if (claudeSupports.accountSwitch && /unknown option.*allow-account-switch/i.test(this.stderrTail)) {
+        claudeSupports.accountSwitch = false;
+        dropped = "this Claude Code doesn't have --allow-account-switch; it goes on in any sign-in's conversation without it";
       } else if (this.forkAtUsed && FORK_POINT_GONE.test(this.stderrTail)) {
         // The original was rewound (or edited) since it was duplicated: the point the copy ends at isn't in its
-        // conversation any more. The copy forks all of it, as it is now, and says so.
-        this.forkAtGone = true;
-        dropped = `a duplicated chat's fork point (${this.forkAtUsed}) isn't in the original's conversation any more; its copy takes the whole conversation`;
-        if (t) {
-          t.sink.saveSession({ forkAt: null });
-          t.sink.activity({
-            kind: "notice",
-            title: "The original chat changed since this copy was made",
-            detail: "It was rewound or edited after it was duplicated, so this copy starts from that chat as it is now. Ask about anything you need from the messages above.",
-            status: "done",
-          });
-        }
+        // conversation any more. Never all of that instead: what was said there since is no part of the copy.
+        if (t) return t.done({ ok: false, gone: "original", error: "The original chat changed since this copy was made." });
+      } else if (this.gone || (this.sessionId && CONVERSATION_GONE.test(this.stderrTail))) {
+        this.gone = true;
+        if (this.fetchConversation()) dropped = "the conversation was kept under another folder; copied to this chat's";
+        else if (t) return t.done({ ok: false, gone: true, error: "Claude Code doesn't have this chat's earlier conversation any more." });
       }
       if (dropped) {
         log.info(dropped);
@@ -481,7 +491,7 @@ export class ClaudeDriver implements AgentDriver {
       // Two Claude Code processes writing one session would corrupt it: a session that's open in the Claude app is
       // only continued from a copy.
       const chat = this.ctx.chat;
-      if (chat && this.sessionId && !(chat.fork && !this.forked) && ClaudeDriver.sessionsInUse().has(this.sessionId)) {
+      if (chat && !(chat.fork && !this.forked) && this.openInApp()) {
         return { ok: false, error: "This chat is open in the Claude app right now. Close it there, then tap Try again. Or duplicate this chat to go on in a copy." };
       }
       sink.status("Starting Claude Code", "thinking");
@@ -1246,9 +1256,14 @@ export class ClaudeDriver implements AgentDriver {
           t.receipt.result = ev;
           return;
         }
-        // Where a duplicated chat's fork ends isn't in the conversation (it's said, and Claude Code exits): the exit
-        // tries again without it, in this same turn.
-        if (this.forkAtUsed && ev.is_error && FORK_POINT_GONE.test(`${ev.result ?? ""} ${Array.isArray(ev.errors) ? ev.errors.join(" ") : ""}`)) return;
+        // Where a duplicated chat's fork ends isn't in the conversation: Claude Code exits, and that says so.
+        const errors = ev.is_error ? `${ev.result ?? ""} ${Array.isArray(ev.errors) ? ev.errors.join(" ") : ""}` : "";
+        if (this.forkAtUsed && FORK_POINT_GONE.test(errors)) return;
+        // Nor when it doesn't have the conversation at all.
+        if (this.sessionId && CONVERSATION_GONE.test(errors)) {
+          this.gone = true;
+          return;
+        }
         this.lastResultAt = Date.now();
         if (t.placeholder && !t.realOutput && !ev.is_error) {
           // The result for that notification, not for the human's message: keep the turn open for the real reply.
@@ -1427,7 +1442,24 @@ export class ClaudeDriver implements AgentDriver {
     if (this.owedTurn()) return false;
     if (this.waitingJobs()) return false;
     // Ending ours would leave this chat unable to continue the conversation while the app has it open.
-    return !(this.proc && this.sessionId && ClaudeDriver.sessionsInUse().has(this.sessionId));
+    return !(this.proc && this.openInApp());
+  }
+
+  /** Whether the Claude app or a terminal has this conversation open. They use the main sign-in's folder: an extra account's copy is its own. */
+  private openInApp(): boolean {
+    return !!this.sessionId && !extraClaudeFolder(this.ctx.env) && ClaudeDriver.sessionsInUse().has(this.sessionId);
+  }
+
+  /** Claude Code finds a conversation only from the folder it was in: one that's there under another folder is copied to this chat's. */
+  private fetchConversation(): boolean {
+    const projects = claudeProjectsDir(this.ctx.env.CLAUDE_CONFIG_DIR || undefined);
+    const path = this.sessionId ? claudeTranscriptPath(this.sessionId, projects) : null;
+    try {
+      return !!path && !!copyClaudeTranscript(path, this.ctx.room.cwd, projects)?.length;
+    } catch (e) {
+      log.warn(`couldn't copy the conversation to this chat's folder: ${e}`);
+      return false;
+    }
   }
 
   /** Which Claude Code message (our own uuid) carried each of the human's messages: what a rewind goes back to. */
@@ -1464,10 +1496,18 @@ export class ClaudeDriver implements AgentDriver {
     if (!target) throw new Error("This message can't be rewound to: it was sent before rewinding existed, or from another app.");
     if (this.turn && !this.turn.settled) throw new Error("Stop the agent first.");
     if (!this.proc) {
-      if (this.sessionId && ClaudeDriver.sessionsInUse().has(this.sessionId)) throw new Error("This chat is open in the Claude app right now. Close it there first.");
+      if (this.openInApp()) throw new Error("This chat is open in the Claude app right now. Close it there first.");
       this.spawn();
     }
-    const r = await this.control({ subtype: "rewind_conversation", target_message_uuid: target });
+    // One that can't open the conversation exits instead of answering.
+    const proc = this.proc!;
+    const left = proc.exited.then(async () => {
+      await Bun.sleep(100); // what it said is read by then (the exit handler)
+      if (this.gone) throw new ConversationGone("Claude Code doesn't have this chat's earlier conversation any more.");
+      throw new Error("Claude Code stopped before it went back to that message. Try again.");
+    });
+    left.catch(() => {});
+    const r = await Promise.race([this.control({ subtype: "rewind_conversation", target_message_uuid: target }), left]);
     // Most often its conversation was summarized since (it does that when one gets long): it can't go back past that.
     if (r?.rewound === false) throw new Error("Claude Code can't go back to before that message, usually because it has summarized the earlier messages since.");
     return [...this.refs].filter(([, uuid]) => uuid === target).map(([id]) => id);
@@ -1595,6 +1635,8 @@ function friendlyError(s: string): string {
   // The sign-in went stale (the engine starts Claude Code again and checks it; these words are for when it can't).
   if (/OAuth session expired|could not be refreshed|Login expired|OAuth token revoked/i.test(s)) return `Claude Code's sign-in on this machine stopped working. Sign in to it again (${settingsPath("agent-claude", "Sign in")}), then tap Try again.`;
   if (/another Claude Code process is refreshing it/i.test(s)) return "Claude Code couldn't renew its sign-in: another Claude Code on the machine was renewing it at the same moment. Tap Try again in a minute.";
+  // Anthropic stopped the account until its owner shows an ID (support.claude.com, "Identity verification on Claude").
+  if (/identity verification (?:is )?required/i.test(s)) return "Anthropic wants to check who you are before this account can go on. Open claude.ai (for an API key: platform.claude.com) with the same account and follow what it asks: have a photo ID and your phone ready. Then tap Try again. Another account or agent can go on meanwhile.";
   if (/not scoped to a workspace|anthropic-workspace-id/i.test(s))
     return `This API key covers your whole organization, so Claude needs to know which workspace to bill. Open ${settingsPath("agent-claude", "Key & workspace")}, and add the workspace ID (wrkspc_…) from the Claude Console → Settings → Workspaces.`;
   if (/invalid api key|x-api-key|api key/i.test(s) && !/not logged in|please run \/login/i.test(s)) return `Claude Code couldn't use the API key: ${s}`;

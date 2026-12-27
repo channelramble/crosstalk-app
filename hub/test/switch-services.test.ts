@@ -137,7 +137,7 @@ function hub(knobs: Record<string, string> = {}) {
 }
 
 describe("another account of the same agent", () => {
-  test("a second Claude account and back: each goes on in its own conversation, in its own folder", async () => {
+  test("a second Claude account and back: one conversation, in the folder of whoever answers", async () => {
     const h = hub();
     const work = h.app.providers.addAccount("claude", "Work").id;
     const workHome = h.app.providers.accountDir("claude", work);
@@ -150,18 +150,36 @@ describe("another account of the same agent", () => {
     await c.switchTo("claude", { account: work });
     expect(c.said()[0]).toContain("to Claude Code (Work)");
     await c.ask("Now the exporter");
+    expect(h.claude.got()[1]).toBe("Now the exporter");
+    expect(flag(h.claude.starts()[1], "--resume")).toBe(SESSION);
+    expect(made[1].env.CLAUDE_CONFIG_DIR).toBe(workHome);
+    expect(await c.plan("claude")).toMatchObject({ same: true, back: false, rereads: "plan" });
+    await c.switchTo("claude");
+    await c.ask("And the docs?");
+    expect(flag(h.claude.starts()[2], "--resume")).toBe(SESSION);
+    expect(h.claude.got()[2]).toBe("And the docs?");
+    expect(made[2].env.CLAUDE_CONFIG_DIR).toBe(h.home.claude);
+  });
+
+  test("with nothing to go on in there, the second account is told the chat, and each goes back to its own conversation", async () => {
+    const h = hub();
+    const work = h.app.providers.addAccount("claude", "Work").id;
+    registerProvider(claudeProvider);
+    await h.app.providers.refreshAccount("claude", work);
+    const c = h.chat();
+    await c.ask("Fix the importer"); // its transcript isn't there (the stand-in writes none)
+    await c.switchTo("claude", { account: work });
+    await c.ask("Now the exporter");
     expect(h.claude.got()[1]).toContain("Fix the importer");
     expect(flag(h.claude.starts()[1], "--resume")).toBeNull();
-    expect(made[1].env.CLAUDE_CONFIG_DIR).toBe(workHome);
     expect(made[1].readable).toContain(join(recordPath(c.id), ".."));
-    c.transcript(workHome);
+    c.transcript(h.home.claude);
     expect((await c.plan("claude")).back).toBe(true);
     await c.switchTo("claude");
     await c.ask("And the docs?");
     expect(flag(h.claude.starts()[2], "--resume")).toBe(SESSION);
     expect(h.claude.got()[2]).toContain("Now the exporter");
     expect(h.claude.got()[2]).not.toContain("Fix the importer");
-    expect(made[2].env.CLAUDE_CONFIG_DIR).toBe(h.home.claude);
   });
 });
 

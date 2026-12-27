@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { codexAnswerTo, codexQuestionReply, parseCodexQuestionReply, type Approval } from "@crosstalk/shared";
-import { answerText, countdown, questionOutcome, startsWhenSeen } from "./answers";
+import { answerText, cardsBelow, countdown, questionOutcome, startsWhenSeen } from "./answers";
 
 describe("answers to Codex's questions", () => {
   const id = JSON.stringify(["request_user_input_async", "audience-question", 0]);
@@ -87,4 +87,15 @@ describe("question cards", () => {
     expect(questionOutcome(card({ status: "expired", autoResolveAt: 120_000, decidedAt: 30_000 }))).toBe("expired");
     expect(questionOutcome(card({ status: "expired", decidedAt: 30_000 }))).toBe("expired");
   });
+});
+
+test("a card whose reply isn't loaded stands below the chat, also when an answer to that reply is there", () => {
+  const card = (id: string, turnId: string | null) => ({ id, turnId }) as Approval;
+  const cards = [card("here", "t1"), card("earlier", "t2"), card("ofNone", null)];
+  const messages = [
+    { authorKind: "agent", turnId: "t1" },
+    { authorKind: "human", turnId: "t2" },
+    { authorKind: "system", turnId: "t2" },
+  ] as const;
+  expect(cardsBelow(cards, messages).map((a) => a.id)).toEqual(["earlier", "ofNone"]);
 });

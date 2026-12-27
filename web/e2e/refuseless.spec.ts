@@ -597,7 +597,7 @@ test("a Refuseless service on OpenCode is a row in New chat, its chat is Refusel
     await chatSettingsAll(page);
     const chatSettings = page.getByRole("dialog", { name: "Chat settings", exact: true });
     await expect(chatSettings.getByText(/· driven by OpenCode\.$/)).toBeVisible();
-    await expect(chatSettings.getByText(/helper agents follow/)).toHaveCount(0);
+    await expect(chatSettings.getByText(/helpers follow/)).toHaveCount(0);
     const chatEffort = effortSteps(chatSettings);
     await expect(effortInForce(chatSettings)).toHaveAttribute("data-value", "max");
     await noHorizontalOverflow(page);

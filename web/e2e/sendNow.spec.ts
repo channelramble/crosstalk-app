@@ -255,7 +255,7 @@ test("a usage limit stops the reply your message waits behind: it says when it g
     const paused = page.locator(".send-now.paused");
     await expect(paused).toHaveText(/^Paused until your usage limit resets at (\w{3} )?\d{1,2}:\d{2}\s?[AP]M\. Your message goes first when it does\.$/, { timeout: 15_000 });
     await expect(paused).toHaveAttribute("role", "status");
-    await expect(page.getByText("being answered already", { exact: false })).toHaveCount(0);
+    await expect(page.getByText("already answering", { exact: false })).toHaveCount(0);
     // Nothing offered while the account has nothing to answer with: no Interrupt, no Try again under the message. The
     // honest way on is the waiting line's Try now.
     await expect(page.locator(".msg-quiet")).toHaveCount(0);

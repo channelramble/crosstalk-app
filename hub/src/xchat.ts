@@ -12,7 +12,7 @@ import { existsSync, lstatSync, readlinkSync, statSync, realpathSync } from "nod
 import { homedir } from "node:os";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { HOME } from "./config";
-import { settingsPath, DEFAULT_ACCOUNT, PROVIDER_INFO, type Member, type Message, type MessageVia, type PermissionMode, type Provider, type Room } from "@crosstalk/shared";
+import { settingsPath, DEFAULT_ACCOUNT, PROVIDER_INFO, memberAccount, type Member, type Message, type MessageVia, type PermissionMode, type Provider, type Room } from "@crosstalk/shared";
 import type { App } from "./app";
 import { HttpError } from "./engine/engine";
 import { chatNameFor } from "./chatName";
@@ -241,8 +241,10 @@ export class CrossChat {
       return { id: m.id, seq: m.seq, from: this.from(m, members), text, at: m.createdAt, status: m.status, cut: m.text.length > max ? m.text.length - max : null };
     };
     if (opts.seq) {
-      const one = this.app.store.messagesBySeq(room.id, [Math.floor(Number(opts.seq))])[0];
-      if (!one) throw new HttpError(404, `No message #${opts.seq} in "${this.nameOf(room)}"`, "not_found");
+      const seq = Math.floor(Number(opts.seq));
+      // As the list below reads them: also one that's still being written.
+      const one = this.app.store.listMessages(room.id, { limit: 1, beforeSeq: seq + 1 })[0];
+      if (one?.seq !== seq) throw new HttpError(404, `No message #${opts.seq} in "${this.nameOf(room)}"`, "not_found");
       if (!visible(one)) throw new HttpError(404, `The user keeps message #${opts.seq} from other agents.`, "private");
       return { hub: this.hub(), chat: this.summary(room), messages: [shape(one, READ_ONE)], older: null as number | null };
     }
@@ -374,7 +376,7 @@ export class CrossChat {
   /** A new chat started by another chat's agent: never more access than the sender has, in a folder that exists. */
   start(caller: Caller, body: unknown): { hub: XHub; chat: ChatSummary; messageId: string } {
     this.gate();
-    const b = (body ?? {}) as { agent?: unknown; title?: unknown; text?: unknown; folder?: unknown; maxPermission?: unknown; fromProvider?: unknown; model?: unknown; effort?: unknown; helperModel?: unknown; from?: { chatId?: unknown; chatName?: unknown; agent?: unknown }; requestId?: unknown };
+    const b = (body ?? {}) as { agent?: unknown; title?: unknown; text?: unknown; folder?: unknown; maxPermission?: unknown; fromProvider?: unknown; account?: unknown; model?: unknown; effort?: unknown; helperModel?: unknown; from?: { chatId?: unknown; chatName?: unknown; agent?: unknown }; requestId?: unknown };
     const provider = b.agent === "claude" || b.agent === "codex" ? b.agent : null;
     if (!provider) throw new HttpError(400, "Which agent: claude or codex?");
     const title = clean(b.title) || "From another chat";
@@ -387,8 +389,11 @@ export class CrossChat {
     const dup = this.dedupe(requestId, caller.hubId, "start");
     if (dup && this.app.store.getRoom(dup.roomId)) return { hub: this.hub(), chat: this.summary(this.app.store.getRoom(dup.roomId)!), messageId: dup.messageId };
     this.rate(caller.hubId, "start", RATE_STARTS);
-    const status = this.app.providers.forAccount(provider, DEFAULT_ACCOUNT, () => this.app.providers.get(provider));
-    if (!status?.installed || status.signedIn === false) throw new HttpError(409, `${PROVIDER_INFO[provider].name} isn't ${status?.installed ? "signed in" : "installed"} on ${this.app.machineName()}.`, "not_ready");
+    // The account of the chat that starts it, when it's one of this agent's on this machine; else your default for this agent.
+    const own = caller.hubId === this.app.hubId() && typeof b.account === "string" && this.app.providers.hasAccount(provider, b.account) ? b.account : null;
+    const account = this.app.providers.startsOn(provider, own);
+    const installed = this.app.providers.forAccount(provider, DEFAULT_ACCOUNT, () => this.app.providers.get(provider)).installed;
+    if (!installed || this.app.providers.signedIn(provider, account) === false) throw new HttpError(409, `${PROVIDER_INFO[provider].name} isn't ${installed ? "signed in" : "installed"} on ${this.app.machineName()}.`, "not_ready");
     let cwd: string | undefined;
     const inside = (parent: string, child: string) => {
       const rel = relative(parent, child);
@@ -437,20 +442,22 @@ export class CrossChat {
     const trusted = !this.fromElsewhere(caller) || !!this.app.hubSettings().agentsFromMachinesAct;
     const permissionMode = (["full", "auto", "edits", "ask"] as PermissionMode[]).find((mode) => rank(provider, mode) <= Math.min(ceiling, rank(provider, trusted ? def : "ask")))!;
     // The same model and effort as the agent that started it (when it's the same kind of agent), else this machine's defaults.
-    const inheritedModel = typeof b.model === "string" && /^[\w.:@/[\]-]{1,100}$/.test(b.model) ? b.model : undefined;
-    const inheritedEffort = typeof b.effort === "string" && /^[a-z]{2,12}$/.test(b.effort) ? b.effort : undefined;
-    const defaults = this.app.defaults().agent[provider];
-    // Defaults for another account may name a private endpoint's model, so they cannot authorize a main-account helper.
-    const mainDefaults = !defaults?.account || defaults.account === DEFAULT_ACCOUNT ? defaults : undefined;
-    const model = inheritedModel || mainDefaults?.model;
-    const effort = inheritedEffort || mainDefaults?.effort;
-    if (!model || !effort) throw new HttpError(409,
-      `Choose a model and effort for ${PROVIDER_INFO[provider].name}'s main account in ${settingsPath("defaults")} on ${clean(this.app.machineName())}, or start this chat yourself. The current chat's model and effort couldn't both be inherited, so no chat was started.`, "model_choice");
+    // An agent's own models are the same on all its plans and keys; a model server's are that server's alone.
+    const server = (id: string) => !!this.app.providers.endpointOf(provider, id);
+    const inheritedModel = !server(account) && typeof b.model === "string" && /^[\w.:@/[\]-]{1,100}$/.test(b.model) ? b.model : undefined;
+    const inheritedEffort = !server(account) && typeof b.effort === "string" && /^[a-z]{2,12}$/.test(b.effort) ? b.effort : undefined;
+    const saved = this.app.defaults().agent[provider];
+    const savedFor = saved?.account ?? DEFAULT_ACCOUNT;
+    const defaults = savedFor === account || (!server(savedFor) && !server(account)) ? saved : undefined;
+    const model = inheritedModel || defaults?.model;
+    const effort = inheritedEffort || defaults?.effort;
+    if (!model || (!effort && !server(account))) throw new HttpError(409,
+      `Choose a model and effort for ${PROVIDER_INFO[provider].name} in ${settingsPath("defaults")} on ${clean(this.app.machineName())}, or start this chat yourself. The current chat's model and effort couldn't both be inherited, so no chat was started.`, "model_choice");
     // Helpers come with the model: an inherited model brings the starting chat's helper model (none: they run on the
-    // chat's own), and the main sign-in's defaults bring theirs. Never defaults made for another account.
+    // chat's own), and the defaults' model brings theirs.
     const inheritedHelper = typeof b.helperModel === "string" && /^[\w.:@/[\]-]{1,100}$/.test(b.helperModel) ? b.helperModel : null;
-    const helperModel = inheritedModel ? inheritedHelper : mainDefaults?.helperModel ?? null;
-    const room = this.app.chats.create({ provider, name: title, account: DEFAULT_ACCOUNT, permissionMode, ...(cwd ? { cwd } : {}), model, effort, helperModel });
+    const helperModel = inheritedModel ? inheritedHelper : defaults?.helperModel ?? null;
+    const room = this.app.chats.create({ provider, name: title, account, permissionMode, ...(cwd ? { cwd } : {}), model, effort, helperModel });
     const via: MessageVia = { hubId: caller.hubId, machine: clean(caller.machine), chatId: clean(b.from?.chatId, 40), chatName: clean(b.from?.chatName), agent: clean(b.from?.agent) || "An agent", hop: 1, kind: "start" };
     const msg = this.app.engine.postRelayMessage(room.id, text, via, `${via.agent} · ${via.machine}`, (m) => this.recordIn(requestId, m.id, room.id, caller.hubId, "start"));
     log.info(`${via.agent} in "${via.chatName}" on ${via.machine} started "${room.name}"`);
@@ -797,13 +804,16 @@ export class CrossChat {
       }
       const budget = this.preflight(member, "start", true);
       if (typeof budget === "string") return budget.replace("Not sent", "Not started");
-      const same = args.agent === member.provider && (typeof member.config.account !== "string" || member.config.account === DEFAULT_ACCOUNT);
+      // The same agent goes on on this chat's plan, with its model. A key was picked for this chat alone: it isn't spent on
+      // by itself. A model server's models are nobody else's.
+      const account = memberAccount(member);
+      const same = args.agent === member.provider && !this.app.providers.endpointOf(member.provider, account);
       const session = this.app.store.getMemberSession(member.id);
       const pinned = session.modelRequested === member.model && typeof session.model === "string" ? session.model : null;
       const model = pinned || member.model;
       const effort = typeof member.config.effort === "string" ? member.config.effort : typeof session.effort === "string" ? session.effort : null;
       const helperModel = typeof member.config.helperModel === "string" && member.config.helperModel ? member.config.helperModel : null;
-      const body = { agent: args.agent, title, text, folder: args.folder, maxPermission: member.permissionMode, fromProvider: member.provider, from, requestId, ...(same && model ? { model } : {}), ...(same && effort ? { effort } : {}), ...(same && model && helperModel ? { helperModel } : {}) };
+      const body = { agent: args.agent, title, text, folder: args.folder, maxPermission: member.permissionMode, fromProvider: member.provider, from, requestId, ...(same && this.app.providers.onPlan(member.provider, account) ? { account } : {}), ...(same && model ? { model } : {}), ...(same && effort ? { effort } : {}), ...(same && model && helperModel ? { helperModel } : {}) };
       let started: { chat: ChatSummary; messageId: string };
       try { started = target.local ? this.start(this.selfCaller(), body) : await this.postRemote(target, "/api/machines/chats", body); }
       catch (e) { return this.refusal(e, target, null).replace(/^Not sent:/, "Not started:"); }

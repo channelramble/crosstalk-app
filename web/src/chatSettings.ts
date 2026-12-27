@@ -1,5 +1,6 @@
 import { claudeModelName, CHAT_PROVIDERS, EFFORT_LABELS, PROVIDER_INFO, heldWords, permissionInfo, type AgentDefaults, type ChatProvider, type Member, type ModelOption, type PermissionMode, type Provider } from "@crosstalk/shared";
 import { listedModel, sameModelId } from "./models";
+import { onlyFinishingHelpers } from "./sendNow";
 
 // A chat's settings sheet (views/ChatSettingsSheet.tsx) and the summary row under the message box (views/ChatControls.tsx):
 // the words they say and which sections a chat has, kept here so they can be tested without a screen.
@@ -94,16 +95,27 @@ export function chipWords(member: Pick<Member, "provider" | "model" | "resolvedM
 const BUSY = ["thinking", "working", "approval", "queued"];
 export const isBusy = (m: Pick<Member, "status">) => BUSY.includes(m.status);
 
+/** What a change made now waits for: "once Codex and its helpers finish". Null when nothing is at work. `helpers`: some of the agent's are. */
+export function waitWords(member: Pick<Member, "status" | "statusDetail">, agentName: string, helpers: boolean): string | null {
+  // While only helpers hold a change the status says "working" too, but no reply runs.
+  const reply = isBusy(member) && !onlyFinishingHelpers(member);
+  if (!helpers) return reply ? `once ${agentName} finishes this reply` : null;
+  return reply ? `once ${agentName} and its helpers finish` : `once ${agentName}'s helpers finish`;
+}
+
 /**
  * What happens when a choice is made, said next to it before it's made. "settings": the model, effort and its extras;
  * "permissions"; "account": a switch starts the agent fresh ("switch": the chat goes along, on machines that can do that).
  */
-export function whenWords(what: "settings" | "permissions" | "account" | "switch", member: Pick<Member, "status">, agentName: string): string {
-  const busy = isBusy(member);
+export function whenWords(what: "settings" | "permissions" | "account" | "switch", member: Pick<Member, "provider" | "status" | "statusDetail">, agentName: string, helpers: boolean): string {
   if (what === "switch") return "The chat goes along: another account knows what was said and done here.";
-  if (what === "account") return `Switching accounts starts ${agentName} fresh: it forgets what was said so far. The messages stay.${busy ? ` It happens once ${agentName} finishes this reply.` : ""}`;
-  if (busy) return `${agentName} is replying now. A change here applies once this reply ends.`;
-  return what === "permissions" ? `A change applies from ${agentName}'s next reply.` : `A change applies from ${agentName}'s next reply. The chat carries on as it is.`;
+  const waits = waitWords(member, agentName, helpers);
+  const next = `from ${agentName}'s next reply`;
+  if (what === "account") return `Switching accounts starts ${agentName} fresh: it forgets what was said so far. The messages stay.${waits ? ` It happens ${waits}.` : ""}`;
+  if (what === "settings") return waits ? `A change applies ${waits}.` : `A change applies ${next}. The chat carries on as it is.`;
+  // Codex is told with every reply what it may do: only allowing less waits for its helpers there (engine.ts changesSince).
+  if (helpers && member.provider === "codex") return `Allowing more applies ${waitWords(member, agentName, false) ?? next}. Allowing less applies ${waits}.`;
+  return `What you pick above applies ${waits ?? next}.`;
 }
 
 /** A change that's still waiting to apply (Member.held), as the sheet says it; null when nothing waits. */

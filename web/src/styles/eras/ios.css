@@ -3,50 +3,85 @@
  * When a separate texture is selected, only the miniature uses these finishes. The wallpaper lives in ios.ts.
  */
 
+/* iPhone OS 1 to 3: a silver strip behind the clock, grey steel bars, glossy balloons and square switches. */
 :root[data-era="ios3"],
 [data-theme-tile="ios3"] {
-  --ios-bar: linear-gradient(#acbfda, #5f7898 13%, #516e91 49%, #3e5d82 50%, #52759a);
-  --ios-key: linear-gradient(#819dbf 0%, #506e98 15%, #44618a 48%, #2a4971 50%, #466594);
+  --ios-strip: linear-gradient(#f1f6f9, #bfc4c7);
+  --ios-bar: linear-gradient(#cdd5df 0 1px, #b0bccc 1px, #64758b 10px, #5f7086 55%, #56677d);
+  --ios-key: linear-gradient(#8a9cb6, #61789a 48%, #4a6187 50%, #546c92);
   --ios-send: linear-gradient(#77a6f7, #386ac7 16%, #3160b7 49%, #0d419b 50%, #366ece);
   --ios-steel: linear-gradient(#fafbfe, #e2e7ed 48%, #ced6e1 49%, #edf0f5);
-  --ios-bubble: radial-gradient(100% 22px at 45% -8px, #fff 5%, #ffffffa6 80%, transparent 88%), linear-gradient(#d9ffad, #8bdf48 14px, #a5ec62 78%, #c5fa87);
-  --ios-outline: #587f37;
+  --ios-tray: linear-gradient(#babcbb 0 1px, #eaebed 1px, #e4e5e8 40%, #c5c6ca);
+  --ios-button: linear-gradient(#fff, #f3f4f6);
+  --ios-words: #304e87;
+  --ios-on: linear-gradient(#7e92b1, #55698c 48%, #44587b 50%, #536a90);
+  --ios-tabs: linear-gradient(#454545 0 1px, #232323 1px, #161616 50%, #000 50%);
+  --ios-cell: #fff;
+  --ios-bubble: radial-gradient(100% 22px at 45% -8px, #fff 5%, #ffffffa6 80%, transparent 88%), linear-gradient(#c5ec86, #a5d94f 14px, #aede55 78%, #c3e75f);
+  --ios-outline: #6b8a3a;
+  --ios-reply: linear-gradient(#f6f6f7, #cfcfd1 11px, #d6d7d9 24px, #dbdcde calc(100% - 14px), #e8e8e8);
+  --ios-reply-edge: #8f9092;
+  --ios-switch-on: linear-gradient(#2a5bb3, #3672dc 16%, #4085ec 49%, #4d8fef 50%, #76adfc);
+  --ios-reply-corners: 14px 14px 14px 5px;
+  --ios-gloss: radial-gradient(110% 91% at 50% -37%, #ffffffd6 10%, #ffffff4d 99%, transparent 100%), linear-gradient(#0003, transparent 80%, #fff3);
+  --ios-switch-edge: #7f7f7f;
   --ios-track: 4px;
   --ios-knob: 3px;
   --ios-field: 8px;
-  --ios-button: 6px;
+  --ios-corner: 8px;
 }
 
+/* iOS 6: the strip takes the bar's blue, everything is satin instead of glass, and switches are round. */
 :root[data-era="ios6"],
 [data-theme-tile="ios6"] {
-  --ios-bar: linear-gradient(#b8cae0, #637995 13%, #5e7494 26%, #536b8b 77%, #415777);
-  --ios-key: linear-gradient(#8a9fbf, #536e93 15%, #4a6489 44%, #385578 55%, #4f6b91);
+  --ios-strip: linear-gradient(#a3b6cf, #8ea5c3);
+  --ios-bar: linear-gradient(#cbd8e8 0 1px, #bac8da 1px, #5a789f 10px, #4f6d96 55%, #44628c);
+  --ios-key: linear-gradient(#93a6be, #6e86a6 20%, #4d6a96 52%, #41628e);
   --ios-send: linear-gradient(#87b1fd, #366fce 18%, #1a5ac2 47%, #104eb5 56%, #2266c9);
-  --ios-steel: repeating-linear-gradient(0deg, #20273b07 0 1px, transparent 1px 3px), linear-gradient(108deg, #fff7, transparent 58%, #fff7), linear-gradient(#f5f5f7, #cfd2d8);
+  --ios-steel: linear-gradient(#f9f9fa, #dfe1e5 50%, #d3d5da);
+  --ios-tray: linear-gradient(#a3abb8 0 1px, #f2f3f6 1px, #d5d9e1);
+  --ios-button: linear-gradient(#fbfbfc, #e4e6e9 50%, #d9dbe0);
+  --ios-words: #2c3440;
+  --ios-on: linear-gradient(#46525a, #2f3b43 50%, #20282d);
+  --ios-tabs: linear-gradient(#696969 0 1px, #2e2e2e 1px, #151515 50%, #000 50%);
+  --ios-cell: #f7f7f7;
   --ios-bubble: radial-gradient(100% 21px at 52% -7px, #fff, #ffffff66 82%, transparent 88%), linear-gradient(#98c8ff, #6daff7 13px, #8bceff 73%, #c2ebff);
   --ios-outline: #4176ad;
+  --ios-reply: linear-gradient(#fff, #eef0f3 9px, #e8eaee calc(100% - 12px), #f3f4f6);
+  --ios-reply-edge: #a2a8b2;
+  --ios-switch-on: linear-gradient(#006ecb, #007fe9 10%, #007fea 49%, #2792ed 51%, #65b1f2);
+  --ios-reply-corners: 16px 16px 16px 5px;
+  --ios-gloss: linear-gradient(#ffffff66, #ffffff1f 49%, transparent 50%, #0000001f);
+  --ios-switch-edge: #7d8894;
   --ios-track: 99px;
   --ios-knob: 50%;
   --ios-field: 20px;
-  --ios-button: 8px;
+  --ios-corner: 10px;
 }
 
-/* The original blue navigation bars, with a bright top bevel and a dark lower edge. */
-:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) :is(.topbar, .csb-head),
+/* The navigation bar over the page and over a sheet: a bright top edge, white words cut into it, darker keys. */
+:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) :is(.topbar, .csb-head, .dialog-head),
 :is([data-theme-tile="ios3"], [data-theme-tile="ios6"]) .tp-bar {
   background: var(--ios-bar);
   border-color: #314561;
-  box-shadow: inset 0 1px #f4f9ffcc, inset 0 -1px #1828427a, 0 1px 3px #1d304752;
+  box-shadow: inset 0 -1px #1828427a, 0 1px 3px #1d304752;
 }
-:root:is([data-era="ios3"], [data-era="ios6"]) :is(.topbar h1, .chat-title-btn, .topbar .sub, .csb-brand) {
+/* The strip behind the phone's clock has a finish of its own, over a bar that starts under it. */
+:root:is([data-era="ios3"], [data-era="ios6"]) .app.mobile::before {
+  background: var(--ios-strip);
+}
+:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat):not([data-nav="bottom"]) .app.mobile .topbar {
+  background: var(--ios-bar) 0 100% / 100% calc(100% - var(--safe-top)) no-repeat, #6b7c92;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) :is(.topbar h1, .chat-title-btn, .topbar .sub, .csb-brand, .dialog-head h3) {
   color: white;
   text-shadow: 0 -1px 1px #16273d;
 }
-:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) :is(.topbar, .csb-head) :is(.icon-btn, .btn.ghost, .machine-picker),
+:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) :is(.topbar, .csb-head, .dialog-head) :is(.icon-btn, .btn.ghost, .machine-picker),
 :is([data-theme-tile="ios3"], [data-theme-tile="ios6"]) .tp-dot {
   color: white;
   background: var(--ios-key);
-  border-radius: var(--ios-button);
+  border-radius: var(--ios-corner);
   border-color: #2a4260;
   box-shadow: inset 0 0 0 1px #1c345c99, inset 0 2px 1px #ffffff73, 0 1px #ffffff66;
   text-shadow: 0 -1px 1px #20324d;
@@ -63,22 +98,29 @@
   background: white;
   box-shadow: 0 -1px #20324d;
 }
-:root:is([data-era="ios3"], [data-era="ios6"]) :is(.topbar .icon-btn, .csb-head .icon-btn, .csb-tab, .btn.primary) > svg {
+:root:is([data-era="ios3"], [data-era="ios6"]) :is(.topbar .icon-btn, .csb-head .icon-btn, .dialog-head .icon-btn, .csb-tab, .btn.primary) > svg {
   filter: drop-shadow(0 -1px #182c46b0);
   stroke-width: 2.3;
 }
 
-/* Grouped white rows set into the striped table, with the same stripe running through the drawer and sheets. */
+/* Grouped white rows set into the striped table, with the same stripe running through the drawer and sheets. A chat
+   lies on plain pale blue instead, as Messages did. */
 :root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) :is(.dialog, .chat-sidebar) {
   background: var(--backdrop);
 }
+:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) .chat-sidebar.drawer {
+  background: var(--ios-strip) 0 0 / 100% var(--safe-top) no-repeat, var(--backdrop);
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) .messages {
+  background: #dbe2ec;
+}
 :root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) :is(.list-group, .card:not(.needs-you), .agent-card, .agent-hero, .cs-fold, .chat-status:not(.attention), .helpers, .choice-card:not(.on), .q-option:not(.on), .cs-card:not(.on)) {
-  background: linear-gradient(#fff, #fafbff);
+  background: var(--ios-cell);
   border-radius: 10px;
   border-color: #8c98a8;
   box-shadow: inset 0 1px 2px #465b771c, 0 1px #ffffffbc;
 }
-:root:is([data-era="ios3"], [data-era="ios6"]) :is(.csb-heading, .picker-title, .settings-heading, .section-title, .cs-part-title, .dialog-head h3, .msg .who) {
+:root:is([data-era="ios3"], [data-era="ios6"]) :is(.csb-heading, .picker-title, .settings-heading, .section-title, .cs-part-title, .msg .who) {
   text-shadow: 0 1px white;
 }
 :root:is([data-era="ios3"], [data-era="ios6"]) :is(.msg .head .vendor, .msg .head .time, .settings-heading, .section-title, .picker-title) {
@@ -92,14 +134,42 @@
   border-radius: 3px;
   box-shadow: inset 0 -1px #c7cbd0;
 }
-:root:is([data-era="ios3"], [data-era="ios6"]) .csb-chat.active {
-  background: linear-gradient(#e9f4ff, #bcdafa);
-  box-shadow: inset 3px 0 #185fba, inset 0 1px #6da1d5, inset 0 -1px #6da1d5;
+/* iPhone OS 3's list is a plain white table with a grey band over each section; iOS 6's lies on the stripes. */
+:root[data-era="ios3"]:not(#flat) .chat-sidebar {
+  --csb-bg: white;
+  background: white;
 }
-:root:is([data-era="ios3"], [data-era="ios6"]) .csb-tabs {
-  background: linear-gradient(#50565f, #242830 49%, #08090b 50%, #15191e);
-  border-radius: 8px;
-  box-shadow: inset 0 1px #13161a, 0 1px #fffc;
+:root[data-era="ios3"]:not(#flat) .chat-sidebar.drawer {
+  background: var(--ios-strip) 0 0 / 100% var(--safe-top) no-repeat, white;
+}
+:root[data-era="ios3"] .csb-group-head {
+  --csb-bg: #d5dbe1;
+  box-shadow: -8px 0 var(--csb-bg), 8px 0 var(--csb-bg);
+}
+/* The row you're on is blue from side to side, with white words. */
+:root:is([data-era="ios3"], [data-era="ios6"]) .csb-chat.active {
+  --text: white;
+  --text-2: white;
+  --text-3: white;
+  --accent: white;
+  --orange: #ffe9c4;
+  --red: #ffe0e0;
+  background: linear-gradient(#0470e6, #0159d8);
+  box-shadow: inset 0 1px #0a55b8, inset 0 -1px #0146ae;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) .csb-chat.active .csb-dot.needs {
+  background: #ffb340;
+}
+/* The black tab bar, its shine as tall as the tabs. */
+:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) .csb-foot {
+  --pointed: 1.2;
+  background: var(--ios-tabs) 0 0 / 100% calc(100% - var(--safe-bottom)) no-repeat, black;
+  border-color: black;
+  box-shadow: none;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) .csb-storage {
+  background-color: white;
+  background-image: linear-gradient(var(--orange-2) 0 0);
 }
 :root:is([data-era="ios3"], [data-era="ios6"]) .csb-tabs .csb-tab {
   background: none;
@@ -107,26 +177,36 @@
   text-shadow: 0 -1px #000;
 }
 :root:is([data-era="ios3"], [data-era="ios6"]) .csb-tabs .csb-tab.active {
-  background: linear-gradient(#ffffff24, #ffffff14);
+  background: linear-gradient(#ffffff2b, #ffffff1c 50%, #ffffff24 50%);
+  border-radius: 4px;
   color: white;
-  box-shadow: inset 0 0 0 1px #fff3;
 }
 :root:is([data-era="ios3"], [data-era="ios6"]) .csb-tabs .csb-tab.active .csb-tab-icon {
   color: #7fd9ff;
   filter: drop-shadow(0 0 3px #007bff);
 }
 
-/* Polished metal, inset search fields, lens-like blue call-to-action controls. */
-:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) :is(.composer-wrap, .codeblock-head, .seg, .chat-controls .ctl:not(.danger), .btn:not(.ghost):not(.primary):not(.danger), .cs-step:not(.on), .theme-collections button) {
+/* Steel trays and keys, white buttons with blue words, inset search fields, lens-like blue call-to-action controls. */
+:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) .composer-wrap {
+  background: var(--ios-tray);
+}
+:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) :is(.codeblock-head, .seg, .chat-controls .ctl:not(.danger), .cs-step:not(.on), .theme-collections button:not([aria-pressed="true"]), .btn:not(.ghost):not(.primary):not(.solid)) {
   background: var(--ios-steel);
   border-color: #8995a6;
   box-shadow: inset 0 1px #fff, inset 0 0 0 1px #5f6a7a6b, 0 1px 1px #293a511f;
 }
+:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) .btn:not(.ghost):not(.primary):not(.solid) {
+  background: var(--ios-button);
+  color: var(--ios-words);
+}
 :root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) :is(.chat-controls .ctl, .btn:not(.ghost), .seg, .seg button, .cs-step) {
-  border-radius: var(--ios-button);
+  border-radius: var(--ios-corner);
 }
 :root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) :is(.input, .select, .textarea, .settings-search, .csb-search, .composer),
 :is([data-theme-tile="ios3"], [data-theme-tile="ios6"]) .tp-box {
+  /* A drop-down ends in a steel cap with the arrow on it, as Safari drew them. */
+  --era-field: linear-gradient(to right, #fff calc(100% - 31px), #8996a7 0 calc(100% - 30px), transparent 0), linear-gradient(#fafbfe, #e2e7ed 48%, #ced6e1 49%, #edf0f5);
+  --era-arrow: conic-gradient(from -45deg at bottom, #35506f 90deg, transparent 0);
   background: #fff;
   border-color: #8996a7;
   border-radius: var(--ios-field);
@@ -139,7 +219,7 @@
   border-color: var(--accent);
   box-shadow: inset 0 2px 3px #14274445, 0 0 0 2px #427bbf77;
 }
-:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) :is(.btn.primary:not(:disabled):not(.danger), .seg button.on, .cs-step.on, .theme-collections button[aria-pressed="true"], .composer .send:not(.stop):not(:disabled)),
+:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) :is(.btn.primary:not(:disabled):not(.danger), .composer .send:not(.stop):not(:disabled)),
 :is([data-theme-tile="ios3"], [data-theme-tile="ios6"]) .tp-send {
   color: white;
   text-shadow: 0 -1px 1px #0d2857;
@@ -147,22 +227,41 @@
   border-color: #1a3f76;
   box-shadow: inset 0 0 0 1px #012d737a, inset 0 2px 1px #fff8, 0 1px #ffffffb3, 0 1px 3px #1d334440;
 }
+:root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) :is(.seg button.on, .cs-step.on, .theme-collections button[aria-pressed="true"]) {
+  color: white;
+  text-shadow: 0 -1px 1px #0009;
+  background: var(--ios-on);
+  border-color: #3a475a;
+  box-shadow: inset 0 0 0 1px #0004, inset 0 2px 3px #0004;
+}
 :root:is([data-era="ios3"], [data-era="ios6"]):not(#flat) :is(.btn:not(.ghost), .icon-btn, .ctl, .seg button, .composer .send):active:not(:disabled) {
   box-shadow: inset 0 2px 6px #152c557d, inset 0 0 0 1px #122f5580, 0 1px #fff8;
 }
-:root:is([data-era="ios3"], [data-era="ios6"]) :is(.meter, .switch span) {
+:root:is([data-era="ios3"], [data-era="ios6"]) .meter {
   background: linear-gradient(#b0b6bd, #f3f5f9 58%, #fff);
   box-shadow: inset 0 1px 4px #00142980, inset 0 0 0 1px #66718380, 0 1px #fff;
   border-radius: var(--ios-track);
 }
-:root:is([data-era="ios3"], [data-era="ios6"]) :is(.meter:not(.warn):not(.full) > i, .switch span::before) {
+:root:is([data-era="ios3"], [data-era="ios6"]) .meter:not(.warn, .full, .cost-warn, .cost-stopped) > i {
   background: linear-gradient(#0757bf, #2386fc 50%, #54a9ff);
-  box-shadow: inset 0 2px 4px #03244891, inset 0 0 0 1px #0d42778a;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) .meter > i {
+  box-shadow: inset 0 2px 4px #0003, inset 0 0 0 1px #0003;
+}
+/* The switch says ON on blue or OFF on white, and its knob is as tall as its track. */
+:root:is([data-era="ios3"], [data-era="ios6"]) .switch span {
+  border-radius: var(--ios-track);
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 8' fill='none' stroke='%23767676' stroke-width='1.5'%3E%3Crect x='1' y='1' width='4.4' height='6' rx='2.1'/%3E%3Cpath d='M8 7.7V1h2.9M8 4h2.5M13 7.7V1h2.9M13 4h2.5'/%3E%3C/svg%3E") right 4px center / 12px 6px no-repeat, linear-gradient(#cfcfcf, #e7e7e7 22%, #eaeaea 49%, #f9f9f9 51%, #fff);
+  box-shadow: inset 0 0 0 1px var(--ios-switch-edge), inset 0 2px 2px #0003, 0 1px #fff;
+}
+:root:is([data-era="ios3"], [data-era="ios6"]) .switch span::before {
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 13 8' fill='none' stroke='%23fff' stroke-width='1.5'%3E%3Crect x='1' y='1' width='4.6' height='6' rx='2.2'/%3E%3Cpath d='M8.2 7.7V1l3.6 6V.3'/%3E%3C/svg%3E") left 4px center / 11px 7px no-repeat, var(--ios-switch-on);
+  box-shadow: inset 0 0 0 1px #1c4f9c, inset 0 2px 2px #0a2f6a80;
 }
 :root:is([data-era="ios3"], [data-era="ios6"]) .switch span::after {
   border-radius: var(--ios-knob);
-  background: linear-gradient(#d3d6da, #f4f5f7 49%, #fff);
-  box-shadow: inset 0 1px #fff, 0 0 0 1px #50545b96, 0 1px 3px #0007;
+  background: linear-gradient(#cecece, #fbfbfb);
+  box-shadow: 0 0 0 1px #f4f4f4, 0 0 0 2px var(--ios-switch-edge), 0 0 3px 2px #0003;
 }
 
 /* SMS and iMessage retained the same lens-shaped reflection and dark letters. */
@@ -178,15 +277,10 @@
 }
 /* In the 11px miniature the full-size reflection would cover the entire balloon. */
 [data-theme-tile="ios3"] .tp-you {
-  background: linear-gradient(#edffcf, #c8f890 36%, #87db3f 43%, #b2f266);
+  background: linear-gradient(#edffcf, #cdea93 36%, #a5d94f 43%, #c3e75f);
 }
 [data-theme-tile="ios6"] .tp-you {
   background: linear-gradient(#d5f0ff, #95ccff 36%, #66abff 43%, #aae1ff);
-}
-:root:is([data-era="ios3"], [data-era="ios6"]) .msg.agent:not(.error) .bubble {
-  border-radius: 10px 10px 10px 4px;
-  background: linear-gradient(#fff, #f3f5f8 10px, #f1f3f6);
-  box-shadow: 0 2px 0 3px #f3f5f8, 0 2px 0 4px #9aa4b0, 0 3px 2px 3px #192b4229;
 }
 :root:is([data-era="ios3"], [data-era="ios6"]) :is(.msg .approval:not(.state):not(.done):not(.question), .chat-status.attention, .card.needs-you) {
   background: linear-gradient(#fff, #fff5e7);
@@ -199,7 +293,33 @@
   box-shadow: inset 0 1px 2px #35455c24, 0 1px #fffa;
 }
 
-/* Icon tiles. Early Settings used candy colours and then brushed graphite. Later releases put white linework
+/* A reply's balloon reaches a few pixels past its words, which stay where they are: it's a layer of its own behind them. */
+:root[data-era^="ios"] .msg.agent:not(.error) .bubble {
+  position: relative;
+  isolation: isolate;
+  background: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+:root[data-era^="ios"] .msg.agent:not(.error) .bubble::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -1px -3px -5px;
+  border-radius: var(--ios-reply-corners);
+  background: var(--ios-reply);
+  box-shadow: 0 0 0 1px var(--ios-reply-edge), 0 1px 2px 1px #192b4229;
+}
+
+/* Deny is a button like the ones beside it, in red. */
+:root[data-era^="ios"] .btn.danger {
+  --ios-words: var(--red);
+}
+:root:is([data-era="ios10"], [data-era="ios15"]) .btn.danger {
+  --ios-button: #fcebed;
+}
+
+/* Icon tiles. Early Settings mixed graphite, black, blue, orange and green under a gloss. Later releases put white linework
  * on bright tiles. The order follows the rows, so filtered results and the full index both keep a varied palette. */
 :root[data-era^="ios"] .settings-page-row { --ios-tile: #177bed; }
 :root[data-era^="ios"] .settings-page-row:nth-child(7n + 2) { --ios-tile: #26a650; }
@@ -208,16 +328,27 @@
 :root[data-era^="ios"] .settings-page-row:nth-child(7n + 5) { --ios-tile: #727b8d; }
 :root[data-era^="ios"] .settings-page-row:nth-child(7n + 6) { --ios-tile: #6454d5; }
 :root[data-era^="ios"] .settings-page-row:nth-child(7n + 7) { --ios-tile: #088aa8; }
+:root[data-era="ios3"] .settings-page-row { --ios-tile: #3b62ae; }
+:root[data-era="ios3"] .settings-page-row:nth-child(7n + 2) { --ios-tile: #1f2124; }
+:root[data-era="ios3"] .settings-page-row:nth-child(7n + 3) { --ios-tile: #d5631d; }
+:root[data-era="ios3"] .settings-page-row:nth-child(7n + 4) { --ios-tile: #767e8a; }
+:root[data-era="ios3"] .settings-page-row:nth-child(7n + 5) { --ios-tile: #2c8a37; }
+:root[data-era="ios3"] .settings-page-row:nth-child(7n + 6) { --ios-tile: #474d56; }
+:root[data-era="ios3"] .settings-page-row:nth-child(7n + 7) { --ios-tile: #b8322a; }
+:root[data-era="ios6"] .settings-page-row { --ios-tile: #6e747d; }
+:root[data-era="ios6"] .settings-page-row:nth-child(7n + 2) { --ios-tile: #3a64b2; }
+:root[data-era="ios6"] .settings-page-row:nth-child(7n + 3) { --ios-tile: #232529; }
+:root[data-era="ios6"] .settings-page-row:nth-child(7n + 4) { --ios-tile: #7f829c; }
+:root[data-era="ios6"] .settings-page-row:nth-child(7n + 5) { --ios-tile: #4c525b; }
+:root[data-era="ios6"] .settings-page-row:nth-child(7n + 6) { --ios-tile: #2b7dc4; }
+:root[data-era="ios6"] .settings-page-row:nth-child(7n + 7) { --ios-tile: #2f8f3c; }
 :root[data-era^="ios"] .settings-page-icon {
   background: var(--ios-tile);
   color: white;
   border-radius: 23%;
 }
 :root:is([data-era="ios3"], [data-era="ios6"]) :is(.avatar, .room-agent-icon, .settings-page-icon) {
-  background:
-    radial-gradient(110% 91% at 50% -37%, #ffffffd6 10%, #ffffff4d 99%, transparent 100%),
-    linear-gradient(#0003, transparent 80%, #fff3),
-    var(--ios-tile, var(--c));
+  background: var(--ios-gloss), var(--ios-tile, var(--c));
   color: white;
   border-radius: 20%;
   box-shadow: inset 0 1px 1px #fff9, inset 0 0 0 1px #0003, 0 1px 2px #04101f80;
@@ -226,35 +357,43 @@
   filter: drop-shadow(0 1px 1px #11274493);
   stroke-width: 2.25;
 }
-:root[data-era="ios6"] .settings-page-icon {
-  background:
-    repeating-linear-gradient(0deg, #fff1 0 1px, transparent 1px 3px),
-    linear-gradient(#9ca4b1, #656b76 48%, #505660 50%, #34383f);
-}
 
 /* iOS 10 has a hairline beneath the toolbar, flat lists, an outlined segmented control and fine glyphs.
  * iOS 15 uses grouped, inset panels, floating selections and softly coloured frosted bars. */
 :root[data-era="ios10"],
 [data-theme-tile="ios10"] {
   --ios-action: #0061ce;
+  --ios-button: #e4eefc;
+  --ios-words: var(--ios-accent);
   --ios-bubble: #0068db;
   --ios-panel: #fff;
   --ios-panel-radius: 2px;
   --ios-action-radius: 5px;
   --ios-surface: #f7f7f9;
+  --ios-reply: var(--ios-surface);
+  --ios-reply-edge: transparent;
+  --ios-reply-corners: 15px 15px 15px 6px;
   --ios-accent: #005bbb;
   --ios-shadow: 0 0.5px #86899760, 0 -0.5px #86899760;
 }
 :root[data-era="ios15"],
 [data-theme-tile="ios15"] {
   --ios-action: #0665d8;
+  --ios-button: #e4eefc;
+  --ios-words: var(--ios-accent);
   --ios-bubble: linear-gradient(#0868d6, #0060c5);
   --ios-panel: #fff;
   --ios-panel-radius: 14px;
   --ios-action-radius: 11px;
   --ios-surface: #f2f2f7;
+  --ios-reply: var(--ios-surface);
+  --ios-reply-edge: transparent;
+  --ios-reply-corners: 15px 15px 15px 6px;
   --ios-accent: #0759bf;
   --ios-shadow: 0 2px 6px #542f5c09;
+  /* A drop-down's two small chevrons. */
+  --era-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 14' fill='none' stroke='%230759bf' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 5 5 1.5 8.5 5M1.5 9 5 12.5 8.5 9'/%3E%3C/svg%3E");
+  --era-arrow-size: 10px 14px;
 }
 :root[data-era="ios15"][data-glass] {
   --ios-panel: #ffffffdf;
@@ -282,12 +421,12 @@
 :root:is([data-era="ios10"], [data-era="ios15"]) :is(.settings-page-row, .list-row) {
   border-color: #34343c33;
 }
-:root:is([data-era="ios10"], [data-era="ios15"]):not(#flat) :is(.btn:not(.primary):not(.ghost):not(.danger), .cs-step:not(.on), .theme-collections button:not([aria-pressed="true"]), .chat-controls .ctl:not(.danger)) {
-  background: #e4eefc;
+:root:is([data-era="ios10"], [data-era="ios15"]):not(#flat) :is(.btn:not(.primary):not(.ghost):not(.solid), .cs-step:not(.on), .theme-collections button:not([aria-pressed="true"]), .chat-controls .ctl:not(.danger)) {
+  background: var(--ios-button);
   border-color: transparent;
   border-radius: var(--ios-action-radius);
   box-shadow: none;
-  color: var(--ios-accent);
+  color: var(--ios-words);
 }
 :root:is([data-era="ios10"], [data-era="ios15"]):not(#flat) :is(.btn.primary:not(.danger):not(:disabled), .cs-step.on, .theme-collections button[aria-pressed="true"]) {
   background: var(--ios-action);
@@ -336,14 +475,12 @@
   --human-link: white;
   --human-code-text: white;
   --human-code-bg: #041f5366;
+  --text: white;
+  --code-bg: var(--human-code-bg);
+  --ios-panel: var(--human-code-bg);
   background: var(--ios-bubble);
   box-shadow: none;
   border-color: transparent;
-}
-:root:is([data-era="ios10"], [data-era="ios15"]) .msg.agent:not(.error) .bubble {
-  background: var(--ios-surface);
-  border-radius: 12px 12px 12px 5px;
-  box-shadow: 0 2px 0 3px var(--ios-surface);
 }
 
 :root[data-era="ios10"] :is(.topbar .icon-btn, .composer-icon, .csb-tab, .settings-page-icon, .cs-card) > svg,
@@ -418,11 +555,27 @@
   --ios-bubble: linear-gradient(143deg, #0b6dcc, #005ace 44%, #034fbc);
   --ios-action: linear-gradient(155deg, #1471ce, #0051ca 72%, #065ebf);
   --ios-lens: #20253f;
+  --ios-words: #f3f6ff;
+  --ios-reply: #272d4b;
+  --ios-reply-edge: transparent;
+  --ios-reply-corners: 18px 18px 18px 6px;
   --ios-track: #090e25;
+  --era-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 14' fill='none' stroke='%23d7e5ff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 5 5 1.5 8.5 5M1.5 9 5 12.5 8.5 9'/%3E%3C/svg%3E");
+  --era-arrow-size: 10px 14px;
 }
 :root[data-era="ios27"][data-glass] {
   --ios-lens: #121933a8;
   --ios-track: #06091f75;
+}
+/* This one lies on the words of a chat, so it lets nothing through. */
+:root[data-era="ios27"] .jump-latest-btn {
+  --ios-lens: var(--menu);
+}
+/* Under a pointer the glass lights up. */
+@media (hover: hover) {
+  :root[data-era="ios27"] :is(.btn, .icon-btn, .composer-icon, .ctl):not(:disabled):hover {
+    --ios-reflection: linear-gradient(#ffffff17 0 0);
+  }
 }
 :root[data-era="ios27"]:not(#flat) .topbar {
   background: var(--ios-reflection), var(--ios-lens);
@@ -436,12 +589,12 @@
 :root[data-era="ios27"] :is(.csb-head, .csb-foot) {
   border-color: transparent;
 }
-:root[data-era="ios27"]:not(#flat) :is(.icon-btn:not(.danger):not(.active), .machine-picker, .chat-controls .ctl:not(.danger), .composer-icon:not(.on), .btn:not(.ghost):not(.primary):not(.danger), .theme-collections button:not([aria-pressed="true"]), .jump-latest-btn) {
+:root[data-era="ios27"]:not(#flat) :is(.topbar .icon-btn:not(.active), .csb-head .icon-btn, .dialog-head .icon-btn, .machine-picker, .chat-controls .ctl:not(.danger), .composer-icon:not(.on), .btn:not(.ghost):not(.primary):not(.solid), .theme-collections button:not([aria-pressed="true"]), .jump-latest-btn) {
   background: var(--ios-reflection), var(--ios-lens);
   border-radius: 99px;
   border-color: transparent;
   box-shadow: var(--ios-floating);
-  color: #f3f6ff;
+  color: var(--ios-words);
 }
 :root[data-era="ios27"]:not(#flat) :is(.composer, .ctl-pop, .mention-pop, .csb-new-menu, .csb-tabs) {
   background: var(--ios-reflection), var(--ios-lens);
@@ -477,7 +630,7 @@
 :root[data-era="ios27"] :is(.list-row, .settings-page-row) {
   border-color: #d2e1ff27;
 }
-:root[data-era="ios27"]:not(#flat) :is(.btn.primary:not(.danger):not(:disabled), .cs-step.on, .theme-collections button[aria-pressed="true"], .composer .send:not(.stop):not(:disabled)),
+:root[data-era="ios27"]:not(#flat) :is(.btn.primary:not(.danger):not(:disabled), .cs-step.on, .screen-bar .icon-btn.on, .theme-collections button[aria-pressed="true"], .composer .send:not(.stop):not(:disabled)),
 [data-theme-tile="ios27"] :is(.tp-dot, .tp-send) {
   background: var(--ios-action);
   border-color: transparent;
@@ -485,9 +638,13 @@
   border-radius: 99px;
   box-shadow: var(--ios-rim), 0 1px 6px #006eff42;
 }
-:root[data-era="ios27"]:not(#flat) :is(.btn.danger:not(.solid), .msg .approval:not(.state):not(.done)) {
+:root[data-era="ios27"]:not(#flat) .msg .approval:not(.state):not(.done) {
+  background: linear-gradient(var(--orange-2) 0 0), var(--ios-reply);
   border-radius: 20px;
   box-shadow: var(--ios-rim);
+}
+:root[data-era="ios27"]:not(#flat) .msg .approval.question:not(.state):not(.done) {
+  background: linear-gradient(var(--accent-2) 0 0), var(--ios-reply);
 }
 :root[data-era="ios27"] .switch span {
   background: #424761;
@@ -513,11 +670,6 @@
 :root[data-era="ios27"]:not(#flat) .msg.human:not(.error) .bubble,
 [data-theme-tile="ios27"] .tp-you {
   box-shadow: var(--ios-rim), 0 2px 5px #0307182e;
-}
-:root[data-era="ios27"] .msg.agent:not(.error) .bubble {
-  background: var(--ios-lens);
-  border-radius: 15px 15px 15px 4px;
-  box-shadow: 0 2px 0 3px var(--ios-lens), 0 2px 0 3.5px #ffffff2b;
 }
 :root[data-era="ios27"] :is(.msg.system .sys, .activity, .codeblock) {
   background: var(--ios-lens);

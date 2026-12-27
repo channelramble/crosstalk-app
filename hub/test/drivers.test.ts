@@ -346,6 +346,13 @@ describe("model catalogs", () => {
       { id: "secret", label: "Hidden", description: "Kept out of the picker.", efforts: ["medium"], defaultEffort: "medium", isDefault: false, fast: null, more: true },
     ]);
   });
+  test("Codex model/list: Default is what the person's own Codex settings make it, for a model that has that effort", () => {
+    const model = (id: string, isDefault: boolean, levels: string[]) => ({ id, model: id, isDefault, defaultReasoningEffort: "low", supportedReasoningEfforts: levels.map((reasoningEffort) => ({ reasoningEffort, description: "" })) });
+    const list = [model("gpt-6.1-sol", true, ["low", "ultra"]), model("gpt-6-luna", false, ["low", "high"])];
+    const shown = (own: { model: string | null; effort: string | null }) => codexModelOptions(list, own).map((o) => [o.id, o.isDefault, o.defaultEffort]);
+    expect(shown({ model: "gpt-6-luna", effort: "ultra" })).toEqual([["gpt-6.1-sol", false, "ultra"], ["gpt-6-luna", true, "low"]]);
+    expect(shown({ model: "gone", effort: null })).toEqual([["gpt-6.1-sol", true, "low"], ["gpt-6-luna", false, "low"]]);
+  });
 });
 
 describe("usage parsing", () => {

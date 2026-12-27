@@ -198,6 +198,9 @@ describe("the drivers report it, against the fake CLIs", () => {
     const disk = await d.runTurn({ turnId: "t4", prompt: "DISK_FULL please", systemNote: null }, quietSink());
     expect(disk.auth).toBeUndefined();
     expect(disk.error).toContain("disk is full");
+    const identity = await d.runTurn({ turnId: "t9", prompt: "IDENTITY_CHECK please", systemNote: null }, quietSink());
+    expect(identity.auth).toBeUndefined(); // signing in again wouldn't help
+    expect(identity.error).toStartWith("Anthropic wants to check who you are before this account can go on. Open claude.ai");
     const fine = await d.runTurn({ turnId: "t5", prompt: "hello", systemNote: null }, quietSink());
     expect(fine.ok).toBe(true);
     // The API's own answers, as 2.1.316 reports them: Anthropic's 401 is stale; its 403 and a gateway's 401 aren't.

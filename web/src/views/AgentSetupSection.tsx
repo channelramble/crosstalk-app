@@ -2,23 +2,28 @@
 // checklist, GET /api/setup), and how to let an AI agent there do it. One button first, "Let Claude Code finish setup":
 // it adds the setup tools the way "Add for me" does and starts a chat with the prompt. The commands and the prompt
 // themselves are behind "Do it by hand". docs/SETUP-FOR-AGENTS.md is the agent's side.
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, CircleCheck, Loader2 } from "lucide-react";
-import { PROVIDER_INFO, type PtyInfo, type Room, type SetupChecklist, type SetupItem } from "@crosstalk/shared";
+import { DEFAULT_ACCOUNT, PROVIDER_INFO, accountToStartOn, isPlan, type AgentAccount, type PtyInfo, type Room, type RoomDefaults, type SetupChecklist, type SetupItem } from "@crosstalk/shared";
 import { api, ApiError } from "../api";
 import { addOutcome, agentPrompt, allDone, browserosNote, browserosRows, connectRows, goThere, linkLabel, parts, removeCommand, stateWord, summaryText, type AddOutcome, type SetupAgent } from "../agentSetup";
-import { useStore } from "../store";
+import { agentSignedIn, useStore } from "../store";
+import { accountOut } from "../switchAgent";
 import { plainText } from "../terminalText";
 import { copyText, thisDevice, timeAgo } from "../ui";
 import { checklistAgent, checklistPromptLine } from "../signIn";
 import { sendFirstMessage } from "../templateApi";
 import { SignInPrompt } from "./SignIn";
+import { useKeepFocus } from "../useKeepFocus";
 import { useReconnected } from "../useReconnected";
 import { HelpTip } from "./HelpTip";
 import { useMachineName } from "./MachinePicker";
 import { TerminalDialog } from "./SetupPage";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** The agent's own accounts there: a model server's small model isn't one to set a machine up with. */
+const setupAccounts = (agent: SetupAgent, accounts: Record<string, AgentAccount>) => Object.values(accounts).filter((a) => a.provider === agent && a.kind !== "endpoint");
 
 export function AgentSetupSection() {
   const machine = useMachineName();
@@ -134,8 +139,12 @@ export function AgentSetupSection() {
 
   useKeepFocus(card);
 
-  // The agent that can finish setup by itself: one that's installed and signed in on that machine, Claude Code first.
-  const finisher = useStore((s) => (["claude", "codex"] as const).find((p) => s.providers[p]?.installed && (s.providers[p]?.signedIn || Object.values(s.accounts).some((a) => a.provider === p && a.kind !== "endpoint" && a.signedIn))) ?? null);
+  // The agent that can finish setup by itself: one that's installed and signed in on that machine, Claude Code first unless
+  // it's out of messages and Codex isn't.
+  const finisher = useStore((s) => {
+    const ready = (["claude", "codex"] as const).filter((p) => agentSignedIn(s, p));
+    return ready.find((p) => setupAccounts(p, s.accounts).some((a) => isPlan(a) && a.signedIn && accountOut(p, a.id, s) === undefined)) ?? ready[0] ?? null;
+  });
   const [finishing, setFinishing] = useState<"tools" | "chat" | null>(null);
   const [finishError, setFinishError] = useState("");
   const finishingNow = useRef(false);
@@ -162,8 +171,12 @@ export function AgentSetupSection() {
       }
       if (outcome !== "added" && outcome !== "already") throw new Error(`${name} couldn't add the setup tools on ${machine}. Open “Do it by hand” below and use its command instead.`);
       setFinishing("chat");
-      const signedIn = Object.values(useStore.getState().accounts).find((a) => a.provider === finisher && a.kind !== "endpoint" && a.signedIn);
-      const room = await api<Room>("POST", "/api/chats", { provider: finisher, account: signedIn?.id ?? "default", name: `Finish setting up ${machine}` }, conn);
+      const now = useStore.getState();
+      const saved = (await api<RoomDefaults>("GET", "/api/settings/defaults", undefined, conn)).agent[finisher]?.account;
+      const mine = setupAccounts(finisher, now.accounts);
+      const usual = mine.find((a) => a.id === saved)?.id ?? DEFAULT_ACCOUNT;
+      const account = accountToStartOn(mine, usual, (a) => accountOut(finisher, a.id, now) !== undefined)?.id ?? usual;
+      const room = await api<Room>("POST", "/api/chats", { provider: finisher, account, name: `Finish setting up ${machine}` }, conn);
       const unsent = conn ? await sendFirstMessage(conn, room.id, agentPrompt(list), name) : null;
       useStore.getState().activate(key);
       useStore.getState().openRoom(room.id);
@@ -242,47 +255,6 @@ export function AgentSetupSection() {
       )}
     </>
   );
-}
-
-/**
- * The keyboard stays in `box` when what it was on there goes away: "Check again" whose list comes back all done (the
- * list, and the button just pressed, give way to one line), "Show the list", "Try again". Left alone it falls to the
- * page, and a keyboard or screen-reader user is back at the top with no word of how it went; it goes to the line that
- * says how it went instead (`data-focus-here`). Only when the element it was on is gone and nothing has focus: a person
- * who went elsewhere since (another control, or a tap outside) is left where they went.
- */
-export function useKeepFocus(box: { current: HTMLElement | null }) {
-  const last = useRef<Element | null>(null);
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const focusIn = (e: FocusEvent) => {
-      last.current = e.target instanceof Element ? e.target : null;
-    };
-    const focusOut = (e: FocusEvent) => {
-      if (e.relatedTarget instanceof Node && !el.contains(e.relatedTarget)) last.current = null;
-    };
-    const pointer = (e: PointerEvent) => {
-      if (!(e.target instanceof Node && el.contains(e.target))) last.current = null;
-    };
-    el.addEventListener("focusin", focusIn);
-    el.addEventListener("focusout", focusOut);
-    document.addEventListener("pointerdown", pointer, true);
-    return () => {
-      el.removeEventListener("focusin", focusIn);
-      el.removeEventListener("focusout", focusOut);
-      document.removeEventListener("pointerdown", pointer, true);
-    };
-  }, [box]);
-  // Before the screen is drawn, so nothing (a reader, a test) ever finds the keyboard on the page in between.
-  useLayoutEffect(() => {
-    const gone = last.current;
-    if (!gone || gone.isConnected) return;
-    const now = document.activeElement;
-    if (now && now !== document.body && now !== document.documentElement) return;
-    last.current = null;
-    box.current?.querySelector<HTMLElement>("[data-focus-here]")?.focus();
-  });
 }
 
 /**

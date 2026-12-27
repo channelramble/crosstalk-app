@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { CHAT_PROVIDERS, EFFORT_LABELS, PROVIDER_INFO, helperAccountLabel, type AgentAccount, type HelpersOn, type HubSettings, type Provider } from "@crosstalk/shared";
+import { accountState } from "../accountsList";
 import { api, type Connection } from "../api";
 import { useStore } from "../store";
 import { useCatalog } from "../useCatalog";
@@ -54,7 +55,7 @@ export function HelpersOnControl({ value: saved, onChange: save, own, ownModel, 
           {options.map((o) => (
             <option key={o.key} value={o.key} disabled={o.account.signedIn === false && o.key !== key}>
               {o.label}
-              {o.account.signedIn === false ? " (signed out)" : ""}
+              {o.account.signedIn === false ? ` · ${accountState(o.account, null, null).text}` : ""}
             </option>
           ))}
           {value && !picked && <option value="__gone__">An account that was removed</option>}

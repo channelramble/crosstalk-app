@@ -1,11 +1,11 @@
 // Switch agent: another agent, account or AI service goes on in the same chat (a usage limit ran out in the middle of a job,
 // say), knowing what was said and done there. Who goes on, then what goes along; the words and the lists are switchAgent.ts.
 
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { ArrowLeftRight, ChevronRight, Plus } from "lucide-react";
-import { permissionInfo, type Member, type ModelOption, type Room, type RoomDefaults, type ServiceAgent, type SwitchPlan, type SwitchRequest, type SwitchResult } from "@crosstalk/shared";
-import { accountKey, isClaudePlan, memberAccount } from "../accounts";
+import { ArrowLeftRight, ChevronRight } from "lucide-react";
+import { DEFAULT_ACCOUNT, permissionInfo, settingsPath, type ChatProvider, type Member, type ModelOption, type Room, type RoomDefaults, type ServiceAgent, type SwitchPlan, type SwitchRequest, type SwitchResult } from "@crosstalk/shared";
+import { accountKey, memberAccount } from "../accounts";
 import { api, ApiError } from "../api";
 import { effortInForce, effortWord, isBusy, modelWord } from "../chatSettings";
 import { listedModel } from "../models";
@@ -15,13 +15,11 @@ import { Dialog, ProviderAvatar, ServiceAvatar } from "../ui";
 import { useCatalog } from "../useCatalog";
 import { useReconnected } from "../useReconnected";
 import { loadSpend } from "../useSpend";
+import { AddAccount } from "./AccountsList";
 import { Part, SwitchRow } from "./AgentChoices";
 import { AgentOptions } from "./AgentOptions";
+import { AgentSignInButton } from "./AgentSignInButton";
 import { UsageLine } from "./HomeScreen";
-import { AddClaudeAccountButton } from "./AddClaudeAccount";
-import { useMachineName } from "./MachinePicker";
-import { openSignIn } from "../signInSheet";
-import { openAiServices } from "./ServiceKey";
 
 /** What Switch agent opens for. */
 export interface SwitchAsk {
@@ -61,8 +59,14 @@ function useSwitchRows(group: boolean, machine: string | null): SwitchTo[] {
   return useMemo(() => switchRows({ accounts: Object.values(accounts), providers, usage, spend, members: waiting, group, machine }), [accounts, providers, usage, spend, waiting, group, machine]);
 }
 
-/** What the switch would bring along, asked of the machine again when the model changes or the agent stops or starts. */
-function usePlan(room: Room, member: Member, to: SwitchTo | undefined, model: string, retry: number, problem: (e: unknown) => string): { plan: SwitchPlan | null; error: string | null } {
+/** While what a switch would bring along can't be loaded, it's asked for again this often. */
+const PLAN_AGAIN_MS = 5_000;
+
+/**
+ * What the switch would bring along, asked of the machine again when the model changes or the agent stops or starts.
+ * `error`: why the last look failed, until one works.
+ */
+function usePlan(room: Room, member: Member, to: SwitchTo | undefined, model: string, retry: number, problem: (e: unknown) => string): { plan: SwitchPlan | null; error: string | null; asking: boolean } {
   const [got, setGot] = useState<{ of: string; key: string; plan: SwitchPlan | null; error: string | null } | null>(null);
   const stands = isBusy(member) ? "working" : member.status;
   // An earlier preview may have used a different window, or allowed a session containing hidden messages.
@@ -73,19 +77,25 @@ function usePlan(room: Room, member: Member, to: SwitchTo | undefined, model: st
   useEffect(() => {
     if (!to || !conn) return;
     let live = true;
+    let timer: ReturnType<typeof setTimeout>;
     const ask = () =>
       api<SwitchPlan>("GET", `/api/members/${member.id}/switch?${new URLSearchParams({ provider: to.provider, account: to.account, ...(model ? { model } : {}) })}`, undefined, conn).then(
         (plan) => live && setGot({ of: to.id, key, plan, error: null }),
-        (e) => live && setGot({ of: to.id, key, plan: null, error: problem(e) }),
+        (e) => {
+          if (!live) return;
+          setGot({ of: to.id, key, plan: null, error: problem(e) });
+          timer = setTimeout(ask, PLAN_AGAIN_MS);
+        },
       );
     // While a model's name is typed, not at every letter.
-    const timer = setTimeout(ask, got?.of === to.id ? 300 : 0);
+    timer = setTimeout(ask, got?.of === to.id ? 300 : 0);
     return () => {
       live = false;
       clearTimeout(timer);
     };
   }, [key, conn]); // eslint-disable-line react-hooks/exhaustive-deps
-  return to && got?.key === key ? got : { plan: null, error: null };
+  const now = got?.key === key ? got : null;
+  return { plan: (to && now?.plan) || null, error: to && got?.of === to.id ? got.error : null, asking: !now };
 }
 
 /** What new chats start with on this machine (Settings → New chats); null once it couldn't be read, undefined until then. */
@@ -112,8 +122,8 @@ const savedModel = (models: readonly ModelOption[], model: string) => {
 
 /**
  * Switch agent, in two steps: who goes on (everyone that can answer on this machine, with what's left of their limits),
- * then what goes along, on which model, and whether it carries on at once with what was left unfinished. `ask.to`: picked
- * already. `onDone`: it's done, and the chat is what to look at.
+ * then what goes along, on which model, and whether it carries on at once with what was left unfinished. One that's signed
+ * out signs in first, right there. `ask.to`: picked already. `onDone`: it's done, and the chat is what to look at.
  */
 export function SwitchDialog({ room, member, ask, machine, onClose, onDone }: { room: Room; member: Member; ask: SwitchAsk; machine: string | null; onClose: () => void; onDone: () => void }) {
   const group = !!room.chat?.group;
@@ -121,6 +131,9 @@ export function SwitchDialog({ room, member, ask, machine, onClose, onDone }: { 
   const from = answeringNow(rows, member);
   const [pick, setPick] = useState<string | null>(ask.to ? `${ask.to.provider}:${ask.to.account}` : null);
   const to = pick ? rows.find((r) => r.id === pick) : undefined;
+  const toLabel = useStore((s) => (to ? s.accounts[accountKey(to.provider, to.account)]?.label ?? "" : ""));
+  /** It can answer. What goes along is asked for from then on, so it's there once one that was signed out has signed in. */
+  const ready = to?.why ? undefined : to;
   /** Another model of the one that answers now. */
   const sameOne = !!to && to === from;
   const was = group || !from ? `@${member.handle}` : from.name;
@@ -135,14 +148,14 @@ export function SwitchDialog({ room, member, ask, machine, onClose, onDone }: { 
   const spent = from && !from.out && !from.why ? modelOut(usage[accountKey(member.provider, account)]?.windows, `${nowOn} ${modelWord(member, ownCatalog?.models ?? [])}`) : null;
 
   // ---- what goes along
-  const { catalog, failed } = useCatalog(to?.provider ?? null, to?.account);
+  const { catalog, failed } = useCatalog(ready?.provider ?? null, ready?.account);
   const models = catalog?.models ?? [];
   const defaults = useDefaults();
   const [choice, setChoice] = useState<{ of: string; model: string; effort: string } | null>(null);
   const chosen = to && choice?.of === to.id ? choice : null;
   const [retry, setRetry] = useState(0);
   useReconnected(() => setRetry((n) => n + 1));
-  const { plan, error: noPlan } = usePlan(room, member, to, chosen ? savedModel(models, chosen.model) : "", retry, (e) => switchProblem(e, machine));
+  const { plan, error: noPlan, asking } = usePlan(room, member, ready, chosen ? savedModel(models, chosen.model) : "", retry, (e) => switchProblem(e, machine));
   const listed = !!catalog || failed;
   useEffect(() => {
     if (!to || !plan || !listed || defaults === undefined || choice?.of === to.id) return;
@@ -150,6 +163,11 @@ export function SwitchDialog({ room, member, ask, machine, onClose, onDone }: { 
     setChoice({ of: to.id, ...(asked ? { model: ask.model!, effort: ask.effort ?? "" } : startsOn(to, { ran: plan.ran, member, defaults: defaults && to.provider in defaults.agent ? defaults.agent[to.provider] : null, models: catalog?.models ?? null })) });
   }, [to, plan, listed, defaults, choice?.of]); // eslint-disable-line react-hooks/exhaustive-deps
   const [changing, setChanging] = useState(false);
+  // "Change" gives way to the models: the keyboard goes on from the one in force.
+  const options = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (changing) options.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]')?.focus();
+  }, [changing]);
   const modelName = chosen ? modelWord({ model: chosen.model || null }, models) : null;
   const effort = chosen ? effortInForce({ config: { effort: chosen.effort } }, chosen.model ? listedModel(models, chosen.model) : models.find((m) => m.isDefault)) : "";
   const unchanged = sameOne && !!chosen && savedModel(models, chosen.model) === (member.model ?? "") && chosen.effort === (typeof member.config?.effort === "string" ? member.config.effort : "");
@@ -172,7 +190,7 @@ export function SwitchDialog({ room, member, ask, machine, onClose, onDone }: { 
     setError("");
   };
   const go = async () => {
-    if (!to || !chosen || !plan || sending) return;
+    if (!to || !chosen || !plan || unchanged || sending) return;
     setSending(true);
     setError("");
     const store = hubStore(useStore.getState().active);
@@ -194,8 +212,7 @@ export function SwitchDialog({ room, member, ask, machine, onClose, onDone }: { 
     }
   };
 
-  const lines = plan && to ? toldLines(plan, to.name, modelName) : [];
-  const goes = to ? goesToLine(to, from, machine) : null;
+  const lines = plan && to ? [...toldLines(plan, to.name, modelName), goesToLine(to, from, machine)].filter((l) => l !== null) : [];
   const perm = to && !sameOne && to.provider !== member.provider ? permissionInfo(to.provider, member.permissionMode) : null;
   const used = to && chosen ? modelOut(usage[accountKey(to.provider, to.account)]?.windows, `${chosen.model} ${modelName ?? ""}`) : null;
   const title = !pick ? (group ? `Switch @${member.handle}` : "Switch agent") : !to ? "Switch agent" : sameOne ? "Change the model?" : `Switch to ${to.name}?`;
@@ -212,15 +229,21 @@ export function SwitchDialog({ room, member, ask, machine, onClose, onDone }: { 
       footer={
         pick ? (
           <>
-            <button className="btn" disabled={sending} onClick={ask.to ? onClose : back}>
+            {/* aria-disabled, so the keyboard keeps its place while it's being made, and after it failed. */}
+            <button className="btn" aria-disabled={sending || undefined} onClick={() => !sending && (ask.to ? onClose : back)()}>
               {ask.to ? "Cancel" : "Back"}
             </button>
-            <button className="btn primary" disabled={!to || !!to.why || !plan || !chosen || unchanged || sending} onClick={() => void go()}>
-              {sending ? "Switching…" : carryOn ? `${sameOne ? "Change" : "Switch"} and carry on` : sameOne ? "Change model" : "Switch"}
-            </button>
+            {to?.signIn ? (
+              <AgentSignInButton provider={to.provider as ChatProvider} account={to.account === DEFAULT_ACCOUNT ? undefined : { id: to.account, label: toLabel }} onLeave={onDone} />
+            ) : (
+              <button className="btn primary" aria-disabled={!plan || !chosen || unchanged || sending || undefined} onClick={() => void go()}>
+                {sending ? "Switching…" : carryOn ? `${sameOne ? "Change" : "Switch"} and carry on` : sameOne ? "Change model" : "Switch"}
+              </button>
+            )}
           </>
         ) : (
-          <button className="btn" onClick={onClose}>
+          // A key of its own, or it's the same button as Back to React: the keyboard would stay on it, and a second Enter close the dialog.
+          <button key="cancel" className="btn" onClick={onClose}>
             Cancel
           </button>
         )
@@ -229,8 +252,7 @@ export function SwitchDialog({ room, member, ask, machine, onClose, onDone }: { 
       {!pick ? (
         <>
           <p className="small sw-lead">
-            {from?.out ? `${was} is unavailable. ${from.out}. ` : `${was} answers here now. `}
-            Keep this chat and its files. Choose who picks up the work.
+            {from?.out ? `${was} is ${lower(from.out)}.` : `${was} answers here now.`} Whoever you pick goes on in this chat, and is told what was said and done here.
           </p>
           <div className="choice-cards dup-dests" role="group" aria-label="Who goes on">
             {from && spent && <Row row={{ ...from, title: `${from.title}, on another model`, help: spent, limit: null }} onPick={() => choose(from)} />}
@@ -239,14 +261,15 @@ export function SwitchDialog({ room, member, ask, machine, onClose, onDone }: { 
             ))}
           </div>
           {!list.length && <p className="small muted">Nobody else is set up on {machine ?? "this machine"} yet. Add an account or an AI service, and it can go on here.</p>}
-          <AddClaudeAccountButton />
-          <button type="button" className="link-btn sw-add" onClick={() => (onDone(), openAiServices())}>
-            <Plus size={13} aria-hidden="true" /> Add an account or AI service
-          </button>
+          <AddAccount className="sw-add" />
         </>
       ) : !to ? (
         <p className="small" role="alert">
           That account isn't on {machine ?? "this machine"} any more.
+        </p>
+      ) : to.why ? (
+        <p className="cs-when" role="note">
+          {to.signIn ? `${to.name} isn't signed in${machine ? ` on ${machine}` : ""}. Sign in, and the switch goes on here.` : `${to.name} can't answer here now: ${lower(to.why)}. Look at it in ${settingsPath("ai-services")}, then switch.`}
         </p>
       ) : (
         <div className="sw-plan">
@@ -257,22 +280,13 @@ export function SwitchDialog({ room, member, ask, machine, onClose, onDone }: { 
               </p>
             </div>
           )}
-          {(to.why || to.out) && (
+          {(to.out || used) && (
             <p className="cs-when" role="note">
-              {to.why ? `${to.name}: ${lower(to.why)}.` : `${to.name} may be unavailable. ${to.out}.`}
+              {to.out ? `${to.name} is ${lower(to.out)}, so it may not answer yet.` : used}
             </p>
           )}
-          <Part title="Model">
-            <div className="sw-model">
-              <span className="sw-model-name">{chosen ? [modelName, effort ? effortWord(effort) : null].filter(Boolean).join(" · ") : noPlan ? "Not known" : `Asking ${to.name} for its models…`}</span>
-              {chosen && !changing && (
-                <button type="button" className="btn small" aria-label="Change the model or effort" onClick={() => setChanging(true)}>
-                  Change
-                </button>
-              )}
-            </div>
-            {used && <p className="cs-note">{used}</p>}
-            {chosen && changing && (
+          {chosen && changing ? (
+            <div ref={options} className="sw-options">
               <AgentOptions
                 key={to.id}
                 provider={to.provider}
@@ -284,15 +298,39 @@ export function SwitchDialog({ room, member, ask, machine, onClose, onDone }: { 
                 showPermissions={false}
                 showHelpers={false}
               />
-            )}
-          </Part>
-          <Part title="What carries over">
-            {sameOne && plan && !plan.same && !plan.back && <p className="cs-note">To keep hidden messages private, {to.name} will start a fresh session on {modelName ?? "the new model"}.</p>}
-            {plan ? lines.map((l) => <p key={l} className="cs-note">{l}</p>) : <p className="cs-note" role={noPlan ? "alert" : "status"}>{noPlan ?? "Looking at what goes along…"}</p>}
-            {goes && <p className="cs-note">{goes}</p>}
-          </Part>
+            </div>
+          ) : (
+            (chosen || !noPlan) && (
+              <Part title="Model">
+                <div className="sw-model">
+                  <span className="sw-model-name">{chosen ? [modelName, effort ? effortWord(effort) : null].filter(Boolean).join(" · ") : `Asking ${to.name} for its models…`}</span>
+                  {chosen && (
+                    <button type="button" className="btn small" aria-label="Change the model or effort" onClick={() => setChanging(true)}>
+                      Change
+                    </button>
+                  )}
+                </div>
+              </Part>
+            )
+          )}
+          {noPlan ? (
+            <div className="ask-error">
+              <p role="alert">Couldn't look up what goes along. {noPlan}</p>
+              <button type="button" className="btn small" aria-disabled={asking || undefined} onClick={() => !asking && setRetry((n) => n + 1)}>
+                {asking ? "Trying…" : "Try again"}
+              </button>
+            </div>
+          ) : (
+            (!plan || lines.length > 0) && (
+              <Part title="What goes along">
+                {!plan && <p className="cs-note" role="status">Loading…</p>}
+                {sameOne && plan && !plan.same && !plan.back && <p className="cs-note">Something here is hidden from other models, so {to.name} starts a new conversation on {modelName ?? "the new model"}.</p>}
+                {lines.map((l) => <p key={l} className="cs-note">{l}</p>)}
+              </Part>
+            )
+          )}
           {perm && (
-            <Part title="Permissions">
+            <Part title="May do">
               <p className="cs-note">
                 <b>{perm.short}.</b> {perm.help}
               </p>
@@ -315,24 +353,19 @@ const lower = (s: string) => `${s[0].toLowerCase()}${s.slice(1)}`;
 
 const RowAvatar = ({ row }: { row: SwitchTo }) => (row.where ? <ServiceAvatar where={row.where} size="sm" label={row.title} /> : <ProviderAvatar provider={row.provider} size="sm" />);
 
-/** One that can go on: who it is, and how much is left of its fullest limit. */
+/** One that can go on: who it is, and how much is left of its fullest limit. One that's signed out can be picked too: it signs in next. */
 function Row({ row, onPick }: { row: SwitchTo; onPick: () => void }) {
-  const machine = useMachineName();
-  const key = accountKey(row.provider, row.account);
-  const account = useStore((s) => s.accounts[key]);
-  const needsLogin = useStore((s) => row.provider === "claude" && s.signIns !== null && !!s.providers.claude?.installed)
-    && account && isClaudePlan(account) && account.signedIn === false;
+  const off = !!row.why && !row.signIn;
   return (
-    <button type="button" className="choice-card dup-dest sw-row" data-switch-account={key} disabled={!!row.why && !needsLogin}
-      onClick={(e) => needsLogin ? openSignIn({ provider: "claude", account: row.account, accountLabel: account.label, machineKey: useStore.getState().active, machine, opener: e.currentTarget }) : onPick()}>
+    <button type="button" className="choice-card dup-dest sw-row" data-switch-account={accountKey(row.provider, row.account)} disabled={off} onClick={onPick}>
       <RowAvatar row={row} />
       <span className="dup-dest-text">
         <span className="choice-card-title">{row.title}</span>
-        <span className="choice-card-help">{needsLogin ? "Sign in to use this account" : row.why ?? row.help}</span>
+        <span className="choice-card-help">{row.why ?? row.help}</span>
         {!row.why && row.out && <span className="sw-out">{row.out}</span>}
         {!row.why && row.limit && <UsageLine w={row.limit} />}
       </span>
-      {(!row.why || needsLogin) && <ChevronRight size={16} className="muted" aria-hidden="true" />}
+      {!off && <ChevronRight size={16} className="muted" aria-hidden="true" />}
     </button>
   );
 }

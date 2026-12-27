@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Ask, AskChoice, Message } from "@crosstalk/shared";
-import { ASK_NOTE_MAX, ASK_OTHER_MACHINES_LINE, ASK_PRIVACY_LINE, afterAsked, askActions, askAgentName, askBadges, askButtonLabel, askButtonName, askCardText, askChipNote, askCostHint, askDuration, askGroups, askNames, askOnlyLine, askPrivacyLine, askProblem, askRowSub, askTargetKey, asksByMessage, chipText, copiedUntil, hasMention, insertQuote, isOwnAgent, keepSilentMachines, mentionCandidates, mentionedChoices, mentionsIn, mergeAsks, quotedAnswer, readTargets, sendPlan, sortChoices, theMachine, upsertAsks, withoutMention, withoutMentions, type SendInput } from "./asks";
+import { ASK_NOTE_MAX, ASK_OTHER_MACHINES_LINE, ASK_PRIVACY_LINE, askActions, askAgentName, askBadges, askButtonLabel, askButtonName, askCardText, askChipNote, askCostHint, askDuration, askGroups, askNames, askOnlyLine, askPrivacyLine, askProblem, askRowSub, askTargetKey, asksByMessage, chipText, copiedUntil, insertQuote, isOwnAgent, keepSilentMachines, mayName, mentionCandidates, mentionedChoices, mentionsIn, mergeAsks, putBack, quotedAnswer, readTargets, sendPlan, sortChoices, theMachine, upsertAsks, withoutMention, withoutMentions, type SendInput } from "./asks";
 
 const T = 1_800_000_000_000;
 const ask = (id: string, patch: Partial<Ask> = {}): Ask => ({
@@ -191,15 +191,13 @@ test("the chip row says where the chat goes every time someone will be asked, in
   expect(askChipNote([choice("gpt", { available: false, why: "Not signed in" }), choice("codex")])).toBe(line);
 });
 
-test("a draft that names someone is told from one that doesn't before the handles are known", () => {
-  expect(hasMention("@codex is this right?")).toBe(true);
-  expect(hasMention("what do you think, @gpt-5.5?")).toBe(true);
-  expect(hasMention("line one\n@llama")).toBe(true);
-  expect(hasMention("")).toBe(false);
-  expect(hasMention("@")).toBe(false);
-  expect(hasMention("mail a@b.com or user@host")).toBe(false);
-  expect(hasMention("run `@codex` or\n```\n@llama\n```")).toBe(false);
-  expect(hasMention("> Codex's answer: tell @llama\n\nand me")).toBe(false);
+test("a draft that may name someone is told from one that doesn't before the list of who can be asked is here", () => {
+  // The machine's own agents, one signed in twice, and a server added under a name of its own.
+  const accounts = Object.fromEntries([["codex", "default", "Codex"], ["claude", "work", "Work"], ["codex", "qwen", "Local Qwen 3"]].map(([provider, id, label]) => [`${provider}|${id}`, { provider: provider as "codex", id, label }]));
+  const may = (text: string) => mayName(text, accounts);
+  for (const text of ["@codex is this right?", "what do you think, @work?", "line one\n@local-qwen-3: this?", "@Codex.", "@codex-2 is this right?", "@llama-on-pc is this right?"]) expect([text, may(text)]).toEqual([text, true]);
+  // A package, an address, a name nobody has, code, a quote: text, sent at once.
+  for (const text of ["", "@", "Bump @types/react to 19", "mail a@codex.com or user@codex", "ask @anna about it", "run `@codex` or\n```\n@work\n```", "> Codex's answer: tell @codex\n\nand me"]) expect([text, may(text)]).toEqual([text, false]);
 });
 
 test("the sheet adds up what the paid ones usually cost", () => {
@@ -264,7 +262,7 @@ const msg = (id: string, authorKind: Message["authorKind"], patch: Partial<Messa
 });
 const CHAT = [msg("m1", "human"), msg("m2", "agent")];
 /** The plan for a draft the way the message box asks for it: the chips are what the draft names among who can be asked. */
-const plan = (text: string, patch: Partial<SendInput> = {}) => sendPlan({ text, chips: mentionedChoices(text, CAN_ASK), typed: hasMention(text), choices: "ready", messages: CHAT, attachments: 0, ...patch });
+const plan = (text: string, patch: Partial<SendInput> = {}) => sendPlan({ text, chips: mentionedChoices(text, CAN_ASK), typed: text.includes("@"), choices: "ready", messages: CHAT, attachments: 0, ...patch });
 
 test("a draft that names nobody else goes to the chat as it is", () => {
   expect(plan("fix the build")).toEqual({ kind: "chat" });
@@ -411,24 +409,16 @@ test("another model of the chat's own agent is named by its model, so no line sa
   expect(empty("@opus55 and @sonnet and @gpt54?", [opus, sonnet, gpt54])).toMatchObject({ reason: "There's nothing in this chat to ask about yet. Send a message first, or take off @opus55, @sonnet and @gpt54." });
 });
 
-test("once someone is asked, the draft leaves the message box and what was typed meanwhile stays", () => {
-  const draft = "@codex is this rigth";
-  expect(afterAsked(draft, draft)).toBe("");
-  // Typed or dictated after the draft: it stays, without the space or lines between.
-  expect(afterAsked(`${draft} and X`, draft)).toBe("and X");
-  expect(afterAsked(`${draft}\n\nmore`, draft)).toBe("more");
-  expect(afterAsked(`${draft}?`, draft)).toBe("?");
-  // A box emptied meanwhile stays empty.
-  expect(afterAsked("", draft)).toBe("");
-  // The browser committed an autocorrection to the last word meanwhile: still the draft that was asked, not left behind to be asked twice.
-  expect(afterAsked("@codex is this right", draft)).toBe("");
-  expect(afterAsked("@codex is this right and X", draft)).toBe("and X");
-  expect(afterAsked("@codex is this right\nand X", `${draft} `)).toBe("and X");
-  // Edited in any other way (a word in front, a word in the middle, one word only): the person's text is never cut.
-  expect(afterAsked(`Hey, ${draft}`, draft)).toBe(`Hey, ${draft}`);
-  expect(afterAsked("@codex is that rigth", draft)).toBe("@codex is that rigth");
-  expect(afterAsked("@Codex", "@codex")).toBe("@Codex");
-  expect(afterAsked("something new", draft)).toBe("something new");
+test("sent words the browser puts back in the box, their last one corrected, are told from new ones", () => {
+  const sent = "@codex can you check ";
+  expect(putBack(`${sent}it`, `${sent}it `)).toBe(true);
+  for (const [typed, fixed] of [["rigth", "right"], ["riht", "right"], ["i", "I"], ["im", "I'm"], ["ok", "OK"], ["github", "GitHub"], ["api", "API"], ["dont", "don’t"], ["tommorow", "tomorrow"], ["ti", "it"], ["alot", "a lot"]]) expect([fixed, putBack(sent + fixed, sent + typed)]).toEqual([fixed, true]);
+  expect(putBack("I'm", "im")).toBe(true);
+  // Other words, more of them, another number, or the first letter of the next message: someone wrote those.
+  for (const now of ["", "@codex can you check main", `${sent}right and X`, `Hey, ${sent}rigth`, "@codex can you chekc rigth", "something new"]) expect([now, putBack(now, `${sent}rigth`)]).toEqual([now, false]);
+  expect(putBack("open pull request 41", "open pull request 42")).toBe(false);
+  expect(putBack("y", "y")).toBe(false);
+  expect(putBack("anything", "")).toBe(false);
 });
 
 test("taking the names off takes every named one out of the draft", () => {

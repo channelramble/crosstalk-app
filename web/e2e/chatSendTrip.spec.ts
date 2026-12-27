@@ -48,7 +48,7 @@ test("a message sent just before its chat was left and opened again isn't left i
     await page.evaluate((id) => (location.hash = `#/room/${id}`), room.id);
     await expect(box).toBeVisible();
     // Still going: said, and Send can't send it again meanwhile.
-    await expect(page.getByRole("status").filter({ hasText: /^Sending…$/ })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: /^Finishing uploads…$/ })).toBeVisible();
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
     release();
     await expect.poll(() => sent.length).toBe(1);

@@ -20,6 +20,7 @@ test("a hidden prompt and its reply, steps and reminder are absent from a takeov
   const h = setup();
   h.replies.push((sink) => {
     sink.taken?.();
+    sink.activity({ kind: "thinking", title: "Thinking", detail: "PRIVATE reasoning", status: "done" });
     sink.activity({ kind: "command", title: "PRIVATE step", detail: "PRIVATE output", status: "done" });
     sink.activity({ kind: "file_change", title: "Write PRIVATE.txt", status: "done" });
     return { ok: true, text: "PRIVATE answer" };
@@ -182,13 +183,21 @@ test("invalid hide requests leave the transcript unchanged", async () => {
   expect(h.store.hiddenMessages(h.room.id)).toEqual([]);
 });
 
+/** The turn that answered a message. */
+const turnOf = (h: Hub, messageId: string) => h.store.turnsFor(messageId)[0].id;
+/** Work an agent still has going in the background, begun just now. */
+const running = (h: Hub, command: string) => {
+  const tasks = (h.engine as unknown as { tasks: Map<string, { roomId: string; tasks: unknown[] }> }).tasks;
+  tasks.set(h.id, { roomId: h.room.id, tasks: [...(tasks.get(h.id)?.tasks ?? []), { id: command, kind: "local_bash", description: command, background: true, status: "running", startedAt: Date.now(), endedAt: null }] });
+};
+
 test("a late helper report from a hidden turn is not passed on by a switch or restart", async () => {
   const h = setup();
   const q = await h.ask("PRIVATE work");
   const task = h.store.listTurns(h.room.id)[0];
   await h.ask("Public work");
   h.hide(q.id);
-  h.engine.carry(h.id, "PRIVATE queued result");
+  h.engine.carry(h.id, "PRIVATE queued result", { of: [task.id] });
   h.store.kvSet("helpers.kept", JSON.stringify({ lost: { roomId: h.room.id, memberId: h.id, turnId: task.id, state: "done", name: "PRIVATE task", report: "PRIVATE delayed result" } }));
   await h.change();
   h.app.helpers.restore();
@@ -197,6 +206,80 @@ test("a late helper report from a hidden turn is not passed on by a switch or re
   await h.ask("Next");
   expect(text(h)).not.toContain("PRIVATE");
   expect(text(h)).toContain("Public work");
+});
+
+test("something hidden keeps back only the reports and ended work that came from it, and the next agent is told so", async () => {
+  const h = setup();
+  const hidden = await h.ask("PRIVATE work");
+  running(h, "PRIVATE command");
+  await Bun.sleep(2);
+  const open = await h.ask("Public work");
+  running(h, "npm run dev");
+  h.hide(hidden.id);
+  h.engine.carry(h.id, "PRIVATE report", { of: [turnOf(h, hidden.id)] });
+  h.engine.carry(h.id, "All 40 importer tests pass.", { of: [turnOf(h, open.id)] });
+  await h.change();
+  await h.ask("Next");
+  const note = h.calls.at(-1)!.input.systemNote!;
+  expect(text(h)).not.toContain("PRIVATE");
+  expect(note).toContain("- This was waiting for Codex's next reply, and nobody has done anything with it yet: All 40 importer tests pass.\n");
+  expect(note).toContain('- Codex still had this going, and it ended with the switch: the command "npm run dev". Start it again if it\'s still needed.');
+  expect(note).toContain("- Left out here, because it may quote what the user keeps from other models or took back: a report that was waiting for Codex's next reply and something that was still going and ended with the switch.");
+  // What the last agent was to keep to itself says nothing to this one.
+  expect(note).not.toContain("You may use it");
+});
+
+test("another model doesn't get a conversation with something hidden in it, also when another agent was writing as that was said", async () => {
+  // Straight from it, or back from another agent.
+  for (const between of [false, true]) {
+    const h = setup();
+    const group = h.app.chats.createGroup({ answers: "lead", parallel: true, members: [{ provider: "codex", model: "gpt-a" }, { provider: "claude" }] });
+    const [codex] = h.store.listMembers(group.id).map((m) => m.id);
+    const say = async (text: string) => {
+      const m = h.engine.postHumanMessage(group.id, text, "Phone");
+      await Bun.sleep(5);
+      return m;
+    };
+    let written!: (r: TurnResult) => void;
+    h.replies.push((sink) => (sink.taken?.(), new Promise((done) => (written = done))));
+    await say("@claude Write the notes");
+    const q = await say("@codex PRIVATE plan");
+    written({ ok: true, text: "The notes are ready." });
+    await h.engine.whenIdle();
+    if (between) await h.app.switches.switch(codex, { provider: "claude" });
+    h.hide(q.id);
+    await h.app.switches.switch(codex, { provider: "codex", model: "gpt-b" });
+    expect(h.store.getMemberSession(codex).threadId).toBeUndefined();
+  }
+});
+
+test("a report that waits for the next agent stays out when what it came from is hidden before it's read", async () => {
+  const h = setup();
+  const hidden = await h.ask("PRIVATE work");
+  const open = await h.ask("Public work");
+  await h.change();
+  h.engine.carry(h.id, "PRIVATE report", { of: [turnOf(h, hidden.id)] });
+  h.engine.carry(h.id, "All 40 importer tests pass.", { of: [turnOf(h, open.id)] });
+  h.hide(hidden.id);
+  await h.ask("Next");
+  expect(text(h)).not.toContain("PRIVATE");
+  expect(h.calls.at(-1)!.input.prompt).toBe("All 40 importer tests pass.\n\n(A report that was waiting for you is left out here: the user keeps what it's about from other models.)\n\nNext");
+});
+
+test("a report kept by an older version, which doesn't say what it came from, stays out only while something is hidden", async () => {
+  for (const hidden of [true, false]) {
+    const h = setup();
+    const q = await h.ask("Some work");
+    await h.change();
+    if (hidden) h.hide(q.id);
+    const session = h.session();
+    h.store.setMemberSession(h.id, { ...session, takeovers: [{ ...(session.takeovers as object[])[0], left: "Report of an older version", lost: 'the command "npm test"' }] });
+    await h.ask("Next");
+    const note = h.calls.at(-1)!.input.systemNote!;
+    expect(note.includes("nobody has done anything with it yet: Report of an older version")).toBe(!hidden);
+    expect(note.includes('it ended with the switch: the command "npm test".')).toBe(!hidden);
+    expect(note.includes("Left out here, because it may quote what the user keeps from other models")).toBe(hidden);
+  }
 });
 
 test("a group lead change cannot make an earlier hidden question or answer available to the new lead", async () => {

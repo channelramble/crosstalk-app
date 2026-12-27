@@ -204,7 +204,8 @@ test("a chat on a model of yours named after an agent is still told apart from t
 
     // No heading says "Codex" twice: there are none. Each row's avatar says what its chat runs on: the agent's own
     // mark for its sign-in, a service's icon in a service's colour for the model — never the same picture for both.
-    await expect(side.locator(".csb-agent-name")).toHaveCount(0);
+    await expect(side.getByRole("heading", { name: "Recent", exact: false })).toHaveCount(1);
+    await expect(side.getByRole("heading", { name: "Codex", exact: false })).toHaveCount(0);
     const signIn = rowOf(side, own.room.name).locator(".csb-chat > .avatar");
     const model_ = rowOf(side, mine.room.name).locator(".csb-chat > .avatar");
     await expect(signIn).not.toHaveClass(/svc-avatar/);
@@ -255,10 +256,8 @@ test("search: Try again on a machine that isn't answering says it's trying", asy
 });
 
 /**
- * EXPECTED TO FAIL before the fix. ChatScreen.tsx `save()` wrote the name and the reachability switch, and only then
- * asked about the account switch ("Switching accounts starts a fresh … session. Continue?"). Cancel there returned out
- * of the save: the rename was already written, the pin wasn't, the account hadn't changed, and nothing said so — a
- * Save that half went through. The question belongs before the first write, so Cancel leaves the dialog as it was.
+ * Another account picked in Chat settings asks first (Switch agent, at what goes along). Cancel there leaves the settings
+ * as they were, with what was typed and not saved yet still in them.
  */
 test("Cancelling the account question saves nothing at all, instead of half the dialog", async ({ page, request, token }) => {
   onPhone();
@@ -281,7 +280,9 @@ test("Cancelling the account question saves nothing at all, instead of half the 
 
     // The question is asked in the app's own sheet, before anything is written, and answered with Cancel.
     const ask = page.getByRole("dialog", { name: /^Switch to Two / });
-    await expect(ask).toContainText("starts fresh");
+    await expect(ask.locator(".sw-model-name")).toHaveText("qwen3-8b");
+    // Nothing was said here yet, so there's nothing to tell it.
+    await expect(ask.getByText("What goes along")).toHaveCount(0);
     await page.screenshot({ ...shot("polish-chats-account-cancel.png"), animations: "disabled" });
     await ask.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(ask).toHaveCount(0);

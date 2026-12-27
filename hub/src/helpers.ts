@@ -24,10 +24,12 @@ import {
   type CostBasis,
   type HelpersOn,
   type Member,
+  type Provider,
   type Room,
 } from "@crosstalk/shared";
 import type { AgentDriver, ApprovalRequest } from "./agents/driver";
 import type { App } from "./app";
+import { takeoversOf, type News } from "./engine/takeovers";
 import type { AgentProcess } from "./memory";
 import { ONE_SHOT_GRACE_MS, oneShotCost, runOneShot, type OneShotResult } from "./oneshot";
 import { newId } from "./util/ids";
@@ -54,7 +56,7 @@ interface Run {
   roomId: string;
   /** The agent that started it. */
   memberId: string;
-  /** The reply that started it: where a card of its goes once that reply has ended. */
+  /** The reply that started it, or that came before (its agent's own helpers can start one between replies): where a card of its goes once that reply has ended. */
   turnId: string | null;
   name: string;
   on: HelpersOn;
@@ -110,6 +112,9 @@ function nameOf(given: unknown, task: string): string {
   const first = task.replace(/\s+/g, " ").trim();
   return first.length > 60 ? `${first.slice(0, 59)}…` : first;
 }
+
+/** What an agent is told of a helper: its report belongs to the reply that started it, wherever it goes (News.of). */
+const reportOf = (run: { label: string; name: string; report?: string | null; turnId?: string | null }): News => ({ text: run.report ?? "", title: `Helper on ${run.label}: ${run.name}`, ...(run.turnId ? { of: [run.turnId] } : {}) });
 
 export class Helpers {
   readonly limits: HelperLimits = { perChat: 4, running: 8, timeoutMs: 60 * 60_000, graceMs: ONE_SHOT_GRACE_MS, waitMs: 10 * 60_000, listedMs: 30 * 60_000 };
@@ -187,9 +192,33 @@ export class Helpers {
     return !replies.length || replies.some((m) => m.hiddenAt);
   }
 
+  /**
+   * Whether the agent that answers now may have a helper's report. The one whose own reply started the helper always may;
+   * one that took over since, or started afresh, only when that reply isn't hidden from other models.
+   */
+  private mayHave(run: Pick<Kept, "roomId" | "memberId" | "turnId">): boolean {
+    if (!this.hiddenReport(run)) return true;
+    const { store } = this.app;
+    const replies = run.turnId ? store.repliesOf(run.turnId) : [];
+    const others = takeoversOf(store.getMemberSession(run.memberId));
+    return replies.length > 0 && replies.every((m) => m.seq > store.freshFrom(run.memberId) && !others.some((t) => m.seq > t.since && m.seq <= t.at));
+  }
+
+  /** The reports the agent that answers now may have. For the others the chat says why it gets none, unless their reply was taken back. */
+  private passOn<T extends Pick<Kept, "roomId" | "memberId" | "turnId">>(room: Room, agent: string, runs: T[]): T[] {
+    const kept = runs.filter((r) => !this.mayHave(r) && !(r.turnId && !this.app.store.repliesOf(r.turnId).length));
+    if (kept.length) this.app.engine.systemMessage(room.id, `${kept.length === 1 ? "A helper" : `${kept.length} helpers`} that worked on something you hid from other models ended. ${agent} wasn't given ${kept.length === 1 ? "its report" : "their reports"}.`);
+    return runs.filter((r) => this.mayHave(r));
+  }
+
   /** The helpers an agent started that still work, by name ("“check the tests” on Codex"). */
   working(memberId: string): string[] {
     return this.active().filter((r) => r.memberId === memberId && !this.hiddenReport(r)).map((r) => `${quoted(r.name)} on ${r.label}`);
+  }
+
+  /** The helpers that work on an account now, by name. */
+  workingOn(provider: Provider, account: string): string[] {
+    return this.active().filter((r) => r.on.provider === provider && r.on.account === account).map((r) => quoted(r.name));
   }
 
   private active(roomId?: string): Run[] {
@@ -222,7 +251,7 @@ export class Helpers {
       id: newId("hp"),
       roomId: room.id,
       memberId: member.id,
-      turnId: app.engine.runningTurnOf(member.id)?.id ?? null,
+      turnId: app.engine.runningTurnOf(member.id)?.id ?? app.store.turnAt(member.id, Date.now()),
       name: nameOf(args.name, task),
       on,
       label,
@@ -263,7 +292,7 @@ export class Helpers {
 
   /** The helper_result tool: waits for one helper (or all of this agent's still working) and hands over what isn't read yet. */
   async result(caller: Member, args: { id?: unknown; wait_minutes?: unknown }, signal?: AbortSignal): Promise<{ text: string; error?: boolean }> {
-    const mine = [...this.runs.values()].filter((r) => r.memberId === caller.id && (this.app.engine.runningTurnOf(caller.id)?.id === r.turnId || !this.hiddenReport(r)));
+    const mine = [...this.runs.values()].filter((r) => r.memberId === caller.id && this.mayHave(r));
     const id = typeof args.id === "string" ? args.id.trim() : "";
     const which = id ? mine.filter((r) => r.id === id) : mine.filter((r) => r.status === "running" || !r.delivered);
     if (id && !which.length) return { text: `There's no helper ${id} in this chat. Leave id out to wait for every helper still working.`, error: true };
@@ -445,7 +474,7 @@ export class Helpers {
     // Not from inside the engine's own end-of-reply work.
     setTimeout(() => {
       const still = unread.filter((r) => !r.delivered && this.runs.get(r.id) === r);
-      if (still.length) this.hand(still, status === "done" && !still.every((r) => r.stoppedBy === "person") ? "wake" : "carry");
+      if (still.length && !this.closing) this.hand(still, status === "done" && !still.every((r) => r.stoppedBy === "person") ? "wake" : "carry");
     }, 0);
   }
 
@@ -455,22 +484,18 @@ export class Helpers {
     const room = member ? app.store.getRoom(member.roomId) : null;
     for (const r of runs) this.handedOver(r);
     if (!member || !room) return;
-    // Never wake a new model with a report from a hidden answer. Its original agent can still read it with
-    // helper_result while that answer runs, but no separate, visible turn or system message quotes it afterwards.
-    runs = runs.filter((r) => !this.hiddenReport(r));
+    const agent = room.chat?.group ? `@${member.handle}` : PROVIDER_INFO[member.provider]?.name ?? `@${member.handle}`;
+    runs = this.passOn(room, agent, runs);
     if (!runs.length) return;
-    const reports = runs.map((r) => r.report ?? "").join("\n\n---\n\n");
     if (how === "carry") {
-      app.engine.carry(member.id, `(While you weren't working: ${runs.length === 1 ? "a helper you started is over" : "helpers you started are over"}.)\n\n${reports}`);
+      for (const { text, ...about } of runs.map(reportOf)) app.engine.carry(member.id, text, about);
       return;
     }
-    const agent = room.chat?.group ? `@${member.handle}` : PROVIDER_INFO[member.provider]?.name ?? `@${member.handle}`;
     const one = runs.length === 1 ? runs[0] : null;
     const say = one
-      ? `A helper on ${one.label} ${one.status === "completed" ? "finished" : "couldn't finish"} ${quoted(one.name)}. ${agent} is reading its report.`
+      ? `A helper on ${one.label} ${one.status === "completed" ? "finished" : "couldn't finish"}${this.hiddenReport(one) ? "" : ` ${quoted(one.name)}`}. ${agent} is reading its report.`
       : `${runs.length} helpers reported back. ${agent} is reading their reports.`;
-    const note = `${one ? "A helper you started reported back" : "Helpers you started reported back"} after your reply ended.\n\n${reports}\n\nCarry on from here with what the person asked for. If nothing is left to do, tell them briefly what the ${one ? "helper" : "helpers"} found.`;
-    app.engine.wake(member.id, note, say, runs.map((r) => ({ title: `Helper on ${r.label}: ${r.name}`, detail: r.report ?? "" })));
+    app.engine.wake(member.id, say, runs.map(reportOf));
   }
 
   // ---------------------------------------------------------------------------------------------- stopping
@@ -526,19 +551,19 @@ export class Helpers {
     if (!ids.length) return;
     this.app.store.kvDelete(KEPT);
     const by = new Map<string, Kept[]>();
-    for (const k of Object.values(kept)) if (!this.hiddenReport(k)) by.set(k.memberId, [...(by.get(k.memberId) ?? []), k]);
-    for (const [memberId, list] of by) {
+    for (const k of Object.values(kept)) by.set(k.memberId, [...(by.get(k.memberId) ?? []), k]);
+    for (const [memberId, all] of by) {
       const member = this.app.store.getMember(memberId);
       const room = member ? this.app.store.getRoom(member.roomId) : null;
       if (!member || !room) continue;
-      const lost = list.filter((k) => k.state === "running");
-      const reports = list.map((k) => (k.state === "running" ? `Helper ${quoted(k.name)} on ${k.label} was stopped when Crosstalk restarted, before it finished. Start it again if the work is still needed.` : k.report ?? ""));
       const agent = room.chat?.group ? `@${member.handle}` : PROVIDER_INFO[member.provider]?.name ?? `@${member.handle}`;
+      const list = this.passOn(room, agent, all);
+      if (!list.length) continue;
+      const lost = list.filter((k) => k.state === "running");
       const say = lost.length
-        ? `Crosstalk restarted while ${lost.length === 1 ? `a helper on ${lost[0].label} was working (${quoted(lost[0].name)})` : `${lost.length} helpers were working`}. ${lost.length === 1 ? "It" : "They"} didn't finish; ${agent} has been told.`
+        ? `Crosstalk restarted while ${lost.length === 1 ? `a helper on ${lost[0].label} was working${list.length > 1 || this.hiddenReport(lost[0]) ? "" : ` (${quoted(lost[0].name)})`}` : `${lost.length} helpers were working`}. ${lost.length === 1 ? "It" : "They"} didn't finish; ${agent} has been told.`
         : `A helper reported back while Crosstalk restarted. ${agent} is reading its report.`;
-      const note = `Crosstalk restarted. About the helpers you started:\n\n${reports.join("\n\n---\n\n")}\n\nCarry on from here with what the person asked for.`;
-      this.app.engine.wake(member.id, note, say);
+      this.app.engine.wake(member.id, say, list.map((k) => reportOf(k.state === "running" ? { ...k, report: `Helper ${quoted(k.name)} on ${k.label} was stopped when Crosstalk restarted, before it finished. Start it again if the work is still needed.` } : k)));
     }
   }
 

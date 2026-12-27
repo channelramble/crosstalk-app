@@ -305,6 +305,9 @@ test("a group chat's spend on accounts no agent in it uses now (asks, earlier ac
   const switched = chat(part("claude", "default", 4.1, 4, 0, 4), part("codex", "key", 8.2, 2), part("codex", "default", 1.2, 1, 0, 1));
   expect(groupSpendLine(switched, keysNow, [claude, keysNow], figures)).toBe("@keys in this chat: ≈$1.20 at API prices, included in your plan");
   expect(groupRestLine(switched, [claude, keysNow], figures)).toBe("Asks and earlier accounts in this chat: $8.20");
+  // In a chat of one agent where nobody else was asked, that's who answered before the switch.
+  expect(groupRestLine(switched, [claude, keysNow], figures, ["Codex (Money key)"])).toBe("Codex (Money key), earlier in this chat: $8.20");
+  expect(groupRestLine(asked, [claude], figures, ["Codex", "OpenRouter", "DeepSeek"])).toBe("Codex, OpenRouter and DeepSeek, earlier in this chat: $11.30");
   // An agent that has left: its part is the rest's now.
   expect(groupRestLine(asked, [claude], figures)).toBe("Asks and earlier accounts in this chat: $11.30");
   // Asked on a plan sign-in: what it would cost, covered by the plan, never said to be billed.

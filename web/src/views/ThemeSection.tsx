@@ -121,7 +121,10 @@ export function ThemeSection() {
         )}
         {!custom && preset && (
           <div className="theme-from">
-            <span className="help">Want to change {preset.name}? Make it the start of your own theme.</span>
+            <span className="help">
+              Want to change {preset.name}?{" "}
+              {isEra(preset.group) ? `Your own theme starts with its colours and corners. Its bars, buttons and background stay with ${preset.name}.` : "Make it the start of your own theme."}
+            </span>
             {changedCustom ? (
               <ConfirmButton
                 className="btn small"

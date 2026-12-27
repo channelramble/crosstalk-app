@@ -31,6 +31,7 @@ import {
   signInAgentWords,
   signInNeededWords,
   staleSignInFailedWords,
+  type AgentAccount,
   type Device,
   type Member,
   type Provider,
@@ -182,7 +183,8 @@ export function readClaudeScreen(raw: string, afterRaw: string | null, refused =
   const text = screenText(raw);
   if (/Login successful/i.test(text)) return { url, succeeded: true };
   const failed = /Login failed:\s*([^\n]*)/.exec(text);
-  if (failed) return { url, failed: failed[1].trim() || "it didn't say why" };
+  // A code that's too old or isn't whole can get past that check: then all it says is the page's answer, as a number.
+  if (failed) return { url, failed: /status code 40\d/.test(failed[1]) ? "the code didn't work. It may be too old, or part of it is missing" : failed[1].trim() || "it didn't say why" };
   if (afterRaw !== null) {
     if (refused || CLAUDE_REFUSAL.test(screenText(afterRaw))) return { url, wantsCode: true, refused: true };
     return { url, wantsCode: false };
@@ -290,10 +292,12 @@ export class SignIns implements SignInHooks {
   ttlMs: Partial<Record<Provider, number>> = { ...TTL_MS };
   /** How long an agent may take to show its sign-in link (tests shorten it). */
   firstLinkMs = FIRST_LINK_MS;
+  /** How long until a check that got no answer after a sign-in is made again, longer each time (tests shorten it). */
+  checkAgainMs = 5_000;
 
   constructor(private app: App) {
     app.bus.on((e) => {
-      if (e.t === "account.deleted" && e.provider === "claude" && this.needMap.delete(key(e.provider, e.id))) this.saveNeeds();
+      if (e.t === "account.deleted" && this.needMap.delete(key(e.provider, e.id))) this.saveNeeds();
     });
     try {
       const saved = JSON.parse(app.store.kvGet("signInNeeds") ?? "[]") as SignInNeed[];
@@ -340,10 +344,17 @@ export class SignIns implements SignInHooks {
     return this.needMap.has(key(member.provider, memberAccount(member)));
   }
 
-  /** The agent's own sign-in check (Claude Code's `auth status`, Codex's account/read…), the one the setup checklist shows. */
+  /**
+   * The agent's own sign-in check (Claude Code's `auth status`, Codex's account/read…), the one the setup checklist shows.
+   * Null: it couldn't say now (what an earlier check found is no answer to this one).
+   */
   async check(member: Member): Promise<boolean | null> {
-    const a = await this.app.providers.refreshAccount(member.provider, memberAccount(member));
-    return a.signedIn;
+    return (await this.askNow(member.provider, memberAccount(member))).signedIn;
+  }
+
+  private async askNow(p: Provider, account: string): Promise<AgentAccount> {
+    const a = await this.app.providers.refreshAccount(p, account);
+    return this.app.providers.unanswered(p, account) ? { ...a, signedIn: null } : a;
   }
 
   needed(room: Room, member: Member): string {
@@ -413,11 +424,11 @@ export class SignIns implements SignInHooks {
   }
 
   private labelOf(p: Provider, id: string): string | null {
-    return id === DEFAULT_ACCOUNT ? null : this.accountOf(p, id)?.label ?? null;
+    return this.app.providers.nameBeside(p, id);
   }
 
   private agentWords(p: Provider, account: string): string {
-    return signInAgentWords({ provider: p, account, accountLabel: this.labelOf(p, account) });
+    return signInAgentWords({ provider: p, accountLabel: this.labelOf(p, account) });
   }
 
   // ------------------------------------------------------------------ sessions
@@ -456,7 +467,7 @@ export class SignIns implements SignInHooks {
     // One sign-in per agent and account: a new one replaces the one that's open, and one Settings started the older
     // way (its terminal, or Codex's device code there) ends too, so two never write the same sign-in at once.
     for (const l of this.live.values()) if (!l.ended && l.session.provider === p && l.session.account === account) this.end(l, "cancelled", "A newer sign-in replaced this one.");
-    this.app.providers.endLogin(p, account);
+    this.app.providers.endLogin(p, account, "Another sign-in for this account started, so this one stopped.");
     if ([...this.live.values()].filter((l) => !l.ended).length >= MAX_OPEN) throw new HttpError(429, "Several sign-ins are already running here. Finish or stop one of them first.", "too_many");
     const now = Date.now();
     const ttl = this.ttlMs[p] ?? TTL_MS[p] ?? 10 * 60_000;
@@ -494,10 +505,13 @@ export class SignIns implements SignInHooks {
       timers: [],
     };
     this.live.set(live.session.id, live);
-    live.timers.push(setTimeout(() => this.end(live, "expired", `Nobody finished the sign-in within ${Math.round(ttl / 60_000) || 1} minute${ttl >= 120_000 ? "s" : ""}, so Crosstalk stopped it. Start again when you're ready.`), ttl));
+    live.timers.push(setTimeout(() => {
+      if (live.confirming) this.end(live, "failed", uncheckedWords(this.agentWords(p, account)));
+      else this.end(live, "expired", `Nobody finished the sign-in within ${Math.round(ttl / 60_000) || 1} minute${ttl >= 120_000 ? "s" : ""}, so Crosstalk stopped it. Start again when you're ready.`);
+    }, ttl));
     if (this.firstLinkMs < ttl) {
       live.timers.push(setTimeout(() => {
-        if (!live.ended && !live.session.url) this.end(live, "failed", `${this.agentWords(p, account)} didn't show a sign-in link. Tap Start again. If it still shows none, it's waiting for something to be answered at ${this.app.machineName()} first.`);
+        if (!live.ended && !live.confirming && !live.session.url) this.end(live, "failed", `${this.agentWords(p, account)} didn't show a sign-in link. Tap Start again. If it still shows none, it's waiting for something to be answered at ${this.app.machineName()} first.`);
       }, this.firstLinkMs));
     }
     this.emit(live);
@@ -535,8 +549,15 @@ export class SignIns implements SignInHooks {
   }
 
   /** Ends the sign-in running for this agent and account, if one is (another way of signing it in started). */
-  endFor(p: Provider, account: string, words: string) {
-    for (const l of this.live.values()) if (!l.ended && l.session.provider === p && l.session.account === account) this.end(l, "cancelled", words);
+  async endFor(p: Provider, account: string, words: string) {
+    const running = [...this.live.values()].filter((l) => !l.ended && l.session.provider === p && l.session.account === account);
+    for (const l of running) this.end(l, "cancelled", words);
+    await Promise.all(running.map((l) => l.stop?.().catch(() => {})));
+  }
+
+  /** Whether a sign-in of this account got as far as its code a moment ago: the agent may have saved it, whatever the last check found. */
+  mayHaveSaved(p: Provider, account: string): boolean {
+    return [...this.live.values()].some((l) => l.session.provider === p && l.session.account === account && (l.session.codesSent > 0 || l.confirming));
   }
 
   cancel(id: string): SignInSession {
@@ -698,10 +719,12 @@ export class SignIns implements SignInHooks {
     if (refused && newLink) return `That code didn't work, and ${agent} made a new sign-in link. Open the sign-in page again, sign in, and paste the new code it shows.`;
     if (refused) return `${agent} didn't take that code. Copy the whole code from the sign-in page and paste it again.`;
     if (s.method === "device") {
-      if (!userCode) return `Open the sign-in link on any device and sign in.`;
-      return live.confirmCode ? `Open the sign-in link on any device, sign in, and check it shows this code: ${userCode}.` : `Open the sign-in link on any device, sign in, and enter this code: ${userCode}.`;
+      // A browser that's signed in to another of the person's accounts would sign this one in to that.
+      const [whose, other] = s.provider === "codex" && s.accountLabel ? [` with the ChatGPT account you want to use for “${s.accountLabel}”`, " If the page shows a different email, open the link in a private tab."] : ["", ""];
+      if (!userCode) return `Open the sign-in link on any device and sign in${whose}.${other}`;
+      return `Open the sign-in link on any device, sign in${whose}, and ${live.confirmCode ? "check it shows" : "enter"} this code: ${userCode}.${other}`;
     }
-    if (url && s.provider === "claude" && s.account !== DEFAULT_ACCOUNT) {
+    if (url && s.provider === "claude" && s.accountLabel) {
       return `Sign in with the Claude account you want to use for “${s.accountLabel}”. If the page shows a different email, open the link in a private tab. Copy the whole code and paste it here.`;
     }
     const who = s.provider === "claude" ? "the Claude account that has your plan" : s.provider === "gemini" ? "your Google account" : "your account";
@@ -743,7 +766,12 @@ export class SignIns implements SignInHooks {
     let signedIn: boolean | null = null;
     let detail = "";
     try {
-      const a = await this.app.providers.refreshAccount(s.provider, s.account);
+      let a = await this.askNow(s.provider, s.account);
+      for (let tries = 1; !live.ended && this.app.providers.unanswered(s.provider, s.account); tries++) {
+        this.update(live, { words: `${agent}'s sign-in finished, but Crosstalk couldn't check it yet. It's checking again…` });
+        await Bun.sleep(tries * this.checkAgainMs);
+        if (!live.ended) a = await this.askNow(s.provider, s.account);
+      }
       signedIn = a.signedIn;
       detail = [a.plan, a.account].filter(Boolean).join(", ");
     } catch (e) {
@@ -756,8 +784,10 @@ export class SignIns implements SignInHooks {
       if (s.provider === "claude") void this.app.providers.refreshClaudeUsage(s.account);
       // Agents on this account that are doing nothing start afresh with their next message, reading the new sign-in.
       this.app.engine.renewIdle((m) => m.provider === s.provider && memberAccount(m) === s.account);
+    } else if (signedIn === null) {
+      this.end(live, "failed", uncheckedWords(agent));
     } else {
-      this.end(live, "failed", `${agent}'s sign-in finished, but ${PROVIDER_INFO[s.provider].name} still says it isn't signed in${signedIn === null ? " (Crosstalk couldn't ask it)" : ""}. Tap Start again to sign in once more.`);
+      this.end(live, "failed", `${agent}'s sign-in finished, but ${PROVIDER_INFO[s.provider].name} still says it isn't signed in. Tap Start again to sign in once more.`);
     }
   }
 
@@ -802,7 +832,7 @@ export class SignIns implements SignInHooks {
     live.raw = "";
     live.after = null;
     void live.stop?.().catch(() => {});
-    this.update(live, { state, wantsCode: false, words, endedAt: Date.now(), ...(live.session.provider === "claude" ? { url: null } : {}) });
+    this.update(live, { state, wantsCode: false, words, endedAt: Date.now(), url: null });
     log.info(`a sign-in for ${this.agentWords(live.session.provider, live.session.account)} on ${this.app.machineName()} ended: ${state}`);
     setTimeout(() => {
       if (this.live.get(live.session.id) === live) this.live.delete(live.session.id);
@@ -820,6 +850,8 @@ export class SignIns implements SignInHooks {
 }
 
 const key = (p: Provider, account: string) => `${p}:${account}`;
+
+const uncheckedWords = (agent: string) => `${agent}'s sign-in finished, but Crosstalk couldn't check that it worked. If ${agent} still isn't signed in after a few minutes, tap Start again.`;
 
 // ---------------------------------------------------------------------------------------------- routes
 

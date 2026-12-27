@@ -3,6 +3,7 @@
 // effort, folder) is AgentScreen.tsx's NewChatDialog's to apply (templates.ts withTemplate).
 import { useRef } from "react";
 import { PROVIDER_INFO, type PromptTemplate } from "@crosstalk/shared";
+import { accountKey } from "../accounts";
 import { agentReady, type Machine } from "../store";
 import { blankLabel, blankValue, blanksIn, emptyBlanks, pickValue, templateLine, type TemplateGroup } from "../templates";
 import { useAutosize } from "../ui";
@@ -32,7 +33,8 @@ export function TemplatePick({ groups, several, picked, onPick, message, onMessa
     );
   };
   // What it sets besides the message, and with several machines, whose it is.
-  const about = picked && [picked.template.agent || picked.template.folder ? templateLine(picked.template) : null, several && from ? `from ${from.name}` : null].filter(Boolean).join(" · ");
+  const account = picked?.template.agent && picked.template.account ? from?.accounts[accountKey(picked.template.agent, picked.template.account)]?.label : null;
+  const about = picked && [picked.template.agent || picked.template.folder ? templateLine(picked.template, account) : null, several && from ? `from ${from.name}` : null].filter(Boolean).join(" · ");
   return (
     <>
       <label className="field">

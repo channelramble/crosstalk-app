@@ -73,7 +73,7 @@ test("custom models: checking a server, the account, Claude Code's environment a
     expect(keyless.endpoint?.hasKey).toBe(false);
     expect(app.providers.agentEnv("claude", account.id).ANTHROPIC_AUTH_TOKEN).toBe("crosstalk-local");
 
-    app.providers.removeAccount("claude", account.id);
+    await app.providers.removeAccount("claude", account.id);
     expect(app.providers.accounts().some((a) => a.id === account.id)).toBe(false);
   } finally {
     server.stop(true);

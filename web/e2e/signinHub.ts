@@ -43,6 +43,7 @@ process.env.CROSSTALK_NANOGPT_URL = nano?.url ?? "http://127.0.0.1:9";
 process.env.CROSSTALK_REFUSELESS_URL = "http://127.0.0.1:9";
 process.env.CROSSTALK_HOME = join(dir, "home");
 mkdirSync(process.env.CROSSTALK_HOME);
+process.env.CROSSTALK_CACHES_HOME = dir;
 process.env.CROSSTALK_WORKSPACES = join(dir, "workspaces");
 // The agents' own folders are this hub's: never ~/.claude or ~/.codex.
 process.env.CLAUDE_CONFIG_DIR = join(dir, "claude-config");

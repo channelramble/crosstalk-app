@@ -8,8 +8,9 @@
 // - ReplyNote: the hub's note in a reply whose agent it started again because its sign-in had gone stale (nothing to do).
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { Check, CheckCircle2, CircleAlert, ClipboardPaste, Copy, ExternalLink, KeyRound, Loader2, RefreshCw } from "lucide-react";
-import { CHAT_PROVIDERS, signInAgentWords, type Activity, type SignInSession } from "@crosstalk/shared";
+import { CHAT_PROVIDERS, DEFAULT_ACCOUNT, accountBeside, memberAccount, settingsPath, signInAgentWords, type Activity, type SignInSession } from "@crosstalk/shared";
 import type { StoreApi } from "zustand/vanilla";
+import { SIGN_OUT_MS, accountKey } from "../accounts";
 import { api, ApiError, type Connection } from "../api";
 import type { HubState } from "../hubStore";
 import { showInSettings } from "../navigation";
@@ -89,9 +90,13 @@ function useConnected(store: StoreApi<HubState> | undefined): boolean {
 export function SignInSheet({ target, onClose, onTerminal }: { target: SignInTarget; onClose: () => void; onTerminal: () => void }) {
   const store = hubStore(target.machineKey);
   const conn: Connection | null = store?.getState().conn ?? null;
-  const agent = signInAgentWords(target);
-  const title = signInTitle(target, target.machine);
+  // The agent's own account goes by its name only beside another plan, whatever the screen it was opened from calls it.
+  const [who] = useState(() => ({ ...target, accountLabel: target.account === DEFAULT_ACCOUNT ? accountBeside(Object.values(store?.getState().accounts ?? {}), target.provider, target.account) : target.accountLabel }));
+  const agent = signInAgentWords(who);
+  const title = signInTitle(who, target.machine);
   const [id, setId] = useState<string | null>(() => (store ? liveSession(store.getState().signInSessions, target)?.id ?? null : null));
+  // As it opens: whether any chat is on this account yet (what to do once it's signed in differs).
+  const [unused] = useState(() => (CHAT_PROVIDERS as readonly string[]).includes(target.provider) && !Object.values(store?.getState().members ?? {}).some((m) => m.provider === target.provider && memberAccount(m) === target.account));
   const session = useSession(store, id);
   const connected = useConnected(store);
   // A phone can miss the account event while the sign-in page is in front.
@@ -206,12 +211,24 @@ export function SignInSheet({ target, onClose, onTerminal }: { target: SignInTar
   };
   const cancel = () => {
     dropped.current = true;
-    if (session && !sessionEnded(session) && conn) {
+    if (target.added) dropAccount();
+    else if (session && !sessionEnded(session) && conn) {
       void api<SignInSession>("DELETE", `/api/signin/${session.id}`, undefined, conn)
         .then((s) => put(s, "poll"))
         .catch(() => {});
     }
     onClose();
+  };
+  /** Takes the account that was added for this sign-in off the list again; its machine stops a sign-in still going on it. */
+  const dropAccount = () => {
+    if (!store || !conn) return;
+    const key = accountKey(target.provider, target.account);
+    store.setState((s) => ({ accounts: Object.fromEntries(Object.entries(s.accounts).filter(([k]) => k !== key)) }));
+    const again = () => void store.getState().refreshAccounts().catch(() => {});
+    api("DELETE", `/api/accounts/${target.provider}/${target.account}`, undefined, conn, SIGN_OUT_MS).then(again, (e) => {
+      again();
+      useStore.getState().toast("error", `${agent} isn't signed in, but it's still in the list: ${problemOf(e).message.replace(/[.\s]+$/, "")}. Remove it in ${settingsPath("ai-services")}.`);
+    });
   };
   const toSettings = () => {
     // The agent's card on its own machine's Settings.
@@ -222,7 +239,12 @@ export function SignInSheet({ target, onClose, onTerminal }: { target: SignInTar
     onClose();
   };
 
-  const view = sheetView({ session, problem, agent, machine: target.machine, stopped: target.stopped });
+  const view = sheetView({ session, problem, agent, machine: target.machine, stopped: target.stopped, unused });
+  /** Closed after it ended without a sign-in, an account that was added for it goes too; closed while it's going, it's only put away. */
+  const close = () => {
+    if (target.added && (view.phase === "ended" || view.phase === "problem")) dropAccount();
+    onClose();
+  };
   // The keyboard moves on with the sheet: to the sign-in link once it's ready, to the box when a code was turned down
   // (to the link again when the agent made a new one: the old page's code can't work), to the main button once it's
   // over. Only from inside the sheet: never away from somewhere the person went.
@@ -244,14 +266,14 @@ export function SignInSheet({ target, onClose, onTerminal }: { target: SignInTar
     if (a === "again" || a === "retry") return void start();
     if (a === "terminal") return onTerminal();
     if (a === "settings") return toSettings();
-    onClose();
+    close();
   };
   return (
     <Dialog
       title={title}
       icon={<ProviderAvatar provider={target.provider} />}
       step={view.step}
-      onClose={onClose}
+      onClose={close}
       footer={
         <div className="row signin-foot">
           {view.actions.map((a, i) => {

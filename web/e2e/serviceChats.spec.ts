@@ -168,6 +168,8 @@ test("a model that can't run tools says so before the chat starts, and starts an
     // Said plainly, and still allowed: Start chat works.
     await dialog.getByRole("button", { name: "Start chat", exact: true }).click();
     await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
+    // The chat's address, once the dialog's own entry has left the history (back.ts).
+    await expect(page).toHaveURL(/#\/room\/\w+$/);
     roomId = new URL(page.url()).hash.split("/").pop()!;
     const state = await (await request.get(`${HUB}/api/state`, { headers })).json();
     const member = state.members.find((m: { roomId: string }) => m.roomId === roomId);
@@ -203,6 +205,8 @@ test("a model too small for your own Codex plugins says the chat runs without th
     // Nothing is stopped by it: the chat starts as any other.
     await dialog.getByRole("button", { name: "Start chat", exact: true }).click();
     await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
+    // The chat's address, once the dialog's own entry has left the history (back.ts).
+    await expect(page).toHaveURL(/#\/room\/\w+$/);
     roomId = new URL(page.url()).hash.split("/").pop()!;
   } finally {
     if (roomId) await request.delete(`${HUB}/api/rooms/${roomId}`, { headers });

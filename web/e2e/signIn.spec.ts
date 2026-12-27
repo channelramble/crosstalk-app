@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { APIRequestContext, Page, PlaywrightWorkerArgs } from "@playwright/test";
-import { test, expect, noHorizontalOverflow } from "./fixtures";
+import { test, expect, chatSettings, noHorizontalOverflow } from "./fixtures";
 
 // Signing an agent in again from the phone, against a hub of the test's own (e2e/signinHub.ts): the hub's real sign-in
 // code and stale-login recovery, with the hub tests' fake Claude Code and Codex, whose sign-in is a file the test reads
@@ -304,12 +304,36 @@ test("a new machine's first sign-in from the setup checklist: Codex's device cod
   // Approved on the page: signed in, and the checklist's item is done.
   writeFileSync(join(hub.dir, "codex-approved"), "yes");
   await expect(sheet.locator(".signin-words")).toHaveText(/^Codex is signed in on Mac mini/, { timeout: 20_000 });
-  await expect(sheet).toContainText("Chats on Codex can answer again.");
+  await expect(sheet).toContainText("Pick it in New chat, or tap Switch agent in a chat to go on with it there.");
   await shot(page, "8-codex-signed-in");
   await sheet.getByRole("button", { name: "Done" }).click();
   await expect(prompt).toHaveCount(0, { timeout: 15_000 });
   // The keyboard isn't lost with the prompt: it's on the line saying how the list stands now.
   await expect(checklist.locator("[data-focus-here]")).toBeFocused();
+  expect(strays).toEqual([]);
+});
+
+test("switching a chat to a Codex that's signed out: it's signed in on the way, and the switch goes on", async ({ page, playwright }) => {
+  onPhone();
+  test.setTimeout(90_000);
+  const hub = await signInHub(playwright, { codex: "out" });
+  const roomId = await newChat(hub, "Release prep");
+  const strays = await openOn(page, hub, `#/room/${roomId}`);
+  await (await chatSettings(page, "Answers with")).getByRole("button", { name: /^Switch agent/ }).click();
+  const codex = page.getByRole("dialog", { name: "Switch agent", exact: true }).getByRole("button", { name: /^Codex/ });
+  await expect(codex).toContainText("Not signed in");
+  await codex.click();
+  const plan = page.getByRole("dialog", { name: "Switch to Codex?", exact: true });
+  await expect(plan).toContainText("Codex isn't signed in. Sign in, and the switch goes on here.");
+  await plan.getByRole("button", { name: "Sign in to Codex", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "Sign in to Codex on Mac mini" });
+  await expect(sheet.locator(".code-big")).toHaveText("ABCD-EFGH");
+  writeFileSync(join(hub.dir, "codex-approved"), "yes");
+  await expect(sheet.locator(".signin-words")).toHaveText(/^Codex is signed in on Mac mini/, { timeout: 20_000 });
+  await sheet.getByRole("button", { name: "Done" }).click();
+  await plan.getByRole("button", { name: "Switch", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator(".msg.system").last()).toContainText("Switched from Claude Code to Codex");
   expect(strays).toEqual([]);
 });
 

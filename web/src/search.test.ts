@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { SearchHit } from "@crosstalk/shared";
 import { ApiError } from "./api";
 import { exportProblem } from "./exportMarkdown";
-import { anyTruncated, foundHits, groupHits, hitTime, hitWho, markSnippet, searchProblem, searchTerm, type MachineHits } from "./search";
+import { anyTruncated, currentSearch, foundHits, groupHits, hitTime, hitWho, markSnippet, searchProblem, searchTerm, type MachineHits, type SearchSlot } from "./search";
 
 const hit = (over: Partial<SearchHit> = {}): SearchHit => ({ roomId: "r1", roomName: "Fix login", messageId: "m1", seq: 1, who: "you", snippet: "the login page", createdAt: 1_000, ...over });
 const machine = (key: string, name: string, hits: SearchHit[], query = "login", over: Partial<MachineHits> = {}): MachineHits => ({ key, name, answer: { query, hits, truncated: false }, busy: false, problem: null, ...over });
@@ -61,6 +61,22 @@ describe("hits from every machine", () => {
   test("it says when a machine had more matches than it sent", () => {
     expect(anyTruncated([machine("", "Mac", [hit()]), machine("k", "Linux", [hit()])])).toBe(false);
     expect(anyTruncated([machine("", "Mac", [hit()]), { ...machine("k", "Linux", [hit()]), answer: { query: "x", hits: [], truncated: true } }])).toBe(true);
+  });
+});
+
+describe("typing on", () => {
+  const conn = { baseUrl: "", token: "test", deviceName: "Tablet" };
+  const slot: SearchSlot = { conn, term: "imp", busy: false, problem: null, answer: { query: "imp", hits: [hit({ messageId: "a", snippet: "…the Import button…" }), hit({ messageId: "b", snippet: "…an improvement…" })], truncated: true } };
+  const shown = (term: string, asking: boolean) => currentSearch(slot, term, conn, asking)?.answer?.hits.map((h) => h.messageId);
+  test("the hits that show the new words too stay until the machine has answered, as the answer to the words before", () => {
+    expect(shown("import", true)).toEqual(["a"]);
+    expect(currentSearch(slot, "import", conn, true)).toMatchObject({ answer: { query: "imp" }, busy: true, problem: null });
+    expect(shown("im", true)).toEqual(["a", "b"]);
+    expect(shown("zebra", true)).toEqual([]);
+  });
+  test("a machine that isn't asked keeps none, nor does one that couldn't be searched", () => {
+    expect(shown("import", false)).toBeUndefined();
+    expect(currentSearch({ ...slot, answer: null, problem: "It isn't answering." }, "import", conn, true)).toBeUndefined();
   });
 });
 

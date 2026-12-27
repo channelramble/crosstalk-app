@@ -474,9 +474,11 @@ export const claudeProvider: ProviderModule = {
     } catch {
       // older versions print text
     }
-    if (!s) {
-      const signedIn = /logged in|signed in/i.test(r.stdout) && !/not logged in/i.test(r.stdout);
-      return { signedIn, authMethod: null };
+    if (typeof s?.loggedIn !== "boolean") {
+      const said = /\b(not )?(?:logged|signed) in\b/i.exec(r.stdout);
+      // Nothing printed, or cut off half way: that says nothing about who is signed in.
+      if (!said) throw new Error("Claude Code gave no answer");
+      return { signedIn: !said[1], authMethod: null };
     }
     if (!s.loggedIn) return { signedIn: false, authMethod: null };
     const sub = String(s.subscriptionType ?? s.subscription ?? "").toLowerCase();
@@ -611,9 +613,9 @@ export const claudeProvider: ProviderModule = {
     // `/usage` is a local command: it reads plan usage without a model call. --no-session-persistence: a check
     // isn't a conversation, so it mustn't leave a session behind in the user's session list.
     const accountId = app.providers.currentAccount("claude");
-    const profile = app.providers.claudeProfile(accountId);
+    const signIn = app.providers.currentSignIn("claude", accountId);
     const r = await run([bin, "-p", "/usage", "--output-format", "json", "--no-session-persistence"], { env: app.providers.agentEnv(), timeoutMs: 45_000, cwd: checkFolder() });
-    if (profile.aborted || !app.providers.hasAccount("claude", accountId)) return;
+    if (signIn.aborted) return;
     let text = r.stdout;
     try {
       const j = JSON.parse(r.stdout);

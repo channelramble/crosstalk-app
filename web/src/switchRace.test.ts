@@ -26,7 +26,7 @@ test("the first response applies to untouched messages only, without reverting l
 test("hiding a question warns if only the reply has shared files", () => {
   const words = hiddenWords(question, { messages: hidden, knows: [] }, true);
   expect(words.level).toBe("warn");
-  expect(words.text).toContain("shared folder");
+  expect(words.text).toContain("The files stay in the chat's folder");
 });
 
 test("the preview follows hidden messages, new messages and rewinds without refreshing on each streamed token", () => {

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Check, ChevronLeft, ChevronRight } from "lucide-react";
 import type { ModelOption } from "@crosstalk/shared";
 import { MODEL_FIND_FROM, contextLabel, findModels, isNewModel, modelGroups, modelOptionText } from "../models";
@@ -43,16 +43,18 @@ export function ModelChoices({ models, current, note, onChoose, startWithMore = 
   const back = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const group = useRef<HTMLDivElement>(null);
-  // Focus goes with a change of step (to Back, or back to "More models"); opening the menu leaves it where it is.
+  // Focus goes with a change of step (to Back, or back to "More models"); opening the menu leaves it where it is. Layout
+  // effects, both: they come before those of the sheet around the menu, which gives a lost focus to its title.
   const moved = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (moved.current) (step === "more" ? back.current : usualFocus(opener.current, group.current))?.focus();
   }, [step]);
   // A newer list without more models (the hub sent one while this was open) shows the usual ones. Focus was in the step
   // that went away (on Back, or one of its models), so it goes along, unless it had left the menu by then.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (step !== "more" || more.length) return;
-    moved.current = !document.activeElement || document.activeElement === document.body;
+    moved.current = false;
+    if (!document.activeElement || document.activeElement === document.body) usualFocus(opener.current, group.current)?.focus();
     setStep("usual");
   }, [step, more.length]);
   const go = (to: "usual" | "more") => {

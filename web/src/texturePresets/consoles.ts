@@ -2,60 +2,61 @@
 // Their colour bounds include the brightest edge on dark screens and the darkest face on light ones.
 import type { Preset } from "../theme";
 
-function drawing(body: string, fit = "none"): string {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 400 400" preserveAspectRatio="${fit}">${body}</svg>`;
+/** `fit`: how the 400 by 400 drawing fills the page; null for a drawing measured in the page's own pixels. */
+function drawing(body: string, fit: string | null = "none"): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%"${fit ? ` viewBox="0 0 400 400" preserveAspectRatio="${fit}"` : ""}>${body}</svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(svg.replace(/>\s+</g, "><").trim())}")`;
 }
 
-// Xbox. A green wire mesh with a bright core inside overlapping translucent shells. The globe stays round
-// and slightly left of centre even when the phone turns, while the fine mesh reaches all four edges.
+// Xbox. The dashboard's orb in its shells, with four fins and a fine ring, on a dark green web. The orb is the brightest
+// thing here, as bright as words over it allow: `colors` ends with it. It stays round and slightly left of centre even
+// when the phone turns, while the web reaches all four edges.
+const point = (r: number, a: number) => `${Math.round(r * Math.cos(a))} ${Math.round(r * Math.sin(a))}`;
+const SPOKES = Array.from({ length: 24 }, (_, i) => (i * Math.PI) / 12 + 0.09 * Math.sin(i * 5));
+const web = SPOKES.map((a) => `M${point(170, a)}L${point(900, a)}`).join("")
+  + [200, 255, 320, 395, 480, 575, 680, 800].map((r, ring) => `M${SPOKES.map((a, i) => point(r * (1 + 0.04 * Math.sin(i * 3 + ring)), a)).join("L")}Z`).join("");
 const reactor = {
   css: [
-    "radial-gradient(ellipse at 44% 46%, #00030036 15%, #000b03a6 94%)",
     drawing(`
       <defs>
-        <radialGradient id="core" cx=".56" cy=".64" r=".58">
-          <stop stop-color="#565d00"/><stop offset=".34" stop-color="#365000"/>
-          <stop offset=".71" stop-color="#103708"/><stop offset=".91" stop-color="#163c07"/>
-          <stop offset="1" stop-color="#497305" stop-opacity=".48"/>
+        <radialGradient id="core" cx=".56" cy=".62" r=".64">
+          <stop offset=".12" stop-color="#5c6705"/><stop offset=".5" stop-color="#4a6207"/>
+          <stop offset=".8" stop-color="#28500a"/><stop offset="1" stop-color="#13330a"/>
         </radialGradient>
-        <linearGradient id="shell" x2=".67" y2=".94">
-          <stop stop-color="#9ecf02" stop-opacity=".34"/><stop offset=".28" stop-color="#316307" stop-opacity="0"/>
-          <stop offset=".76" stop-color="#1c3d03" stop-opacity=".04"/><stop offset="1" stop-color="#639803" stop-opacity=".48"/>
+        <radialGradient id="glow">
+          <stop offset=".5" stop-color="#3f6f0b" stop-opacity=".6"/><stop offset="1" stop-color="#1c4a08" stop-opacity="0"/>
+        </radialGradient>
+        <linearGradient id="shell" x2=".6" y2="1">
+          <stop stop-color="#42652a"/><stop offset=".5" stop-color="#234a14"/><stop offset="1" stop-color="#3b6420"/>
         </linearGradient>
-        <path id="arc" d="M-84,-4 C-89,-53 -48,-110 2,-108 C34,-107 48,-50 78,-18 Q98,11 77,41 C24,98 -81,113 -84,-4Z" fill="url(#shell)" stroke="#66a20b" stroke-width="1.4" stroke-opacity=".24"/>
       </defs>
-      <g transform="translate(145 188)">
-        <g fill="none" stroke="#628d0e" opacity=".32">
-          <ellipse rx="129" ry="138" stroke-width="7" stroke-dasharray="165 25 254 93" transform="rotate(43)"/>
-          <circle r="145" stroke-width=".8"/>
-          <circle r="150" stroke-dasharray="1 4" stroke-width="4"/>
-          <ellipse rx="191" ry="48" transform="rotate(28)" stroke-width="2"/>
-          <ellipse rx="215" ry="32" transform="rotate(-57)" stroke-width=".8"/>
+      <g transform="translate(145 188) scale(.92)" stroke-linejoin="round">
+        <path d="${web}" fill="none" stroke="#2f8a1f" stroke-width=".8" opacity=".46"/>
+        <circle r="150" fill="url(#glow)"/>
+        <circle r="128" fill="none" stroke="#3d6d1c" stroke-width="1.4" opacity=".7"/>
+        <g fill="#15380d" stroke="#3a6a18" stroke-width="1.2" opacity=".8">
+          <path d="M-8 -176Q28 -132 38 -80L10 -88Q12 -132 -8 -176Z"/><path d="M-176 -10Q-124 -14 -84 -12L-88 12Q-126 2 -176 -10Z"/>
+          <path d="M-4 172Q32 128 46 74L16 86Q16 130 -4 172Z"/>
         </g>
-        <circle r="90" fill="url(#core)"/>
-        <use href="#arc" transform="rotate(-32)"/>
-        <use href="#arc" transform="rotate(76) scale(1.08 1)"/>
-        <use href="#arc" transform="rotate(203) scale(1.02 .88)"/>
+        <circle r="88" fill="url(#core)"/>
+        <path d="M-50 -48Q-30 -30 -12 -32 12 -34 26 -62M-20 -27Q-32 10 -64 42M-2 -28Q30 2 54 46" fill="none" stroke="#2c4a09" stroke-width="2.2" stroke-linecap="round" opacity=".7"/>
+        <g fill="url(#shell)" stroke="#48681c" stroke-width="1.5" fill-opacity=".86">
+          <path d="M-112 -40C-104 -78 -64 -112 -20 -113L18 -108 24 -82C-20 -88 -56 -66 -76 -38Z"/><path d="M36 -90Q62 -98 78 -76L92 -36 76 -46Q60 -68 36 -72Z"/>
+          <path d="M82 16L95 44Q84 68 62 80L57 62Q74 48 82 16Z"/><path d="M-94 48L-70 50Q-36 78 4 78T54 66L50 84Q20 102 -30 94 -74 82 -94 48Z"/>
+        </g>
       </g>`, "xMidYMid meet"),
-    drawing(`
-      <defs>
-        <pattern id="grid" width="32" height="28" patternUnits="userSpaceOnUse" patternTransform="rotate(20)">
-          <path d="M0 6 L8 0 24 0 32 6 32 22 24 28 8 28 0 22 Z M0 6L16 14 32 6 M16 14V28" fill="none" stroke="#54a02b" stroke-width=".6"/>
-        </pattern>
-      </defs>
-      <rect width="400" height="400" fill="url(#grid)" opacity=".26"/> `),
-    "radial-gradient(ellipse at 31% 47%, #10340a, #031608 66%, #010903)",
+    "radial-gradient(ellipse at 36% 47%, #010701 12%, #031204 52%, #08290a)",
   ].join(", "),
-  colors: ["#021004", "#021004", "#061a06", "#0b2705", "#565f05"],
+  colors: ["#021004", "#021004", "#061a06", "#0b2705", "#5c6705"],
 };
 
-// Xbox 360. The Games blade sits forward of the brushed grey tabs on either side. Keep the deep rims
-// out at the edge so even the shallow margins of a narrow phone leave space for the conversation.
+// Xbox 360. The Games blade sits forward of the brushed grey tabs on either side. The tabs keep to the margin beside the
+// words: 12 pixels on a phone, more on a wide screen, where the words end further in.
 const blades = {
   css: [
     "linear-gradient(0deg, #e4fffa80, transparent 26%, transparent 86%, #fff5)",
     drawing(`
+      <style>@media(max-width:240px){g{transform:scaleX(.66)}}@media(min-width:1300px){g{transform:scaleX(4.5)}}@media(min-width:1600px){g{transform:scaleX(7)}}</style>
       <defs>
         <linearGradient id="silver">
           <stop stop-color="#bcc3c5"/><stop offset=".22" stop-color="#f9f9fb"/>
@@ -66,15 +67,16 @@ const blades = {
           <stop stop-color="#c2f587"/><stop offset=".39" stop-color="#87d468"/>
           <stop offset=".7" stop-color="#ccffb2"/><stop offset=".9" stop-color="#fbffff"/>
         </linearGradient>
-        <g id="tab">
+        <symbol id="tab" overflow="visible">
           <path d="M0 0H25Q25 75 21 93Q17 180 21 301Q21 331 25 351V400H0" fill="url(#panel)" stroke="#76b64f" stroke-width="1.2"/>
           <path d="M0 0H23V49C23 58 18 62 18 80V301Q18 321 12 333Q6 344 6 359V400H0" fill="url(#silver)" stroke="#9eaba9" stroke-width="1"/>
           <path d="M20 0V48C20 58 16 60 16 79V302Q16 321 10 332" fill="none" stroke="#ffffff" stroke-width="1.5"/>
           <path d="M0 0H10V92Q10 98 12 102T14 118V299Q14 312 9 322L6 331Q4 341 4 356V400H0" fill="url(#silver)" stroke="#94a3a3" stroke-width="1"/>
           <path d="M0 0H3V150Q3 155 6 156Q10 158 10 168V298Q10 304 7 312L0 334" fill="url(#silver)" stroke="#b3babf" stroke-width=".9"/>
-        </g>
+        </symbol>
       </defs>
-      <use href="#tab"/><use href="#tab" transform="translate(400 0) scale(-1 1)"/>`),
+      <svg width="12" height="100%" viewBox="0 0 25 400" preserveAspectRatio="none" overflow="visible"><g><use href="#tab"/></g></svg>
+      <svg x="100%" width="12" height="100%" viewBox="0 0 25 400" preserveAspectRatio="none" overflow="visible"><g><use href="#tab" transform="scale(-1 1)"/></g></svg>`, null),
     "radial-gradient(64% 40% at 22% 34%, #d4ffb8, transparent 91%)",
     "radial-gradient(76% 45% at 98% 52%, #91df85, transparent 90%)",
     "linear-gradient(145deg, #8dd87b 2%, #aceda0 31%, #d4f3d4 70%, #aff1d2)",

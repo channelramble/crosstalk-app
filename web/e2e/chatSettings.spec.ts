@@ -65,7 +65,8 @@ async function chat(page: Page, request: APIRequestContext, token: string, opts:
     Object.assign(member, m);
     socket?.send(JSON.stringify({ t: "member", member }));
   };
-  return { room, member, patches, saved, send };
+  const sendTasks = (tasks: Record<string, unknown>[]) => socket?.send(JSON.stringify({ t: "tasks", roomId: room.id, memberId: member.id, tasks }));
+  return { room, member, patches, saved, send, sendTasks };
 }
 
 const row = (page: Page) => page.getByRole("group", { name: "This chat's settings", exact: true });
@@ -194,7 +195,7 @@ test("it says what will happen: at the next reply, after this one, once helpers 
 
   // While it replies, a change waits for the reply to end.
   c.send({ status: "working" });
-  await expect(answers).toContainText("Claude Code is replying now. A change here applies once this reply ends.");
+  await expect(answers).toContainText("A change applies once Claude Code finishes this reply.");
   const memory = await chatSettings(page, "Memory and usage");
   await expect(memory.getByRole("button", { name: "Summarize now", exact: true })).toBeDisabled();
   await expect(memory).toContainText("Available once Claude Code finishes this reply.");
@@ -203,6 +204,9 @@ test("it says what will happen: at the next reply, after this one, once helpers 
   await expect(sheet(page).getByRole("status").filter({ hasText: "Your new settings apply once Claude Code finishes its helpers." })).toBeVisible();
   c.send({ status: "idle", held: null });
   await expect(sheet(page).getByText("Your new settings apply once")).toHaveCount(0);
+  // With only a helper at work the next change waits for it: no reply is spoken of.
+  c.sendTasks([{ id: "helper", description: "Check the importer", kind: "local_agent", status: "running", background: true, startedAt: Date.now() }]);
+  await expect(await chatSettings(page, "Answers with")).toContainText("A change applies once Claude Code's helpers finish.");
 });
 
 test("Use these for new chats too saves the chat's choices as what new chats start with", async ({ page, request, token }) => {

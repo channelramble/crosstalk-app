@@ -447,6 +447,27 @@ describe("several chats and several accounts", () => {
     }
   });
 
+  test("another plan signed in to the account: its chats carry on at once, and a new stop counts from the start", async () => {
+    const h = setup();
+    try {
+      const mine = h.chat();
+      h.add(mine, "tester", { ...atReset(30 * MIN), account: "work" });
+      const other = h.chat();
+      h.add(other, "tester", atReset(30 * MIN));
+      for (const room of [mine, other]) await h.say(room, `work in ${room.name}`);
+      const first = h.newest(mine);
+      h.engine.accountChanged("mock", "work");
+      await h.idle();
+      expect(h.newest(mine)).toMatchObject({ chainId: first.chainId, status: "done" });
+      expect(h.store.getMessage(first.replyMessageId!)!.text).toBe("Waited for the 5-hour limit, then carried on with the plan its account has now.");
+      expect(h.prompts.at(-1)!.prompt).toContain("the account you run on has another plan now");
+      expect(h.store.kvGet(`limitWait:${first.chainId}:${first.memberId}`)).toBeNull();
+      expect(h.newest(other).status).toBe("waiting");
+    } finally {
+      await h.done();
+    }
+  });
+
   test("in a group chat the waiting agent doesn't hold up the others", async () => {
     const h = setup();
     try {

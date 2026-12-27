@@ -98,7 +98,7 @@ beforeAll(async () => {
 afterAll(async () => {
   writeSecret("META_API_KEY", null);
   localLibraryOf(app).setHfToken({ token: null });
-  app.providers.removeAccount("codex", accountId);
+  await app.providers.removeAccount("codex", accountId);
   resetFailureLimits();
   fake.stop();
   other.stop();
@@ -299,7 +299,7 @@ test("test_ai_service says which agents can run a service by their own names, no
     expect((await mcp.call("test_ai_service", { address: fake.url, agent: "codex", account: accountId })).text).toContain("Works with Codex and Claude Code.");
   } finally {
     mcp.close();
-    app.providers.removeAccount("opencode", id);
+    await app.providers.removeAccount("opencode", id);
     app.services.refuseless.origin = origin;
     service.stop();
   }

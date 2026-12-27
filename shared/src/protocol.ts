@@ -265,7 +265,7 @@ export function permissionInfo(provider: Provider, mode: PermissionMode): Permis
       case "auto":
         return { label, short: "Can edit & run", tone: "green", help: "Can edit files and run commands inside the chat's folder. Asks you before going outside it." };
       case "full":
-        return { label, short: "Full access", tone: "red", help: "Can run commands and change files anywhere on the machine. Codex may still ask for approval during an existing reply." };
+        return { label, short: "Full access", tone: "red", help: "Nothing asks and nothing is checked: can run any command and change any file on the machine. Only for throwaway setups." };
     }
   }
   if (provider === "antigravity") {
@@ -406,7 +406,7 @@ export interface Message {
   authorName: string; // device name for humans, handle for agents
   text: string;
   mentions: string[]; // member ids
-  turnId: string | null;
+  turnId: string | null; // an agent's: its reply; yours: the reply whose question it answers; Crosstalk's: the reply it's about
   status: "streaming" | "done" | "error" | "stopped";
   createdAt: number;
   updatedAt: number;
@@ -423,6 +423,8 @@ export interface Message {
   hiddenAt?: number | null;
   /** In a group, the original addressees (Member.id). Empty for hidden messages brought into a copy. */
   hiddenFor?: string[];
+  /** The id the app gave this message as it sent it (`id` in POST /api/rooms/:id/messages): the same id again is answered with this message (HubInfo.sendIds). */
+  sendId?: string;
 }
 
 /**
@@ -536,7 +538,7 @@ export type Unfinished = "working" | "limit" | "failed" | "stopped" | "unanswere
 export interface SwitchPlan {
   /** It answered here before and takes up its own conversation again: what follows is only what happened since. */
   back: boolean;
-  /** Only its model (or effort) changes: it goes on in the same conversation, and nothing is retold. */
+  /** Only its model (or effort) changes, or the Claude Code or Codex account it's on: it goes on in the same conversation, and nothing is retold. */
   same: boolean;
   /** The chat's messages to pass on, and how many of them go whole into what it reads first. */
   messages: number;
@@ -547,13 +549,17 @@ export interface SwitchPlan {
   hidden: number;
   /** Things the last agent did (its steps) that it's told of. */
   steps: number;
-  /** About how much of the model's memory that takes (tokens), and what the model holds; null when nothing says. */
+  /** About how much of the model's memory that takes (tokens; with `same`, what the conversation holds already), and what the model holds; null when nothing says. */
   tokens: number;
   window: number | null;
+  /** With `same`, on another account: its first reply reads the whole conversation again, from its plan's limit or paid for with its key. */
+  rereads?: "plan" | "key";
   /** What there is to carry on with; null when the last reply was finished. */
   unfinished: Unfinished | null;
   /** The model and effort it ran on when it last answered here, to offer first; null when it never did. */
   ran: { model: string | null; effort: string | null } | null;
+  /** What the last agent still has going, which the switch ends: "the command "npm test" and a prompt scheduled for later". */
+  ends?: string;
 }
 
 /** What a switch did: the chat's agent as it is now, and the reply it started when it carries on at once. */
@@ -617,6 +623,8 @@ export interface Turn {
   readingNow?: boolean;
   /** Set while the reply waits for a usage limit to reset (status "waiting"); null once it has carried on or given up. */
   wait?: LimitWait | null;
+  /** The turns whose work it takes up again: tried again or carried on, or something they started reported back. */
+  continues?: string[] | null;
 }
 
 export type ActivityKind = "command" | "file_change" | "tool" | "thinking" | "plan" | "notice";
@@ -828,7 +836,7 @@ export interface LimitWait {
   provider: Provider;
   /** Which account (memberAccount): "default" is the agent's own sign-in. */
   account: string;
-  /** What to call that account when it isn't the default one ("Work"). */
+  /** What tells that account from the agent's others ("Work"; accountBeside), or null when there's nothing to tell apart. */
   accountLabel?: string | null;
   /** A plan's usage limit (out of messages until it resets), or a rate limit (too many requests just now). */
   kind: "usage" | "rate";
@@ -856,12 +864,22 @@ export function limitResetTime(resetsAt: number, now = Date.now()): string {
     : at.toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
 }
 
-/** The agent a wait is about, in words: "Claude Code", or "Claude Code (Work)" for a second account. */
-export function limitAgentWords(wait: Pick<LimitWait, "provider" | "account" | "accountLabel">): string {
-  const name = PROVIDER_INFO[wait.provider]?.name ?? "The agent";
-  const label = wait.account !== DEFAULT_ACCOUNT ? wait.accountLabel || null : null;
+/** An agent and one of its accounts, in words: "Claude Code", or "Claude Code (Work)" with a name that tells it from its others. */
+const agentAccountWords = (provider: Provider, label: string | null | undefined) => {
+  const name = PROVIDER_INFO[provider]?.name ?? "The agent";
   return label ? `${name} (${label})` : name;
+};
+
+/** The agent a wait is about, in words: "Claude Code", or "Claude Code (Work)". */
+export function limitAgentWords(wait: Pick<LimitWait, "provider" | "accountLabel">): string {
+  return agentAccountWords(wait.provider, wait.accountLabel);
 }
+
+/**
+ * The longest a stopped reply waits for its limit, from the first try: about a day, the horizon Claude Code's own
+ * "continue at usage limit" uses. Past that it's a plain failed reply (limitGaveUpWords).
+ */
+export const LIMIT_WAIT_MAX_MS = 24 * 3600_000;
 
 /** A reset this close counts as now: the words say "any moment" rather than a time that has just gone. */
 const RESET_NOW_MS = 30_000;
@@ -878,7 +896,7 @@ export function limitModelScope(label: string | null | undefined): string | null
 }
 
 /** "Claude Code's weekly Fable limit" for a limit on one family of models (limitModelScope). */
-function modelLimitWords(wait: Pick<LimitWait, "provider" | "account" | "accountLabel" | "label">, scope: string): string {
+function modelLimitWords(wait: Pick<LimitWait, "provider" | "accountLabel" | "label">, scope: string): string {
   const span = (wait.label ?? "").replace(/\s*\([^)]*\)\s*$/, "").trim().toLowerCase();
   return `${limitAgentWords(wait)}'s ${span ? `${span} ` : ""}${scope} limit`;
 }
@@ -893,18 +911,38 @@ export function limitWarnAt(label: string): number[] {
   return /^weekly\b/i.test(label) ? [80, 95] : [90];
 }
 
+/** A limit on everything the account answers: not on one family of models ("Weekly (Fable)"), nor on money ("Extra usage"). */
+export const limitsAll = (label: string | null | undefined): boolean => !limitModelScope(label) && limitWarnAt(label ?? "").length > 0;
+
+/**
+ * Until when an account is out of messages: the time its last used-up limit resets, null when nothing says when, and
+ * undefined while it can answer. `waits`: replies that wait for a limit on this account right now.
+ */
+export function outUntil(windows: readonly UsageWindow[] | undefined, waits: readonly Pick<LimitWait, "kind" | "label" | "resetsAt">[], now = Date.now()): number | null | undefined {
+  const until = [
+    ...(windows ?? []).filter((w) => (w.usedPercent ?? 0) >= 100 && limitsAll(w.label)).map((w) => w.resetsAt),
+    ...waits.filter((w) => w.kind === "usage" && !limitModelScope(w.label)).map((w) => w.resetsAt),
+    // One that has reset since is over.
+  ].filter((at) => at === null || at > now);
+  if (!until.length) return undefined;
+  const known = until.filter((at): at is number => at !== null);
+  return known.length ? Math.max(...known) : null;
+}
+
 /**
  * The warning, before the limit runs out: "Claude Code's weekly Fable limit is at 82%. It resets Thu 3:30 PM. When it
  * runs out, chats on Fable stop: switch them to another model to keep going." A limit on the whole plan says the
- * agent has used that much of it.
+ * agent has used that much of it, and what comes then: its chats wait for a reset within a day (LIMIT_WAIT_MAX_MS), and
+ * stop for one further off.
  */
-export function limitNearWords(near: Pick<LimitWait, "provider" | "account" | "accountLabel" | "label" | "resetsAt">, usedPercent: number, now = Date.now()): string {
+export function limitNearWords(near: Pick<LimitWait, "provider" | "accountLabel" | "label" | "resetsAt">, usedPercent: number, now = Date.now()): string {
   const pct = `${Math.min(99, Math.floor(usedPercent))}%`;
   const when = near.resetsAt && near.resetsAt > now ? ` It resets ${limitResetTime(near.resetsAt, now)}.` : "";
   const scope = limitModelScope(near.label);
   if (scope) return `${modelLimitWords(near, scope)} is at ${pct}.${when} When it runs out, chats on ${scope} stop: switch them to another model to keep going.`;
   const name = (near.label ?? "").toLowerCase();
-  return `${limitAgentWords(near)} has used ${pct} of its ${name ? `${name} ` : ""}limit.${when} When it runs out, its chats wait for it to reset.`;
+  const then = near.resetsAt && near.resetsAt - now > LIMIT_WAIT_MAX_MS ? "stop until then: switch them to another agent or account to keep going" : "wait for it to reset";
+  return `${limitAgentWords(near)} has used ${pct} of its ${name ? `${name} ` : ""}limit.${when} When it runs out, its chats ${then}.`;
 }
 
 /** Said under a reply stopped by a limit on one family of models; the app finds it to offer Change model. */
@@ -923,9 +961,10 @@ export function limitWaitWords(wait: Omit<LimitWait, "runAt" | "tries" | "since"
   return `${out} until its limit resets. It'll carry on soon.`;
 }
 
-/** What the waiting reply says once the chat has picked itself back up. */
-export function limitCarriedOnWords(wait: Pick<LimitWait, "label">): string {
-  return `Waited for the ${wait.label ? `${wait.label} ` : ""}limit to reset, then carried on.`;
+/** What the waiting reply says once the chat has picked itself back up. `anotherPlan`: it didn't wait for the reset, because its account has another plan now. */
+export function limitCarriedOnWords(wait: Pick<LimitWait, "label">, anotherPlan = false): string {
+  const limit = `the ${wait.label ? `${wait.label} ` : ""}limit`;
+  return anotherPlan ? `Waited for ${limit}, then carried on with the plan its account has now.` : `Waited for ${limit} to reset, then carried on.`;
 }
 
 /** "Don't wait": the reply becomes a plain failed one, saying what happened and the way on. */
@@ -1326,6 +1365,8 @@ export interface HubInfo {
   hides?: boolean;
   /** Can accept extra Codex command requests under Full access, including during an active reply. */
   commandAutoAccept?: boolean;
+  /** A message sent again with the id it was sent with (Message.sendId) isn't added twice, so one whose answer got lost can be. Absent from older hubs. */
+  sendIds?: boolean;
 }
 
 /**
@@ -1634,7 +1675,7 @@ export interface SignInNeed {
   provider: Provider;
   /** Which account (memberAccount): "default" is the agent's own sign-in. */
   account: string;
-  /** What to call that account when it isn't the default one ("Work"). */
+  /** What tells that account from the agent's others ("Work"; accountBeside), or null when there's nothing to tell apart. */
   accountLabel: string | null;
   /** The machine whose agent is signed out (this hub), as the app names it. */
   machine: { id: string; name: string };
@@ -1684,11 +1725,9 @@ export interface SignInSession {
   endedAt: number | null;
 }
 
-/** The agent of a sign-in need or session in words: "Claude Code", or "Claude Code (Work)" for a second account. */
-export function signInAgentWords(x: { provider: Provider; account: string; accountLabel?: string | null }): string {
-  const name = PROVIDER_INFO[x.provider]?.name ?? "The agent";
-  const label = x.account !== DEFAULT_ACCOUNT ? x.accountLabel || null : null;
-  return label ? `${name} (${label})` : name;
+/** The agent of a sign-in need or session in words: "Claude Code", or "Claude Code (Work)". */
+export function signInAgentWords(x: { provider: Provider; accountLabel?: string | null }): string {
+  return agentAccountWords(x.provider, x.accountLabel);
 }
 
 /**
@@ -2104,8 +2143,8 @@ export interface TeamworkSettings {
   /** Model and effort the helper answers with: light ones keep questions cheap. Empty means the agent's default. */
   helper: Partial<Record<Provider, { model: string | null; effort: string | null }>>;
   /**
-   * The accounts agents may ask (never the asking chat's own). Absent: the other one of Claude Code and Codex, on its
-   * main sign-in, as before this could be chosen.
+   * The accounts agents may ask (never the asking chat's own). Absent: the other one of Claude Code and Codex, on the
+   * account a new chat with it would start on.
    */
   who?: { provider: Provider; account: string }[];
 }
@@ -2342,10 +2381,10 @@ export interface EndpointProbe {
 
 /**
  * An account as a person would name the thing that does helper work on it: "Claude Code" or "Codex" for the agent's own
- * sign-in, "Claude Code (Work)" for another sign-in, "Claude API key" (with its name when the agent has several), and a
+ * sign-in, "Claude Code (Work)" for one of several, "Claude API key" (with its name when the agent has several), and a
  * service's or own model's own name ("DeepSeek"). `all`: the machine's accounts, to tell whether a name is needed.
  */
-export function helperAccountLabel(a: Pick<AgentAccount, "provider" | "id" | "label" | "kind">, all: readonly Pick<AgentAccount, "provider" | "kind">[] = []): string {
+export function helperAccountLabel(a: Pick<AgentAccount, "provider" | "id" | "label" | "kind">, all: readonly Pick<AgentAccount, "provider" | "id" | "label" | "kind">[] = []): string {
   const agent = PROVIDER_INFO[a.provider]?.name ?? a.provider;
   if (a.kind === "endpoint") return a.label || agent;
   if (a.kind === "apikey") {
@@ -2353,7 +2392,34 @@ export function helperAccountLabel(a: Pick<AgentAccount, "provider" | "id" | "la
     const several = all.filter((x) => x.provider === a.provider && x.kind === "apikey").length > 1;
     return `${maker} API key${several && a.label ? ` (${a.label})` : ""}`;
   }
-  return a.id === DEFAULT_ACCOUNT || !a.label ? agent : `${agent} (${a.label})`;
+  return agentAccountWords(a.provider, a.id === DEFAULT_ACCOUNT ? accountBeside(all, a.provider, a.id) : a.label);
+}
+
+/** Signs in with a plan, rather than an API key or a model server's address. Older hubs leave its kind out. */
+export const isPlan = (a: Pick<AgentAccount, "kind">): boolean => (a.kind ?? "signin") === "signin";
+
+/** What tells an account from the agent's others in words: its label, or null for the agent's own while that's its only plan. `all`: the machine's accounts. */
+export function accountBeside(all: readonly Pick<AgentAccount, "provider" | "id" | "label" | "kind">[], provider: Provider, id: string): string | null {
+  const mine = all.filter((a) => a.provider === provider);
+  if (id === DEFAULT_ACCOUNT && mine.filter(isPlan).length < 2) return null;
+  return mine.find((a) => a.id === id)?.label || null;
+}
+
+/**
+ * The account an agent starts on when nobody picks one for it, out of its accounts: the one `preferred` for it (your
+ * default), while that can answer; else another plan with messages left; else a plan that only has to wait for its limit.
+ * A paid key or a model server you didn't prefer isn't spent on by itself: only with no plan signed in, and none of yours
+ * preferred that you could sign in to again. Null: `preferred` stays, though it can't answer. `out`: no messages left.
+ */
+export function accountToStartOn<A extends Pick<AgentAccount, "id" | "kind" | "signedIn">>(accounts: readonly A[], preferred: string, out: (a: A) => boolean): A | null {
+  // One that hasn't been checked yet may well answer.
+  const own = accounts.find((a) => a.id === preferred && a.signedIn !== false);
+  if (own && !out(own)) return own;
+  const ready = accounts.filter((a) => a.signedIn === true);
+  const plans = ready.filter(isPlan);
+  const plan = plans.find((a) => !out(a)) ?? own ?? plans[0];
+  if (plan || preferred !== DEFAULT_ACCOUNT) return plan ?? null;
+  return ready.find((a) => !out(a)) ?? ready[0] ?? null;
 }
 
 /** Which account a room member uses ("default" when not set). */
@@ -2413,6 +2479,23 @@ export interface Ask {
   createdAt: number;
   startedAt: number | null;
   endedAt: number | null;
+}
+
+/**
+ * What to type after @ for an account's agent: the agent's own name for its main sign-in ("claude", "codex"), else a short slug of the
+ * account's name ("kimi", "local-qwen"). One somebody else has already gets a number after it ("claude-2").
+ */
+export function askHandleOf(provider: Provider, account: string, label: string): string {
+  const own = PROVIDER_INFO[provider]?.defaultHandle ?? provider;
+  if (account === DEFAULT_ACCOUNT) return own;
+  const slug = label
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+/, "")
+    .slice(0, 24)
+    .replace(/-+$/, "");
+  return slug || own;
 }
 
 /** One row of the "Ask others" sheet and of the @ popup. */
@@ -3659,7 +3742,7 @@ export interface PromptTemplate {
   name: string;
   /** The agent it starts; null: the one New chat is open for. */
   agent: ChatProvider | null;
-  /** That agent's account on this machine; null: the one New chat would use (the main sign-in when a model is set). */
+  /** That agent's account on this machine; null: the one New chat has ticked. */
   account: string | null;
   /** Null: what New chat would use. Only with an agent. */
   model: string | null;

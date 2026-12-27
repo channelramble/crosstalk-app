@@ -1,8 +1,8 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Check } from "lucide-react";
-import { PERMISSION_MODES, permissionInfo, type AgentAccount, type ModelOption, type PermissionMode, type Provider } from "@crosstalk/shared";
+import { PERMISSION_MODES, isPlan, permissionInfo, type AgentAccount, type ModelOption, type PermissionMode, type Provider } from "@crosstalk/shared";
+import { accountState } from "../accountsList";
 import { effortHint, effortName, effortWord } from "../chatSettings";
-import { isClaudePlan } from "../accounts";
 import { Switch } from "../ui";
 import { ModelChoices } from "./ModelChoices";
 
@@ -124,17 +124,15 @@ export function PermissionCards({ provider, value, onChange, disabled }: { provi
 
 /** What an account is, in the line under its name. */
 export function accountHelp(a: AgentAccount): string {
-  if (isClaudePlan(a)) {
-    const status = a.signedIn === true ? a.plan || "Signed in" : a.signedIn === false ? "Not signed in" : "Sign-in status unknown";
-    return a.account ? `${a.account} · ${status}` : status;
-  }
-  const kind = a.kind === "apikey" ? "API key, billed per use" : a.kind === "endpoint" ? "Your own model or service" : a.account || "Signed in";
-  return a.signedIn === false ? `${kind} · not signed in` : kind;
+  const state = accountState(a, null, null).text;
+  if (isPlan(a)) return [a.account, a.signedIn ? a.plan || state : state].filter(Boolean).join(" · ");
+  const kind = a.kind === "apikey" ? "API key, billed per use" : "Your own model or service";
+  return a.signedIn === false ? `${kind} · ${state}` : kind;
 }
 
-/** Which of the agent's accounts answers (shown when it has more than one). */
-export function AccountCards({ accounts, value, onChange, disabled }: { accounts: AgentAccount[]; value: string; onChange: (id: string) => void; disabled?: boolean }) {
-  return <RadioCards label="Account" value={value} onChange={onChange} disabled={disabled} options={accounts.map((a) => ({ id: a.id, title: a.label, help: accountHelp(a) }))} />;
+/** Which of the agent's accounts answers (shown when it has more than one). `out`: that one can't answer now, in words. */
+export function AccountCards({ accounts, value, onChange, disabled, out }: { accounts: AgentAccount[]; value: string; onChange: (id: string) => void; disabled?: boolean; out?: (a: AgentAccount) => string | null }) {
+  return <RadioCards label="Account" value={value} onChange={onChange} disabled={disabled} options={accounts.map((a) => ({ id: a.id, title: a.label, help: [accountHelp(a), a.signedIn !== false && out?.(a)].filter(Boolean).join(" · ") }))} />;
 }
 
 /**
@@ -172,11 +170,12 @@ export function ModelPicker({ models, current, typed, note, onChoose, onType, li
   const [name, setName] = useState(typed ?? "");
   const field = live ? typed ?? "" : name;
   // A pick made under "More models" is shown where the model in force always is, in the usual list: once it's in force
-  // the list starts over there (and keeps the keyboard's place on it), rather than leaving a list the pick just left.
+  // the list starts over there (and keeps the keyboard's place on it, before the sheet around it gives that to its
+  // title), rather than leaving a list the pick just left.
   const root = useRef<HTMLDivElement>(null);
   const picked = useRef(false);
   const shown = typed ? null : current;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!picked.current) return;
     picked.current = false;
     if (!document.activeElement || document.activeElement === document.body) root.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]')?.focus();

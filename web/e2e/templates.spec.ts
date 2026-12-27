@@ -3,7 +3,7 @@ import type { Member, PromptTemplate, Room, TemplateInput } from "@crosstalk/sha
 import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test, expect, noHorizontalOverflow, effortInForce, modelInForce } from "./fixtures";
+import { test, expect, noHorizontalOverflow, effortInForce, modelInForce, plan, playAccounts } from "./fixtures";
 import { otherMachine } from "./otherMachine";
 
 // Prompt templates (hub templates.ts; web views/TemplatesSection.tsx, views/TemplatePick.tsx, templates.ts). Settings →
@@ -480,20 +480,55 @@ test("an agent's template sets New chat's agent; None, or a template for any age
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
-test("an edit saves only what it changed, and one whose account was removed is saved on Main", async ({ page, request, token }) => {
+test("a template keeps the account you ticked in New chat, unless it names one", async ({ page, request, token }) => {
+  once();
+  await phone(page);
+  const tag = Math.random().toString(36).slice(2, 6);
+  const any = await addTemplate(request, token, { name: `Weekly ${tag}`, text: "What happened this week?" });
+  const model = await addTemplate(request, token, { name: `Opus ${tag}`, agent: "claude", model: "claude-model", text: "Read it all." });
+  const main = await addTemplate(request, token, { name: `Main ${tag}`, agent: "claude", account: "default", text: "Read it all." });
+  const asked = await playAccounts(page, [plan("claude", "default", "Main"), plan("claude", "work", "Work")]);
+  const dialog = await newChat(page, "claude");
+  const cards = dialog.getByRole("radiogroup", { name: "Account", exact: true });
+  const ticked = cards.locator('[role="radio"][aria-checked="true"]');
+  const menu = dialog.getByRole("combobox", { name: "From a template", exact: true });
+  await expect(ticked).toHaveAttribute("data-value", "default");
+  await cards.locator('[role="radio"][data-value="work"]').click();
+  for (const name of [any.name, model.name, "None", model.name]) {
+    await menu.selectOption({ label: name });
+    await expect(ticked).toHaveAttribute("data-value", "work");
+  }
+  await expect(modelInForce(dialog)).toHaveAttribute("data-value", "claude-model");
+  await noHorizontalOverflow(page);
+  await ticked.scrollIntoViewIfNeeded();
+  await page.screenshot({ ...shot("new-chat-template-account.png"), animations: "disabled" });
+  await dialog.getByRole("button", { name: "Start chat", exact: true }).click();
+  await expect.poll(() => asked).toMatchObject([{ account: "work", model: "claude-model" }]);
+  // One that names its account is for that one; taken off, yours is back.
+  await expect(menu.getByRole("option", { name: main.name })).toHaveCount(1);
+  await menu.selectOption({ label: main.name });
+  await expect(ticked).toHaveAttribute("data-value", "default");
+  await expect(dialog).toContainText("Claude Code (Main)");
+  await menu.selectOption({ label: "None" });
+  await expect(ticked).toHaveAttribute("data-value", "work");
+});
+
+test("an edit saves only what it changed, and one whose account is gone goes back to the account you have ticked", async ({ page, request, token }) => {
   once();
   await phone(page);
   const auth = headers(token);
   const tag = Math.random().toString(36).slice(2, 6);
-  const account = (await (await request.post(`${HUB}/api/accounts`, { headers: auth, data: { provider: "codex", label: `Work ${tag}` } })).json()) as { id: string };
-  const made = await addTemplate(request, token, { name: `On work ${tag}`, agent: "codex", account: account.id, model: "codex-model", effort: "high", text: "Check {thing}." });
-  expect(made).toMatchObject({ account: account.id });
-  // The account is removed (Settings → AI services): the template keeps it, but it can't be used.
-  expect((await request.delete(`${HUB}/api/accounts/codex/${account.id}`, { headers: auth })).ok()).toBe(true);
+  const made = await addTemplate(request, token, { name: `On work ${tag}`, agent: "codex", model: "codex-model", effort: "high", text: "Check {thing}." });
+  // Its account was removed on a version that left it in the template.
+  await page.route("**/api/state", async (route) => {
+    const state = await (await route.fetch()).json();
+    for (const t of state.templates as PromptTemplate[]) if (t.id === made.id) t.account = "0123abcd";
+    await route.fulfill({ json: state });
+  });
   const section = await templatesSection(page);
   await rowOf(section, made.name).getByRole("button", { name: `Edit ${made.name}`, exact: true }).click();
   const edit = page.getByRole("dialog", { name: "Edit template", exact: true });
-  await expect(edit).toContainText("The account it had isn't on this machine anymore, so it's set to Main.");
+  await expect(edit).toContainText("The account it had isn't on this machine anymore, so it's set to Your default.");
   await expect(edit.getByRole("combobox", { name: "Model", exact: true })).toHaveValue("codex-model");
   // Nothing changed by hand: closing doesn't ask.
   await edit.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -505,9 +540,11 @@ test("an edit saves only what it changed, and one whose account was removed is s
   expect((await request.patch(`${HUB}/api/templates/${made.id}`, { headers: auth, data: { name: renamed } })).ok()).toBe(true);
   await expect(rowOf(section, renamed)).toHaveCount(1);
   await edit.getByRole("textbox", { name: "First message", exact: true }).fill("Check {thing} twice.");
+  const saving = page.waitForRequest((r) => r.method() === "PATCH" && r.url().endsWith(`/api/templates/${made.id}`));
   await edit.getByRole("button", { name: "Save", exact: true }).click();
+  expect((await saving).postDataJSON()).toMatchObject({ account: null, text: "Check {thing} twice." });
   await expect(edit).toHaveCount(0);
-  // Its message and Main are saved, and the other device's name stays.
+  // Its message and no account are saved, and the other device's name stays.
   expect((await savedTemplates(request, token)).find((t) => t.id === made.id)).toMatchObject({ name: renamed, agent: "codex", account: null, model: "codex-model", effort: "high", text: "Check {thing} twice." });
   await expect(rowOf(section, renamed)).toHaveCount(1);
 });

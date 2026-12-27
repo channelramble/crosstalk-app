@@ -2,8 +2,7 @@
 // then the AI services you've added, then the model servers running on this machine that aren't added yet, so starting
 // a chat with a model of your own is one tap, like starting one with Claude Code.
 
-import { isClaudePlan } from "./accounts";
-import { CHAT_PROVIDERS, PROVIDER_INFO, SERVICE_AGENTS, isServiceAgent, serviceAgentFor, serviceModelPick, serviceModelsKept, serviceWorks, type AgentAccount, type ChatProvider, type ServiceAgent, type LocalServer, type ModelOption } from "@crosstalk/shared";
+import { CHAT_PROVIDERS, PROVIDER_INFO, SERVICE_AGENTS, accountToStartOn, isServiceAgent, serviceAgentFor, serviceModelPick, serviceModelsKept, serviceWorks, type AgentAccount, type ChatProvider, type ServiceAgent, type LocalServer, type ModelOption } from "@crosstalk/shared";
 import { serviceWhere, serviceWhereWords, type ServiceWhere } from "./chatIdentity";
 import type { Choice } from "./templates";
 
@@ -188,22 +187,25 @@ export function accountAnswers(accounts: AgentAccount[], provider: ServiceAgent,
   return a ? a.signedIn : id === "default" ? main ?? null : null;
 }
 
-/** Changing accounts also changes the model list. Keep permissions, but drop the old account's model settings. */
-export function newChatAccount<C extends Choice>(base: C, account: string): C {
-  return { ...base, account, model: "", effort: "", ...(base.helperModel !== undefined ? { helperModel: "" } : {}) };
+/**
+ * Changing accounts also changes the model list. Keep permissions, but drop the old account's model settings. `yours`:
+ * your saved defaults, whose model settings come back on the account they're for.
+ */
+export function newChatAccount<C extends Choice>(base: C, account: string, yours?: Choice | null): C {
+  const own = yours?.account === account ? yours : null;
+  return { ...base, account, model: own?.model ?? "", effort: own?.effort ?? "", ...(base.helperModel !== undefined ? { helperModel: own?.helperModel ?? "" } : {}) };
 }
 
 /**
- * The choice New chat opens with for an agent: yours (`base`, from your saved defaults), unless its account is signed
- * out and another of the agent's accounts can answer. Prefer another Claude subscription over a metered key or
- * service, even when the key was added first. Otherwise keep account order. With no account that can answer,
- * yours stays and New chat offers the sign-in.
+ * The choice New chat opens with for an agent: yours (`base`, from your saved defaults), unless its account can't answer
+ * now and another of the agent's can (accountToStartOn). With no account that can, yours stays and New chat says why.
  */
-export function answeringChoice<C extends Choice>(base: C, provider: ServiceAgent, accounts: AgentAccount[], main?: boolean | null): C {
-  if (accountAnswers(accounts, provider, base.account, main) !== false) return base;
-  const ready = accounts.filter((a) => a.provider === provider && a.signedIn === true);
-  const other = ready.find(isClaudePlan) ?? ready[0];
-  return other ? newChatAccount(base, other.id) : base;
+export function answeringChoice<C extends Choice>(base: C, provider: ServiceAgent, accounts: AgentAccount[], main?: boolean | null, out: (a: AgentAccount) => boolean = () => false): C {
+  const list = accounts.filter((a) => a.provider === provider);
+  // Its own sign-in, on a hub that doesn't list it: its status says.
+  if (!list.some((a) => a.id === base.account) && accountAnswers(list, provider, base.account, main) !== false) return base;
+  const to = accountToStartOn(list, base.account, out);
+  return to && to.id !== base.account ? newChatAccount(base, to.id) : base;
 }
 
 /**

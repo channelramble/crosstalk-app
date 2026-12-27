@@ -9,15 +9,19 @@
 //   holds (takeoverNote.ts), and a file with the whole record (takeoverRecord.ts).
 // - What the person hid from other models (Message.hiddenAt) is in neither. Another model of the same agent goes on in the
 //   same conversation, unless that conversation holds something hidden: then it starts a new one, with a note.
+// - Another of the same agent's own sign-ins (a plan, an API key) goes on in the same conversation too: it's copied to that
+//   one's folder as the next reply starts (bring). Claude Code's as it is, so nothing is lost. Codex's without what OpenAI
+//   encrypts for the account it was made on (codexConversation.ts), so the original stays put away with the chat, to go back
+//   to when nothing was done in between.
 
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import {
   CHAT_PROVIDERS,
   DEFAULT_ACCOUNT,
   PERMISSION_MODES,
   PROVIDER_INFO,
+  accountBeside,
   baseModelId,
   chatContextSize,
   isServiceAgent,
@@ -37,15 +41,18 @@ import {
 } from "@crosstalk/shared";
 import { autoCompactLimit, serviceCompactLimit } from "./agents/driver";
 import { forgetOneConversation, hasConversation, nameConversation } from "./agents/builtin";
+import { ClaudeDriver } from "./agents/claude";
 import { isModelAlias } from "./agents/model-lock";
 import type { App } from "./app";
+import { bringCodexConversation, codexRollout, isFreshCopy, portable, type End } from "./codexConversation";
 import { HOME } from "./config";
 import type { ParkedSession } from "./db";
 import { dropForkCopies, forkPending } from "./duplicate";
 import { HttpError, type LeftBehind, type Replaced, type Standing } from "./engine/engine";
-import { knows, pendingTakeover, takeoversOf, withTakeovers, type Takeover } from "./engine/takeovers";
-import { claudeProjectDirName, claudeProjectsDir, claudeTranscriptPath } from "./local-sessions";
-import { buildTakeoverNote, indented, shortNote, type Note } from "./takeoverNote";
+import { hiddenSince } from "./engine/hidden";
+import { freshSession, hadOf, knows, movedFrom, pendingTakeover, retold, takeoversOf, withTakeovers, type Moved, type News, type Takeover } from "./engine/takeovers";
+import { bringClaudeConversation, claudeNotesDir, claudeProjectDirName, claudeProjectsDir, claudeTranscriptPath, codexHome } from "./local-sessions";
+import { buildTakeoverNote, gather, gotSomewhere, indented, shortNote, type Note } from "./takeoverNote";
 import { Records, recordDir, recordPath } from "./takeoverRecord";
 import { logger } from "./util/log";
 
@@ -86,24 +93,23 @@ interface Target {
 
 /** How a switch would go, as things are now. */
 interface Prepared {
-  /** The same conversation goes on: only its model or effort is another. */
+  /** The same conversation goes on: on another model or effort, or another of the same agent's sign-ins. */
   same: boolean;
-  /** Its own conversation from when it answered here before, when it can go on in that. */
+  /** A conversation from when it answered here before, when it can go on in that: its own, or another sign-in's of the same agent. */
   park: ParkedSession | null;
 }
 
 type Json = Record<string, unknown>;
 
-/** What people know an agent on an account as: "Claude Code", "Claude Code (Work)", an AI service by its own name. */
+/** What people know an agent on an account as: "Claude Code", "Claude Code (Work)" beside another plan, an AI service by its own name. */
 export function agentName(app: App, provider: Provider, account: string): string {
   const kind = PROVIDER_INFO[provider]?.name ?? provider;
-  if (account === DEFAULT_ACCOUNT) return kind;
   const all = app.providers.accounts();
   const own = all.find((a) => a.provider === provider && a.id === account);
-  if (!own) return kind;
-  if (own.kind !== "endpoint") return `${kind} (${own.label})`;
   // The same service can be there for two agents: then its name alone doesn't say which.
-  return all.some((a) => a !== own && a.label === own.label) ? `${own.label} (${kind})` : own.label;
+  if (own?.kind === "endpoint") return all.some((a) => a !== own && a.label === own.label) ? `${own.label} (${kind})` : own.label;
+  const beside = accountBeside(all, provider, account);
+  return beside ? `${kind} (${beside})` : kind;
 }
 
 /** The id of the conversation a session goes on in, by the kind of agent it's for; null: it has none. */
@@ -111,6 +117,9 @@ function conversationOf(provider: Provider, session: Json): string | null {
   const id = provider === "claude" ? session.sessionId : provider === "codex" ? session.threadId : provider === "builtin" ? session.builtinConversation : provider === "opencode" ? session.acpSessionId : null;
   return typeof id === "string" && id ? id : null;
 }
+
+/** The model a conversation was kept on: another account's "Default" (or another model) starts without it. */
+const PINS = ["model", "modelRequested", "effort"];
 
 /** What "Always allow" allowed, in any agent's session. */
 const ALLOWED = ["allowRules", "allowCommands", "allowFiles", "opencodeAllowed", "builtinAllowed"];
@@ -120,6 +129,11 @@ const count = (n: number, one: string, more: string) => `${n.toLocaleString("en-
 
 export class Switches {
   readonly records: Records;
+  /**
+   * OpenAI refused a copy of a Codex conversation, although it has nothing in it that's encrypted for another account
+   * (copyConversation): until the hub starts again none is made, and a chat that moves to another account is told instead.
+   */
+  private refusesCopies = false;
 
   constructor(private readonly app: App) {
     this.records = new Records(app.store, (room, member) =>
@@ -135,6 +149,16 @@ export class Switches {
       const member = this.app.store.getMember(id);
       if (!member || !takeoversOf(this.app.store.getMemberSession(id)).length) rmSync(recordDir(id), { recursive: true, force: true });
     }
+    // One that couldn't be written, or whose writing the hub's end cut off, is written now.
+    void (async () => {
+      for (const m of this.app.store.listMembers()) await this.records.due(m.id);
+    })();
+  }
+
+  /** The chat's record, which what this member reads next names, isn't there: its turn waits for it a while (EngineDeps.recordDue). */
+  recordDue(memberId: string): Promise<unknown> | null {
+    const due = this.records.due(memberId);
+    return due && Promise.race([due, Bun.sleep(RECORD_WAIT_MS)]);
   }
 
   // ------------------------------------------------------------------------------------------- names and sizes
@@ -204,22 +228,23 @@ export class Switches {
     };
   }
 
-  private build(room: Room, member: Member, t: Takeover, prompted: ReadonlySet<string>, over: { kept?: (m: Message & { seq: number }) => boolean; record?: string | null } = {}): Note | null {
+  private build(room: Room, member: Member, t: Takeover, prompted: ReadonlySet<string>, over: { kept?: (m: Message & { seq: number }) => boolean; record?: string | null; until?: { seq: number; at: number } } = {}): Note | null {
     const account = memberAccount(member);
     const since = Math.max(t.since, t.after ?? 0);
     const g = this.gathering(room, member, since);
-    const path = this.records.path(member.id);
-    const factor = member.provider === "claude" && !this.app.providers.endpointOf("claude", account) ? CLAUDE_FACTOR : member.provider === "codex" && account === DEFAULT_ACCOUNT ? 1 : OTHER_FACTOR;
+    const factor = this.app.providers.endpointOf(member.provider, account) ? OTHER_FACTOR : member.provider === "claude" ? CLAUDE_FACTOR : member.provider === "codex" ? 1 : OTHER_FACTOR;
     return buildTakeoverNote({
       ...g,
       ...(over.kept ? { kept: over.kept } : {}),
+      ...(over.until ? { until: over.until, summary: true } : {}),
       takeover: t,
       prompted,
       me: this.nameOf(member),
-      budget: this.budget({ provider: member.provider as ServiceAgent, account, model: member.model }, member.config ?? {}, t),
+      // In a summary's place it shares the room with the rest of that conversation, as one does that goes behind one.
+      budget: this.budget({ provider: member.provider as ServiceAgent, account, model: member.model }, member.config ?? {}, over.until ? { since: 1, held: this.app.store.contextHeld(member.id) ?? undefined } : t),
       factor,
-      record: over.record !== undefined ? over.record : path && existsSync(path) ? path : null,
-      extra: this.around(room, member, t),
+      record: over.record !== undefined ? over.record : this.records.path(member.id),
+      extra: over.until ? [] : this.around(room, member, t),
       ...(t.since === 0 && t.after ? { earlier: this.app.store.saidUpTo(room.id, t.after) } : {}),
     });
   }
@@ -232,8 +257,7 @@ export class Switches {
       return n?.text ?? null;
     } catch (e) {
       log.error(`couldn't write the note for ${room.name}: ${e instanceof Error ? e.stack ?? e.message : e}`);
-      const path = this.records.path(member.id);
-      return shortNote({ from: t.from, me: this.nameOf(member), back: t.since > 0, cwd: room.cwd, record: path && existsSync(path) ? path : null });
+      return shortNote({ from: t.from, me: this.nameOf(member), back: t.since > 0, cwd: room.cwd, record: this.records.path(member.id) });
     }
   }
 
@@ -278,14 +302,13 @@ export class Switches {
     const env = this.envOf(was.provider, was.account);
     const kind = PROVIDER_INFO[was.provider].name;
     if (was.provider !== member.provider) {
-      const path = was.provider === "claude" ? join(dirname(claudeProjectsDir(env)), "CLAUDE.md") : join(env ?? join(homedir(), ".codex"), "AGENTS.md");
+      const path = was.provider === "claude" ? join(dirname(claudeProjectsDir(env)), "CLAUDE.md") : join(env ?? codexHome(), "AGENTS.md");
       if (hasText(path)) out.push({ path, whole: true, what: `The user's own standing instructions for ${kind}, which were followed here until now` });
     }
-    if (was.provider === "claude" && !store.hiddenMessages(room.id).length) {
-      const dir = claudeProjectsDir(env);
-      const own = member.provider === "claude" ? claudeProjectsDir(this.envOf("claude", memberAccount(member))) : null;
-      const path = join(dir, claudeProjectDirName(room.cwd), "memory", "MEMORY.md");
-      if (dir !== own && hasText(path)) out.push({ path, what: `What ${kind} noted for itself about this project (an index; the notes are beside it)` });
+    // Every Claude sign-in on this machine keeps these in one place (claudeSetup.ts).
+    if (was.provider === "claude" && member.provider !== "claude" && !store.hiddenMessages(room.id).length) {
+      const path = join(claudeNotesDir(room.cwd), "MEMORY.md");
+      if (hasText(path)) out.push({ path, what: `What ${kind} noted for itself about this project (an index; the notes are beside it)` });
     }
     return out;
   }
@@ -296,11 +319,30 @@ export class Switches {
     return (provider === "claude" ? env.CLAUDE_CONFIG_DIR : env.CODEX_HOME) || undefined;
   }
 
-  /** What a member may read without asking, outside its chat's folder: the chat's record, and what it was told to read. */
+  /** Where a sign-in's conversations are: Claude Code's projects, or Codex's own folder. */
+  private folderOf(provider: Provider, account: string): string {
+    const env = this.envOf(provider, account);
+    return provider === "codex" ? env ?? codexHome() : claudeProjectsDir(env);
+  }
+
+  /** What a member may read without asking, outside its chat's folder: the chat's record, what it was told to read, and its own saved outputs. */
   readable(room: Room, member: Member): string[] {
     const record = this.records.path(member.id);
     const was = takeoversOf(this.app.store.getMemberSession(member.id)).at(-1)?.was;
-    return [...(record ? [dirname(record)] : []), ...this.alsoReads(room, member, was).map((p) => (basename(p.path) === "MEMORY.md" ? dirname(p.path) : p.path))];
+    return [...(record ? [dirname(record)] : []), ...this.alsoReads(room, member, was).map((p) => (basename(p.path) === "MEMORY.md" ? dirname(p.path) : p.path)), ...this.savedOutputs(member)];
+  }
+
+  /** Where a conversation that moved between Claude sign-ins saved long outputs before: it knows them by where they were then. */
+  private savedOutputs(member: Member): string[] {
+    const { providers, store } = this.app;
+    const id = member.provider === "claude" ? conversationOf("claude", store.getMemberSession(member.id)) : null;
+    if (!id) return [];
+    const others = new Set(providers.accounts().filter((a) => a.provider === "claude" && !providers.endpointOf("claude", a.id)).map((a) => this.folderOf("claude", a.id)));
+    others.delete(this.folderOf("claude", memberAccount(member)));
+    return [...others].flatMap((projects) => {
+      const dir = claudeTranscriptPath(id, projects)?.slice(0, -".jsonl".length);
+      return dir && existsSync(dir) ? [dir] : [];
+    });
   }
 
   // ------------------------------------------------------------------------------------------- the switch
@@ -339,31 +381,77 @@ export class Switches {
   }
 
   /** How it would go: in the same conversation, in one of its own from before, or in a new one. */
-  private prepare(room: Room, member: Member, to: Target, stands: Pick<Standing, "upTo">): Prepared {
+  private prepare(room: Room, member: Member, to: Target, stands: Pick<Standing, "newest">): Prepared {
     const { store } = this.app;
     const account = memberAccount(member);
     const hidden = store.hiddenMessages(room.id);
     const next = this.runsOn(to);
-    if (to.provider === member.provider && to.account === account) {
-      const sameModel = to.model === member.model || this.sameModel(next, this.runsOn({ provider: to.provider, account, model: member.model }, member.resolvedModel ?? null));
-      if (sameModel || !this.protects(room, member, hidden, stands.upTo)) return { same: true, park: null };
+    const session = store.getMemberSession(member.id);
+    const moves = to.account !== account;
+    const now = { provider: member.provider, account, memberId: member.id, session };
+    if (to.provider === member.provider && (!moves || (this.takesUp(now, to, store.contextHeld(member.id)) && this.stillThere(room, now) && !forkPending(member, session) && !this.leftAsItWas(room, member, to)))) {
+      // "Default" and an alias can be another model on another account.
+      const sameModel = (!moves && to.model === member.model) || this.sameModel(next, this.runsOn({ provider: to.provider, account, model: member.model }, member.resolvedModel ?? null));
+      if (sameModel || !this.protects(room, member, hidden, stands.newest)) return { same: true, park: null };
     }
-    const park = store.parkedSessions(member.id).find((p) => {
-      if (p.provider !== to.provider || p.account !== to.account || !this.stillThere(room, p)) return false;
-      const sameModel = (to.model !== null && to.model === (p.settings.model ?? null)) || this.sameModel(next, p.settings.ran ?? null);
-      return sameModel || !hidden.some((m) => knows(takeoversOf(p.session), p.seenSeq, m));
+    const parks = store.parkedSessions(member.id).filter((p) => {
+      const own = p.provider === to.provider && p.account === to.account;
+      if (!this.stillThere(room, p) || !(own || this.takesUp(p, to, p.settings.context))) return false;
+      const sameModel = (own && to.model !== null && to.model === (p.settings.model ?? null)) || this.sameModel(next, p.settings.ran ?? null);
+      return sameModel || !hidden.some((m) => knows(takeoversOf(p.session), Math.max(p.seenSeq, hadOf(p.session)), m));
     });
+    // The one that holds the most of the chat; its own, when another sign-in's holds no more.
+    const own = (p: ParkedSession) => Number(p.account === to.account);
+    const park = parks.sort((a, b) => b.seenSeq - a.seenSeq || own(b) - own(a))[0];
     return { same: false, park: park ?? null };
   }
 
+  /**
+   * Whether a conversation can go on with another sign-in (`to`): both are the same agent's own (a model server's models are
+   * others', and mostly smaller), and what it holds (`held` tokens) fits the model there. Codex's goes on in a copy
+   * (copyCodex), so it must be there to copy.
+   */
+  private takesUp(p: Pick<ParkedSession, "provider" | "account" | "session">, to: Target, held: number | null | undefined): boolean {
+    const { provider } = p;
+    if (provider !== to.provider || (provider !== "claude" && provider !== "codex") || [p.account, to.account].some((a) => this.app.providers.endpointOf(provider, a))) return false;
+    if (provider === "codex" && (this.refusesCopies || !this.codexFile(p))) return false;
+    const { window } = this.size(to, {});
+    return !(held && window && held >= window);
+  }
+
+  /** The file of a Codex conversation, or null. */
+  private codexFile(p: Pick<ParkedSession, "account" | "session">): string | null {
+    const id = conversationOf("codex", p.session);
+    return id && codexRollout(id, movedFrom(p.session)?.folder ?? this.folderOf("codex", p.account));
+  }
+
+  /**
+   * Whether the chat goes back to another of Codex's accounts with nothing done since it left that: then it takes up its
+   * own conversation from there, which has more in it than the copy that went on (codexConversation.ts). Not when the copy
+   * was never made: that's the same one.
+   */
+  private leftAsItWas(room: Room, member: Member, to: Target): boolean {
+    const { store } = this.app;
+    if (to.provider !== "codex" || movedFrom(store.getMemberSession(member.id))?.folder === this.folderOf("codex", to.account)) return false;
+    const own = store.parkedSessions(member.id).find((p) => p.provider === "codex" && p.account === to.account);
+    return !!own && !!this.codexFile(own) && !gather(this.gathering(room, member, own.seenSeq)).entries.some((e) => e.m.memberId === member.id && gotSomewhere(e));
+  }
+
+  /** Whether a copy of a chat for `to` can go on with all its agent remembers: on its own account, or another of the same agent's own sign-ins (duplicate.ts). */
+  copyRemembers(member: Member, to: Target): boolean {
+    const now = { provider: member.provider, account: memberAccount(member), session: this.app.store.getMemberSession(member.id) };
+    return to.provider === now.provider && (to.account === now.account || this.takesUp(now, to, this.app.store.contextHeld(member.id)));
+  }
+
   /** Whether a conversation put away can be taken up again, as far as that can be told from here. */
-  private stillThere(room: Room, p: ParkedSession): boolean {
+  private stillThere(room: Room, p: Pick<ParkedSession, "provider" | "account" | "memberId" | "session">): boolean {
     const id = conversationOf(p.provider, p.session);
     if (!id) return false;
     if (p.provider === "builtin") return hasConversation(p.memberId, id);
+    if (p.provider === "codex" && movedFrom(p.session)) return !!this.codexFile(p);
     if (p.provider !== "claude") return true; // Codex and OpenCode say so when it's gone, and start a new one (TurnInput.forNew)
     // Claude Code finds a session only from the folder it was written in, and the chat's may have changed.
-    const path = claudeTranscriptPath(id, claudeProjectsDir(this.envOf("claude", p.account)));
+    const path = claudeTranscriptPath(id, movedFrom(p.session)?.folder ?? this.folderOf("claude", p.account));
     if (!path) return false;
     let real = room.cwd;
     try {
@@ -381,12 +469,11 @@ export class Switches {
     const since = park?.seenSeq ?? 0;
     // The one that leaves never got going, and the one before it comes back: what was left is its own.
     const again = !!park && pending?.was?.provider === to.provider && pending.was.account === to.account;
-    const join = (a?: string | null, b?: string | null) => [a, b].filter(Boolean).join("\n\n") || undefined;
-    const waiting = join(pending?.left, left.left);
-    const lost = join(pending?.lost, left.lost);
+    const waiting = [...(pending?.left ?? []), ...left.left];
+    const lost = [...(pending?.lost ?? []), ...left.lost];
     // Even when nothing happened in between, remember a return to a parked thread. If the driver discovers
     // that thread is gone, TurnInput.forNew needs the full chat to rebuild it.
-    if (!park && !store.saidAfter(room.id, since) && !waiting && !lost) return null;
+    if (!park && !store.saidAfter(room.id, since) && !waiting.length && !lost.length) return null;
     const after = store.freshFrom(member.id);
     const cut: Unfinished | null = again ? null : left.unfinished;
     return {
@@ -399,8 +486,8 @@ export class Switches {
       ...(cut ? { cut } : {}),
       ...(cut && cut !== "unanswered" && left.turn ? { turn: pending?.turn ?? left.turn.id } : {}),
       ...(left.goOn ? { goOn: true } : {}),
-      ...(waiting ? { left: waiting } : {}),
-      ...(lost ? { lost } : {}),
+      ...(waiting.length ? { left: waiting } : {}),
+      ...(lost.length ? { lost } : {}),
     };
   }
 
@@ -414,12 +501,17 @@ export class Switches {
     const before = this.app.store.parkedSessions(member.id).find((x) => x.provider === to.provider && x.account === to.account)?.settings;
     const ran = before ? { model: before.model ?? null, effort: typeof before.config?.effort === "string" ? before.config.effort : null } : null;
     const none = { messages: 0, whole: 0, hidden: 0, steps: 0, tokens: 0 };
-    if (p.same) return { back: false, same: true, ...none, record: false, window, unfinished: stands.unfinished, ran };
-    const t = this.takeover(room, member, to, p.park, { unfinished: stands.unfinished, goOn: false, left: null, lost: null, turn: stands.turn });
+    const going = this.app.engine.wouldEnd(memberId);
+    const ends = going ? { ends: going } : {};
+    if (p.same) {
+      const moves = to.account !== memberAccount(member);
+      return { back: false, same: true, ...none, tokens: this.app.store.contextHeld(member.id) ?? 0, record: false, window, unfinished: stands.unfinished, ran, ...ends, ...(moves ? { rereads: this.app.providers.isApiKeyAccount(to.provider, to.account) ? "key" : "plan" } : {}) };
+    }
+    const t = this.takeover(room, member, to, p.park, { unfinished: stands.unfinished, goOn: false, left: [], lost: [], turn: stands.turn });
     // As the one that would answer: everything hidden so far is kept from it.
     const as: Member = { ...member, provider: to.provider, model: to.model, config: { ...without(config, ["account"]), ...(to.account === DEFAULT_ACCOUNT ? {} : { account: to.account }) } };
     const n = t && this.build(room, as, t, new Set(), { kept: (m) => !!m.hiddenAt, record: room.privateFromAgents ? null : recordPath(member.id) });
-    return { back: !!p.park, same: false, ...(n ? { messages: n.messages, whole: n.whole, hidden: n.hidden, steps: n.steps, tokens: n.tokens } : { ...none, hidden: t ? this.leftOut(room, t) : 0 }), record: !room.privateFromAgents, window, unfinished: stands.unfinished, ran };
+    return { back: !!p.park, same: false, ...(n ? { messages: n.messages, whole: n.whole, hidden: n.hidden, steps: n.steps, tokens: n.tokens } : { ...none, hidden: t ? this.leftOut(room, t) : 0 }), record: !room.privateFromAgents, window, unfinished: stands.unfinished, ran, ...ends };
   }
 
   /** Makes the switch (POST /api/members/:id/switch). `by`: the device it was asked on. */
@@ -431,7 +523,7 @@ export class Switches {
     const carryOn = b.carryOn === true;
     this.checkReady(to);
     // What was said in the agent's own app since the chat last looked goes along too.
-    await app.chats.sync(member.roomId).catch((e) => log.debug(`sync before a switch: ${e}`));
+    await app.chats.sync(member.roomId, true).catch((e) => log.debug(`sync before a switch: ${e}`));
     // Sizes the hub doesn't know yet (just after a restart): the note is cut to them.
     if (!app.providers.endpointOf(to.provider, to.account)) await Promise.race([app.providers.modelInfo(to.provider, to.account, to.model), Bun.sleep(5_000)]).catch(() => null);
     // Sync and model lookup can take seconds. Another device may already have switched this chat or removed
@@ -443,44 +535,216 @@ export class Switches {
     this.checkReady(to);
     const effort = typeof now.config?.effort === "string" && now.config.effort ? now.config.effort : null;
     const { same } = this.prepare(room, now, to, engine.standing(memberId));
-    if (same && to.model === now.model && to.effort === effort) throw new HttpError(409, `This chat answers with that already.`, "same");
-    const name = same ? this.nameOf(now) : agentName(app, to.provider, to.account);
+    const settings = same && to.account === memberAccount(now);
+    if (settings && to.model === now.model && to.effort === effort) throw new HttpError(409, `This chat answers with that already.`, "same");
+    const name = agentName(app, to.provider, to.account);
     const turn = await engine.replaceAgent(memberId, {
       stop: b.stop === true,
       carryOn,
       keep: same,
-      waitOver: same ? (carryOn ? "Was waiting for the limit until you changed the model and asked it to carry on." : "Was waiting for the limit until you changed the model.") : carryOn ? `Was waiting for the limit: ${name} carried on instead.` : `Was waiting for the limit until this chat was switched to ${name}.`,
+      waitOver: settings ? (carryOn ? "Was waiting for the limit until you changed the model and asked it to carry on." : "Was waiting for the limit until you changed the model.") : carryOn ? `Was waiting for the limit: ${name} carried on instead.` : `Was waiting for the limit until this chat was switched to ${name}.`,
       change: (left) => (same ? this.stay(room, memberId, to, left, by) : this.change(room, memberId, to, left, by)),
     });
     return { member: store.getMember(memberId)!, turn };
   }
 
-  /** Another model or effort in the same conversation. */
+  /** The same conversation goes on: on another model or effort, or with another of the same agent's sign-ins. */
   private stay(room: Room, memberId: string, to: Target, left: LeftBehind, by?: string | null): Replaced {
-    const { store } = this.app;
+    const { store, chats } = this.app;
     const member = store.getMember(memberId)!;
     // Something in its conversation was hidden while it was being stopped.
     if (!this.prepare(room, member, to, left).same) throw new HttpError(409, "Something in this chat was just hidden. Try again.", "busy");
+    const moves = to.account !== memberAccount(member);
     const other = to.model !== member.model;
+    const was = this.nameOf(member);
     const session = store.getMemberSession(memberId);
-    let next = other ? without(session, ["model", "modelRequested", "effort"]) : session;
+    const chat = store.getChat(room.id);
+    let next = other || moves ? without(session, PINS) : session;
+    if (moves) {
+      // Its replies until now are named after the account they came from (nameReplies), and are in it all the same.
+      next = { ...next, had: Math.max(hadOf(next), left.newest) };
+      next = this.moving(room, next, { provider: member.provider, account: memberAccount(member) }, to.account);
+      // Codex goes on in a copy, so what it had here stays to come back to (leftAsItWas), unless it never got going here.
+      if (member.provider === "codex" && !movedFrom(session)) this.park(room, member, left, null, chat?.origin ?? "web");
+      // Back where it still is, with no copy made: what was put away there is this one.
+      if (member.provider === "codex" && !movedFrom(next)) for (const p of store.parkedSessions(memberId)) if (p.provider === "codex" && p.account === to.account) this.dropPark(p);
+    }
     const pending = pendingTakeover(session);
     if (pending && left.goOn) next = withTakeovers(next, [...takeoversOf(session).slice(0, -1), { ...pending, goOn: true }]);
     if (next !== session) store.setMemberSession(memberId, next);
-    store.updateMember(memberId, { model: to.model, config: { ...without(member.config ?? {}, ["effort"]), ...(to.effort ? { effort: to.effort } : {}) } });
+    if (moves) store.updateMember(memberId, { ...this.settings(member, to, null), handle: this.handle(room, member, to, store.listMembers(room.id).filter((m) => m.id !== memberId)) });
+    else store.updateMember(memberId, { model: to.model, config: { ...without(member.config ?? {}, ["effort"]), ...(to.effort ? { effort: to.effort } : {}) } });
+
+    // ---- in words, for the chat and for the agent
+    const now = store.getMember(memberId)!;
     const one = !room.chat?.group;
     const where = by?.trim() ? ` on ${by.trim().slice(0, 60)}` : "";
-    const words = (m: string | null) => this.app.modelWords(member, m);
-    const line = other ? `${one ? "Model" : `@${member.handle}'s model`} changed from ${words(member.model)} to ${words(to.model)}${where}. ${one ? "The" : "Its"} next reply uses it.` : null;
+    const [before, after] = [this.app.modelWords(member, member.model), this.app.modelWords(now, to.model)];
+    let line: string | null = null;
+    let copy: Replaced["copy"] = null;
+    if (moves) {
+      // The Mac's own apps know the conversation where it is now, if they share that folder. (Codex's copy isn't made yet: broughtBack.)
+      if (chat) store.setChatAgent(room.id, to.provider, chats.sharesMacSessions(now) && !(to.provider === "codex" && movedFrom(next)) ? conversationOf(to.provider, next) : null, chat.origin);
+      copy = { kind: "reply", agent: was, provider: member.provider };
+      store.nameReplies(room.id, memberId, store.maxSeq(room.id), copy);
+      line = `${one ? "Switched" : `@${member.handle} was switched`} from ${was} to ${this.nameOf(now)}${where}${now.handle !== member.handle ? `, and is @${now.handle} now` : ""}. It goes on in the same conversation${before !== after ? `, on ${after}` : ""}.`;
+      log.info(`${room.name}: ${was} → ${this.nameOf(now)} (the same conversation)${left.unfinished ? `, left ${left.unfinished}` : ""}`);
+    } else if (other) line = `${one ? "Model" : `@${member.handle}'s model`} changed from ${before} to ${after}${where}. ${one ? "The" : "Its"} next reply uses it.`;
+    const did = moves ? `switched this chat to another of their ${to.provider === "codex" ? "Codex" : "Claude"} accounts` : `changed your ${other ? "model" : "effort"}`;
     const how: Record<Unfinished, string> = {
-      working: `The user changed your ${other ? "model" : "effort"} while you were working on your last reply, so it was stopped there.`,
-      limit: `Your usage limit ran out in the middle of your last reply, and the user changed your ${other ? "model" : "effort"} and asked you to carry on now.`,
-      failed: "Your last reply failed, and the user changed your settings and asked you to carry on now.",
-      stopped: "The user stopped your last reply, changed your settings, and asked you to carry on now.",
+      working: `The user ${did} while you were working on your last reply, so it was stopped there.`,
+      limit: `Your usage limit ran out in the middle of your last reply, and the user ${did} and asked you to carry on now.`,
+      failed: `Your last reply failed, and the user ${moves ? did : "changed your settings"} and asked you to carry on now.`,
+      stopped: `The user stopped your last reply, ${moves ? did : "changed your settings"}, and asked you to carry on now.`,
       unanswered: "",
     };
     const why = left.unfinished ? how[left.unfinished] : "";
-    return { line, had: left.upTo, note: why && !pending ? `${why} The messages you were answering are above again: finish what was asked, continuing from wherever you'd got to. What you already did is above too: don't do any of it again.` : null, copy: null };
+    return { line, had: left.upTo, note: why && !pending ? `${why} The messages you were answering are above again: finish what was asked, continuing from wherever you'd got to. What you already did is above too: don't do any of it again.` : null, copy };
+  }
+
+  /** A conversation that goes on with another sign-in, noted as where it is until it's brought there (bring); one that shares its folder has it already. */
+  private moving(room: Room, session: Json, was: Moved["was"], to: string): Json {
+    const { moved: _before, ...rest } = session;
+    const folder = movedFrom(session)?.folder ?? this.folderOf(was.provider, was.account);
+    if (folder === this.folderOf(was.provider, to)) return rest;
+    return { ...rest, moved: { folder, from: agentName(this.app, was.provider, was.account), was, at: this.app.store.maxSeq(room.id) } satisfies Moved };
+  }
+
+  /**
+   * A conversation that moved from another sign-in of the same agent (Moved) is copied to this one's folder, once nothing of
+   * the old process runs any more: as its next reply starts, or before it goes back to an earlier message (EngineDeps.
+   * bringConversation). When there's nothing to go on in (its file is gone, or someone went on in it in the Claude app
+   * meanwhile), a new one starts, told the whole chat. Returns why it can't be done right now, in plain words; else null.
+   */
+  bring(room: Room, member: Member): string | null {
+    const { store, chats, engine } = this.app;
+    const session = store.getMemberSession(member.id);
+    const moved = movedFrom(session);
+    if (!moved) return null;
+    const { moved: _done, ...rest } = session;
+    const id = member.provider === "claude" ? conversationOf("claude", session) : null;
+    const to = this.folderOf(member.provider, memberAccount(member));
+    let how: ReturnType<typeof bringClaudeConversation> = null;
+    try {
+      if (member.provider === "codex" && this.copyCodex(room, member, rest, moved.folder)) return null;
+      // Never under a Claude app that has the copy there open: both would write to it.
+      if (id && to === claudeProjectsDir() && ClaudeDriver.sessionsInUse().has(id)) return "This chat is open in the Claude app right now. Close it there, then tap Try again. Or duplicate this chat to go on in a copy.";
+      if (id) how = bringClaudeConversation(id, moved.folder, to);
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      log.error(`couldn't copy the conversation of ${room.name} to ${to}: ${why}`);
+      return `Couldn't copy this chat's conversation to ${this.nameOf(member)}'s folder (${why}). Make some room on ${this.app.machineName()} if its disk is full, then tap Try again. Or switch back.`;
+    }
+    if (id && how) {
+      store.setMemberSession(member.id, rest);
+      if (how === "copied") chats.broughtBack(room, member, id);
+      return null;
+    }
+    const list = takeoversOf(rest);
+    store.setMemberSession(member.id, freshSession(rest, list.length ? retold(list) : [{ from: moved.from, was: moved.was, since: 0, at: moved.at }]));
+    const seen = store.getLastSeen(member.id);
+    store.setLastSeen(member.id, seen.seq, 0, seen.pending); // a group chat's briefing comes again too
+    engine.newsAgain(member.id);
+    log.warn(`${room.name}: its conversation couldn't be brought to ${to}; a new one starts, told the chat`);
+    engine.systemMessage(room.id, `${this.nameOf(member)} couldn't go on in the same conversation: it isn't on ${this.app.machineName()} any more${member.provider === "claude" ? ", or it went on in the Claude app too" : ""}. It starts a new one, and knows this chat so far.`);
+    return null;
+  }
+
+  /**
+   * Gives a member's Codex conversation (in the folder `from`, up to `end`) a copy in its own account's folder, without what
+   * only another account can read (codexConversation.ts), and goes on in that. False: there's nothing to copy.
+   */
+  private copyCodex(room: Room, member: Member, session: Json, from: string, end: End | null = null): boolean {
+    const { store, chats } = this.app;
+    const id = conversationOf("codex", session);
+    const copy = id && portable(id, from, end);
+    if (!copy) return false;
+    const part = copy.summedAt === null ? null : this.toldAgain(room, member, copy.summedAt);
+    const note = part && this.build(room, member, part, new Set(), { until: { seq: part.upTo!, at: copy.summedAt! }, record: room.privateFromAgents ? null : recordPath(member.id) });
+    const threadId = bringCodexConversation(copy, this.folderOf("codex", memberAccount(member)), note?.text ?? null);
+    const { ownServerThread: _server, ...rest } = session;
+    let next: Json = { ...rest, threadId, copied: rest.lastTurn ?? "", copyOf: [...(Array.isArray(rest.copyOf) ? rest.copyOf : []), id] };
+    if (part) next = hiddenSince(withTakeovers(next, [part, ...takeoversOf(rest).filter((t) => !t.with || (t.upTo ?? 0) > part.upTo!)]), part.upTo!);
+    store.setMemberSession(member.id, next);
+    chats.broughtBack(room, member, threadId, copy.turns);
+    if (part) void this.records.write(member.id);
+    log.info(`${room.name}: its Codex conversation goes on in a copy for ${this.nameOf(member)}${note ? `, with about ${note.tokens.toLocaleString("en-US")} tokens of the chat in its summary's place` : ""}`);
+    return true;
+  }
+
+  /**
+   * A conversation was summed up at `at`, and the summary can't be read any more: that part of the chat, as told of again in
+   * its place. What the conversation knew that's hidden by now isn't said again, and still counts as known: the person's own
+   * messages stay beside a summary, with notes that came with them.
+   */
+  private toldAgain(room: Room, member: Member, at: number): Takeover {
+    const { store, engine } = this.app;
+    const list = takeoversOf(store.getMemberSession(member.id));
+    const upTo = store.newestBy(room.id, at);
+    const last = list.findLast((t) => t.with && (t.upTo ?? 0) <= upTo);
+    const after = store.freshFrom(member.id);
+    const kept = engine.keptFrom(room, member);
+    const read = store.getLastSeen(member.id).seq;
+    return {
+      from: last?.from ?? this.nameOf(member),
+      was: last?.was ?? { provider: member.provider, account: memberAccount(member) },
+      since: 0,
+      ...(after ? { after } : {}),
+      at: last?.at ?? 0,
+      upTo,
+      with: [],
+      omitted: store.hiddenMessages(room.id).filter((m) => m.seq <= upTo && kept(m) && !knows(list, read, m)).map((m) => m.seq),
+    };
+  }
+
+  /**
+   * OpenAI refused a member's Codex conversation at this turn for what it holds, encrypted for another account (somebody
+   * signed in to this one with another ChatGPT account, say): it goes on in a copy without that (EngineDeps.copyConversation).
+   * False when there's none to make, or it was a fresh copy already: OpenAI takes none, then.
+   */
+  copyConversation(room: Room, member: Member, turn: string): boolean {
+    if (member.provider !== "codex") return false;
+    const session = this.app.store.getMemberSession(member.id);
+    if (isFreshCopy(session)) {
+      this.refusesCopies = true;
+      log.warn(`${room.name}: OpenAI refused the copy of its Codex conversation. Chats that move to another Codex account are told what was said instead, until the hub starts again`);
+      return false;
+    }
+    try {
+      return this.copyCodex(room, member, session, this.folderOf("codex", memberAccount(member)), { before: turn });
+    } catch (e) {
+      log.error(`couldn't copy the Codex conversation of ${room.name}: ${e instanceof Error ? e.message : e}`);
+      return false;
+    }
+  }
+
+  /**
+   * A duplicate of this chat goes on with another of Codex's accounts, remembering what its agent does up to the turn `after`:
+   * the conversation made for that in that account's folder, and the turns it has. Null: there's nothing to copy.
+   */
+  codexCopyFor(room: Room, member: Member, to: Pick<Target, "account" | "model">, after: string | null): { threadId: string; turns: string[] } | null {
+    const session = this.app.store.getMemberSession(member.id);
+    const id = conversationOf("codex", session);
+    const copy = id && portable(id, movedFrom(session)?.folder ?? this.folderOf("codex", memberAccount(member)), after ? { after } : null);
+    if (!copy) return null;
+    const part = copy.summedAt === null ? null : this.toldAgain(room, member, copy.summedAt);
+    const as: Member = { ...member, model: to.model, config: { ...without((member.config ?? {}) as Json, ["account"]), ...(to.account === DEFAULT_ACCOUNT ? {} : { account: to.account }) } };
+    const note = part && this.build(room, as, part, new Set(), { until: { seq: part.upTo!, at: copy.summedAt! }, record: null });
+    return { threadId: bringCodexConversation(copy, this.folderOf("codex", to.account), note?.text ?? null), turns: copy.turns };
+  }
+
+  /** A member's conversation is gone: all of the chat is what a new one is told, with the record of it in a file (EngineDeps.tellAgain). */
+  async tellAgain(room: Room, member: Member): Promise<Takeover[]> {
+    if (!room.chat) return [];
+    const { store } = this.app;
+    const session = store.getMemberSession(member.id);
+    const list = takeoversOf(session);
+    const after = store.freshFrom(member.id);
+    // When nobody else answered here, what's hidden from other models was said to this one (`at`).
+    const all = list.length ? retold(list) : [{ from: this.nameOf(member), was: { provider: member.provider, account: memberAccount(member) }, since: 0, at: 0, ...(after ? { after } : {}) }];
+    store.setMemberSession(member.id, withTakeovers(session, all));
+    await Promise.race([this.records.write(member.id), Bun.sleep(RECORD_WAIT_MS)]);
+    return all;
   }
 
   /** Another agent, account or service, or another model that mustn't have the conversation as it is. Runs inside the engine's change. */
@@ -501,7 +765,8 @@ export class Switches {
     if (park) store.unparkSession(park.id);
     const settings = this.settings(member, to, park);
     let session: Json = park?.session ?? {};
-    if (park && to.model !== (park.settings.model ?? null)) session = without(session, ["model", "modelRequested", "effort"]);
+    if (park && (to.model !== (park.settings.model ?? null) || park.account !== to.account)) session = without(session, PINS);
+    if (park && park.account !== to.account) session = this.moving(room, session, { provider: park.provider, account: park.account }, to.account);
     if (t) session = withTakeovers(session, [...takeoversOf(session), t]);
     const others = store.listMembers(room.id).filter((m) => m.id !== memberId);
     const handle = this.handle(room, member, to, others);
@@ -559,7 +824,7 @@ export class Switches {
       provider: member.provider,
       account,
       // What it was still to be told of, it's told as it comes back, with the rest.
-      session: withTakeovers(session, pending ? list.slice(0, -1) : list),
+      session: withTakeovers(left.newest > left.upTo ? { ...session, had: left.newest } : session, pending ? list.slice(0, -1) : list),
       seenSeq: pending ? pending.since : left.upTo,
       settings: {
         model: member.model,
@@ -619,20 +884,21 @@ export class Switches {
 
   /** The chat went back to before `fromSeq` (EngineDeps.wentBack): conversations that hold it aren't taken up again, and the record is written anew. */
   wentBack(member: Member, fromSeq: number) {
-    const { store } = this.app;
-    for (const p of store.parkedSessions(member.id)) if (p.seenSeq >= fromSeq) this.dropPark(p);
-    // Reports and commands carried across a switch are plain text. They may quote an edited or unsent
-    // message even after the transcript is rebuilt. Never replay them when rewinding past that switch.
+    const { store, engine } = this.app;
+    for (const p of store.parkedSessions(member.id)) if (Math.max(p.seenSeq, hadOf(p.session)) >= fromSeq) this.dropPark(p);
+    // A report nobody has read can quote the reply it came from, so it goes when that does. Where one kept by an older
+    // version came from isn't known (undefined): one that went along with a switch goes when the chat goes back past that.
     const session = store.getMemberSession(member.id);
-    const list = takeoversOf(session);
-    if (list.some((t) => t.at >= fromSeq && (t.left || t.lost))) {
-      const updated = list.map((t) => {
-        if (t.at < fromSeq) return t;
-        const { left: _left, lost: _lost, ...keep } = t;
-        return keep;
-      });
-      store.setMemberSession(member.id, withTakeovers(session, updated));
-    }
+    const gone = (n: News) => n.of?.some((turn) => !store.getMessage(store.getTurn(turn)?.replyMessageId ?? ""));
+    let unread = engine.uncarry(member.id, (n) => !!gone(n));
+    const list = takeoversOf(session).map((t) => {
+      if (t.at < fromSeq) return t;
+      const left = t.left?.filter((n) => gone(n) === false);
+      unread += (t.left?.length ?? 0) - (left?.length ?? 0);
+      return { ...t, left, lost: t.lost?.filter((n) => gone(n) === false) };
+    });
+    if (list.length) store.setMemberSession(member.id, withTakeovers(session, list));
+    if (unread) engine.systemMessage(member.roomId, `${unread === 1 ? "A report nobody had read yet was" : `${unread} reports nobody had read yet were`} left out: ${unread === 1 ? "it was" : "they were"} about messages that are gone now.`);
     void this.records.refresh(member.id);
   }
 
@@ -644,7 +910,16 @@ export class Switches {
 
   /** An account is removed from this machine: conversations put away on it can't be taken up again. */
   accountGone(provider: Provider, account: string) {
-    for (const p of this.app.store.parkedSessions()) if (p.provider === provider && p.account === account) this.dropPark(p);
+    const { store, providers } = this.app;
+    for (const p of store.parkedSessions()) if (p.provider === provider && p.account === account) this.dropPark(p);
+    if (provider !== "claude" && provider !== "codex") return;
+    // Its folder goes with it: conversations still in there that moved to another account are brought there now.
+    const dir = providers.accountDir(provider, account);
+    const gone = provider === "codex" ? dir : claudeProjectsDir(dir);
+    for (const m of store.listMembers()) {
+      const room = movedFrom(store.getMemberSession(m.id))?.folder === gone ? store.getRoom(m.roomId) : null;
+      if (room) this.bring(room, m);
+    }
   }
 
   /** Stricter permissions take back what was always allowed: in the conversations put away too. */
@@ -656,8 +931,7 @@ export class Switches {
   holdsHidden(room: Room, member: Member): boolean {
     const hidden = this.app.store.hiddenMessages(room.id);
     if (!hidden.length) return false;
-    const { upTo } = this.app.engine.standing(member.id);
-    return this.protects(room, member, hidden, upTo);
+    return this.protects(room, member, hidden, this.app.engine.standing(member.id).newest);
   }
 
   /** Include unread requests too: a model change in place would deliver them with the very next prompt. */
@@ -668,12 +942,11 @@ export class Switches {
     return hidden.some((m) => !kept(m) || knows(list, upTo, m) || this.app.engine.inFlightNote(member.id, m.seq));
   }
 
-  /** Whether another model of the same agent and account is really another one (to `model`, from what it answers on now). */
-  otherModel(member: Member, model: string | null): boolean {
-    if (model === member.model) return false;
-    const account = memberAccount(member);
-    const to = { provider: member.provider as ServiceAgent, account };
-    return !this.sameModel(this.runsOn({ ...to, model }), this.runsOn({ ...to, model: member.model }, member.resolvedModel ?? null));
+  /** Whether another model of the same agent, or the same on another account, is really another one (to `model`, from what it answers on now). */
+  otherModel(member: Member, model: string | null, account = memberAccount(member)): boolean {
+    const now = { provider: member.provider as ServiceAgent, account: memberAccount(member), model: member.model };
+    if (model === now.model && account === now.account) return false;
+    return !this.sameModel(this.runsOn({ ...now, account, model }), this.runsOn(now, member.resolvedModel ?? null));
   }
 }
 

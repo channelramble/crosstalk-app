@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { limitQueuedWords, limitResetTime, type BackgroundTask, type HubInfo, type Member, type Room, type SendNowResult, type ServerEvent } from "@crosstalk/shared";
 import type { AgentDriver, DriverContext, TurnResult } from "../src/agents/driver";
-import type { EngineDeps } from "../src/engine/engine";
+import { Engine, type EngineDeps } from "../src/engine/engine";
 import { App } from "../src/app";
 import { buildRoutes, startServer } from "../src/server";
 
@@ -2213,8 +2213,25 @@ describe("what a process held for its next turn outlives it, however it goes (Ag
       await t.until(() => t.turns() === 2);
       expect(t.drivers.made).toBe(2);
       expect(t.prompts[1]).toStartWith(CARRIED);
-      expect(t.app.store.kvGet("carryNotes")).toBeNull();
+      // Kept until that reply has got somewhere with it.
+      expect(t.app.store.kvGet("carryNotes")).toContain(CARRIED);
       await t.end();
+      expect(t.app.store.kvGet("carryNotes")).toBeNull();
+    } finally {
+      await t.done();
+    }
+  });
+
+  test("kept as plain text by an older version: the next hub still says it", async () => {
+    const t = chat(true);
+    try {
+      t.app.store.kvSet("carryNotes", JSON.stringify({ [t.member.id]: CARRIED }));
+      const engine = new Engine(t.deps);
+      engine.postHumanMessage(t.room.id, "what now?", "Phone");
+      await t.until(() => t.prompts.length === 1);
+      expect(t.prompts[0]).toBe(`${CARRIED}\n\nwhat now?`);
+      await t.end();
+      await engine.shutdown();
     } finally {
       await t.done();
     }
@@ -2230,7 +2247,7 @@ describe("what a process held for its next turn outlives it, however it goes (Ag
       await t.end({ ok: false, error: "Failed to authenticate", auth: { kind: "stale", said: "Failed to authenticate" } });
       await t.until(() => t.turns() === 2);
       expect(t.drivers.made).toBe(2);
-      expect(JSON.parse(t.app.store.kvGet("carryNotes")!)[t.member.id]).toBe(CARRIED);
+      expect(JSON.parse(t.app.store.kvGet("carryNotes")!)[t.member.id]).toEqual([{ text: CARRIED }]);
       await t.end();
       t.say("what now?");
       await t.until(() => t.turns() === 3);

@@ -5,7 +5,7 @@
 // updated to this, gets three starters once: deleted, they stay deleted unless Settings adds them back.
 
 import type { Database } from "bun:sqlite";
-import { CHAT_PROVIDERS, DEFAULT_ACCOUNT, TEMPLATES_MAX, TEMPLATE_NAME_MAX, TEMPLATE_STARTERS, TEMPLATE_TEXT_MAX, type ChatProvider, type PromptTemplate, type TemplateInput } from "@crosstalk/shared";
+import { CHAT_PROVIDERS, TEMPLATES_MAX, TEMPLATE_NAME_MAX, TEMPLATE_STARTERS, TEMPLATE_TEXT_MAX, type ChatProvider, type PromptTemplate, type Provider, type TemplateInput } from "@crosstalk/shared";
 import type { App } from "./app";
 import { HttpError } from "./engine/engine";
 import { route, type Route } from "./routes";
@@ -141,10 +141,7 @@ function checked(app: App, input: unknown, current: Fields | null): Fields {
     if (agent !== next.agent) Object.assign(next, { account: null, model: null, effort: null });
     next.agent = agent as ChatProvider | null;
   }
-  if (has("account")) {
-    const account = oneLine(b.account, "account", 100);
-    next.account = account === DEFAULT_ACCOUNT ? null : account;
-  }
+  if (has("account")) next.account = oneLine(b.account, "account", 100);
   if (has("model")) next.model = oneLine(b.model, "model", 200);
   if (has("effort")) next.effort = oneLine(b.effort, "effort", 40);
   if (!next.agent) Object.assign(next, { account: null, model: null, effort: null });
@@ -238,6 +235,12 @@ export class Templates {
       this.renumber(this.list().map((t) => t.id));
     })();
     return this.changed();
+  }
+
+  /** An account was removed: its templates go with whichever one is picked for the chat. What a model server runs goes with it (`models`). */
+  accountGone(agent: Provider, account: string, models: boolean) {
+    const { changes } = this.db.query(`UPDATE templates SET account = NULL${models ? ", model = NULL, effort = NULL" : ""} WHERE agent = ? AND account = ?`).run(agent, account);
+    if (changes) this.changed();
   }
 
   /** Moves it to place `to` (0 is the top; beyond the end is the end). */

@@ -3,10 +3,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { testHome } from "./test-home";
 import { join } from "node:path";
+import type { PushNote } from "../src/push";
 
 process.env.CROSSTALK_HOME = testHome;
 const { Store } = await import("../src/db");
 const { Push } = await import("../src/push");
+
+/** A note about a chat as this machine's own devices get it: it opens this machine's chat, should another they show have the same. */
+const here = (note: PushNote): PushNote => ({ ...note, url: `${note.url}/home` });
 
 test("VAPID JWT verifies against the advertised public key, and payload-less pushes carry the note via /latest", async () => {
   const store = new Store(":memory:");
@@ -126,11 +130,14 @@ test("two notifications sent close together each show with their own text and ta
     expect(pushTopic("done-r1")).toBe(pushTopic("done-r1")); // a newer "finished" for the chat replaces only the older one
     expect(pushTopic("ap_x1").length).toBeLessThanOrEqual(32);
     // The first push's service worker takes both, each as it was sent: nothing shows the second one's text twice.
-    expect(push.take(endpoint)).toEqual({ notes: [approval, finished], latest: finished });
+    expect(push.take(endpoint)).toEqual({ notes: [here(approval), here(finished)], latest: here(finished) });
     // The second push finds them taken: it shows the newest again (same tag, so it only replaces itself).
-    expect(push.take(endpoint)).toEqual({ notes: [], latest: finished });
+    expect(push.take(endpoint)).toEqual({ notes: [], latest: here(finished) });
     // Older service workers still get the latest one.
-    expect(push.latest(endpoint)).toEqual(finished);
+    expect(push.latest(endpoint)).toEqual(here(finished));
+    // A linked machine's chat isn't this machine's.
+    await push.send(finished, { relayed: true });
+    expect(push.take(endpoint).notes).toEqual([finished]);
     // A device that's signed out gets nothing, and its waiting notifications go.
     await push.send(approval);
     store.revokeDevice("d1");
@@ -182,10 +189,10 @@ test("an answered approval's notification isn't shown later, and an older servic
     await push.send(approval);
     await push.send(error);
     push.drop("ap_answered"); // answered on the computer before the phone came online
-    expect(push.take(endpoint).notes).toEqual([error]);
+    expect(push.take(endpoint).notes).toEqual([here(error)]);
     // An older service worker only asks for the latest: what waited counts as shown, so an update can't replay it.
     await push.send(approval);
-    expect(push.takeLatest(endpoint)).toEqual(approval);
+    expect(push.takeLatest(endpoint)).toEqual(here(approval));
     expect(push.take(endpoint).notes).toEqual([]);
   } finally {
     srv.stop(true);
@@ -206,13 +213,13 @@ test("a push for an approval answered meanwhile says it's answered, never shows 
     await push.send(approval); // the phone is offline: the push waits
     push.drop("ap_late", "Already answered"); // answered on the computer
     // The push arrives: nothing waits, so it shows the latest, which now says it was answered (same tag and chat).
-    expect(push.take(endpoint)).toEqual({ notes: [], latest: { ...approval, title: "Already answered" } });
+    expect(push.take(endpoint)).toEqual({ notes: [], latest: { ...here(approval), title: "Already answered" } });
     expect(push.takeLatest(endpoint)?.title).toBe("Already answered");
     // A newer notification is left as it is.
     const error = { title: "@claude hit an error", body: "Exited", url: "./#/room/r1", tag: "err-t2" };
     await push.send(error);
     push.drop("ap_late");
-    expect(push.latest(endpoint)).toEqual(error);
+    expect(push.latest(endpoint)).toEqual(here(error));
   } finally {
     srv.stop(true);
     store.close();
@@ -322,7 +329,7 @@ test("an answered approval's waiting push keeps the chat name and says it's answ
     const asked = { title: "Fix login", body: "Codex needs your OK: npm publish", url: "./#/room/r1", tag: "ap_words" };
     await push.send(asked);
     push.drop("ap_words", "Already answered");
-    expect(push.take(endpoint)).toEqual({ notes: [], latest: { ...asked, body: "Already answered" } });
+    expect(push.take(endpoint)).toEqual({ notes: [], latest: { ...here(asked), body: "Already answered" } });
   } finally {
     srv.stop(true);
     store.close();

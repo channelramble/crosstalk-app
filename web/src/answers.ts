@@ -1,4 +1,4 @@
-import { parseCodexQuestionReply, type Approval } from "@crosstalk/shared";
+import { parseCodexQuestionReply, type Approval, type Message } from "@crosstalk/shared";
 
 /**
  * A message that answers questions an agent asked without waiting (Codex's reply envelope, codexQuestionReply), as the
@@ -7,6 +7,14 @@ import { parseCodexQuestionReply, type Approval } from "@crosstalk/shared";
 export function answerText(text: string): string | null {
   const replies = parseCodexQuestionReply(text);
   return replies ? replies.map((r) => `> ${r.question.trim()}\n\n${r.answer}`).join("\n\n") : null;
+}
+
+/**
+ * The cards that stand below the chat: they're of no reply, or of one that isn't loaded. Your answers and Crosstalk's own
+ * lines name a reply too (Message.turnId), but show none of its cards.
+ */
+export function cardsBelow(approvals: readonly Approval[], messages: readonly Pick<Message, "authorKind" | "turnId">[]): Approval[] {
+  return approvals.filter((a) => !a.turnId || !messages.some((m) => m.authorKind === "agent" && m.turnId === a.turnId));
 }
 
 /** "1:05": how long until `at` (a hub time), never below zero. */

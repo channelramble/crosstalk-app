@@ -1,15 +1,16 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ArrowLeftRight, Brain, ChevronDown, ChevronRight, Copy, MessageSquare, Plus, RotateCcw, ShieldCheck, Sparkles, Trash2, Users, UsersRound, Zap } from "lucide-react";
-import { claudeModelName, PROVIDER_INFO, groupAnswers, groupMode, helpersOf, isServiceAgent, isServiceOnlyAgent, permissionInfo, serviceCompactPoint, slugHandle, turnOrder, type ChatProvider, type Member, type Message, type ModelOption, type PermissionMode, type Room, type RoomDefaults } from "@crosstalk/shared";
+import { claudeModelName, PROVIDER_INFO, groupAnswers, groupMode, helpersOf, isPlan, isServiceAgent, isServiceOnlyAgent, permissionInfo, serviceCompactPoint, slugHandle, turnOrder, type ChatProvider, type Member, type Message, type ModelOption, type PermissionMode, type Room, type RoomDefaults } from "@crosstalk/shared";
 import { api } from "../api";
-import { accountKey, isClaudePlan, memberAccount } from "../accounts";
+import { accountKey, memberAccount } from "../accounts";
 import { chatIdentity, identityWhere } from "../chatIdentity";
 import { ANSWER_OPTIONS, hopsOf, moreLine, roundsOf } from "../groupChat";
-import { SECTION_TITLES, effortName, agentLine, agentSections, asDefaults, foldKey, hasDefaults, heldLine, isBusy, memoryWords, openAt, startsLikeThis, whenWords, type SectionId, type SheetAt, limitWords } from "../chatSettings";
+import { SECTION_TITLES, effortName, agentLine, agentSections, asDefaults, foldKey, hasDefaults, heldLine, isBusy, memoryWords, openAt, startsLikeThis, waitWords, whenWords, type SectionId, type SheetAt, limitWords } from "../chatSettings";
 import { nameEdit } from "../chatName";
 import { contextSize } from "../models";
 import { isPinned, pinChat, pinFailed } from "../pins";
 import { settingsPath } from "../settingsTabs";
+import { PHONE_SIGN_IN } from "../signIn";
 import { deleteRoomHere, useMachines, useStore } from "../store";
 import { ChatAvatar, Dialog, MemberAvatar, formatTokens } from "../ui";
 import { useGlide } from "../motion";
@@ -26,7 +27,7 @@ import { GroupAvatar } from "./GroupAvatar";
 import { GroupHow } from "./GroupHow";
 import { HelpersOnControl, cleanHelpersOn, helpersOnLabel } from "./HelpersOn";
 import { UsageLine } from "./HomeScreen";
-import { AddClaudeAccountButton } from "./AddClaudeAccount";
+import { AddPlanAccountButton, addsPlans } from "./AddPlanAccount";
 import { useMachineName } from "./MachinePicker";
 import { openSignIn } from "../signInSheet";
 import { MenuItem } from "./ModelChoices";
@@ -201,17 +202,18 @@ function AnswersWith({ room, member, s, too }: { room: Room; member: Member; s: 
   // Where More models come from: the agent keeps them out of its usual list, or a model server lists more than were saved.
   const moreNote = s.endpoint ? `${s.endpoint} lists these too. They aren't saved with this account.` : member.provider === "claude" ? "Earlier versions, and models Claude Code doesn't show in its own list." : `${agentName} keeps these out of its usual list.`;
   const next = switching ? list.find((a) => a.id === switching) : undefined;
+  const waits = waitWords(member, agentName, s.helpersAtWork);
   // Another agent, account or service goes on in this chat, told what was said and done here (SwitchDialog.tsx). On a
   // machine that can't do that, another account of this agent starts fresh.
   const { switchTo } = s;
   const provider = member.provider;
   const machine = useMachineName();
   const chooseAccount = (id: string) => {
+    // One that's signed out signs in there, and the switch goes on.
+    if (switchTo && isServiceAgent(provider)) return switchTo({ memberId: member.id, to: { provider, account: id } });
     const a = list.find((x) => x.id === id);
     const { active, signIns } = useStore.getState();
-    if (a && isClaudePlan(a) && a.signedIn === false && signIns !== null) {
-      openSignIn({ provider: "claude", account: id, accountLabel: a.label, machineKey: active, machine });
-    } else if (switchTo && isServiceAgent(provider)) switchTo({ memberId: member.id, to: { provider, account: id } });
+    if (a && isPlan(a) && a.signedIn === false && signIns !== null && PHONE_SIGN_IN.includes(provider)) openSignIn({ provider, account: id, accountLabel: a.label, machineKey: active, machine });
     else setSwitching(id);
   };
   return (
@@ -226,13 +228,13 @@ function AnswersWith({ room, member, s, too }: { room: Room; member: Member; s: 
             </span>
             <ChevronRight size={16} className="muted" aria-hidden="true" />
           </button>
+          {addsPlans(provider) && <AddPlanAccountButton provider={provider} />}
         </div>
       )}
-      {provider === "claude" && switchTo && <AddClaudeAccountButton />}
       {list.length > 1 && (
         <Part title="Account">
           <AccountCards accounts={list} value={s.account} onChange={chooseAccount} />
-          <p className="cs-note">{whenWords(switchTo ? "switch" : "account", member, agentName)}</p>
+          <p className="cs-note">{whenWords(switchTo ? "switch" : "account", member, agentName, s.helpersAtWork)}</p>
         </Part>
       )}
       <Part title="Model">
@@ -275,12 +277,12 @@ function AnswersWith({ room, member, s, too }: { room: Room; member: Member; s: 
           )}
         </Part>
       )}
-      <p className="cs-when">{whenWords("settings", member, agentName)}</p>
+      <p className="cs-when">{whenWords("settings", member, agentName, s.helpersAtWork)}</p>
       <NewChatsToo member={member} s={s} too={too} />
       {switching && next && (
         <AskOnce title={`Switch to ${next.label}?`} confirmLabel="Switch account" onConfirm={() => s.switchAccount(switching)} onClose={() => setSwitching(null)}>
           {agentName} starts fresh on {next.label}: it forgets what was said so far, and its model and effort go back to that account's own. The messages here stay.
-          {s.busy ? ` It happens once ${agentName} finishes this reply.` : ""}
+          {waits ? ` It happens ${waits}.` : ""}
         </AskOnce>
       )}
     </>
@@ -296,11 +298,11 @@ function MayDo({ member, s, too }: { member: Member; s: AgentSettings; too: NewC
   return (
     <>
       <PermissionCards provider={member.provider} value={member.permissionMode} onChange={pick} />
-      <p className="cs-when">{whenWords("permissions", member, s.agentName)} This is access inside Crosstalk, separate from the machine's own privacy settings.</p>
+      <p className="cs-when">{whenWords("permissions", member, s.agentName, s.helpersAtWork)} This is access inside Crosstalk, separate from the machine's own privacy settings.</p>
       {autoAccept && member.provider === "codex" && member.permissionMode === "full" && (
         <SwitchRow
           title="Auto-accept commands"
-          help="Approve new shell commands from Codex and its helpers in this chat immediately, even commands that delete files. Turning this off keeps Full access."
+          help="Replies and helpers that were already at work when you picked Full access can still ask. This approves their commands for you, even ones that delete files. On or off, it counts at once, also during a reply."
           checked={member.autoAcceptCommands === true}
           onChange={(on) => s.patch({ autoAcceptCommands: on })}
         />

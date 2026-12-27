@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { EFFORT_LABELS, PERMISSION_MODES, PROVIDER_INFO, leanToolsWords, permissionInfo, smallWindowWords, type HelpersOn, type ModelCatalog, type ModelOption, type PermissionMode, type Provider } from "@crosstalk/shared";
 import type { Connection } from "../api";
 import { accountDescription } from "../accounts";
+import { accountState } from "../accountsList";
 import { listedModel, modelHelp, toolCostLine } from "../models";
 import { NO_TOOLS_START, noToolsWords } from "../newChat";
 import { useStore } from "../store";
@@ -35,7 +36,7 @@ const CUSTOM = "__custom__";
 /**
  * Account, model, effort and permissions for one agent. Models and effort levels come from the agent's own CLI.
  * `onCatalog` hears once the model list is in (null if the agent couldn't be asked): until then the menus are guesses.
- * `unset`: what no model and no effort are called, when they mean something other than the agent's own default (a
+ * `unset`: what no account, no model and no effort are called, when they mean something other than the agent's own (a
  * template's "Your default": New chat's). `offer`: models to pick from instead of asking the hub, for a server that
  * isn't an account yet (there's nothing to ask about). `starting`: a chat is about to start, so a model that can't run
  * tools says that it still can be started. `other: false` leaves out "Other…" (a typed name): Ask others offers only
@@ -204,10 +205,11 @@ export function AgentOptions({ provider, value, onChange, showPermissions = true
         <label className="field">
           <span>Account</span>
           <select className="select" aria-label="Account" value={value.account} onChange={(e) => { setCustom(false); set({ account: e.target.value, model: "", effort: "", ...(value.helperModel !== undefined ? { helperModel: "" } : {}) }); }}>
+            {unset && <option value="">{unset}</option>}
             {list.map((a) => (
               <option key={a.id} value={a.id}>
                 {a.kind === "apikey" ? `${a.label} · API key, billed per use` : a.kind === "endpoint" ? `${a.label} · your own model` : accountDescription(a.label, a.account)}
-                {a.signedIn === false ? " · not signed in" : ""}
+                {a.signedIn === false ? ` · ${accountState(a, null, null).text}` : ""}
               </option>
             ))}
           </select>

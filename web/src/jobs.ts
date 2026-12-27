@@ -1,4 +1,5 @@
 /** Background attachment uploads, and the attachments themselves, per chat: see AttachmentDesk. */
+import type { AskProblem } from "./asks";
 import type { PendingFile, PendingFolder } from "./folders";
 
 export type Phase = "packing" | "uploading" | "unpacking" | "done" | "error";
@@ -42,17 +43,28 @@ export class UploadJobs {
     this.jobs.delete(id);
   }
 
-  /** Forgets finished jobs after a send. */
-  clear(): void {
-    this.jobs.clear();
-  }
-
   dispose(): void {
     this.disposed = true;
     for (const j of this.jobs.values()) j.abort();
     this.jobs.clear();
   }
 }
+
+/** A chat's message box, while it's on screen. */
+export interface BoxOnScreen {
+  /** Draws what the desk holds again (not `force`: an upload moved on a little). */
+  draw(force: boolean): void;
+  /** What's written in it. */
+  text(): string;
+  write(text: string): void;
+  /** Whoever the words name couldn't be asked: the notice above the box says why. */
+  refused(problem: AskProblem): void;
+}
+
+/** Why a message with attachments can't go. */
+export const UPLOAD_FAILED = "An attachment didn't upload. Retry it or remove it, then send.";
+
+const nameOf = (a: PendingFile | PendingFolder) => ("file" in a ? a.upload?.filename : a.token && `folder:${a.token}`);
 
 /**
  * The attachments one chat is waiting to send, and their uploads, kept outside the message box's own life. Looking at
@@ -64,28 +76,40 @@ export class AttachmentDesk {
   files: PendingFile[] = [];
   folders: PendingFolder[] = [];
   readonly jobs: UploadJobs;
-  /** The message box on screen for this chat, while there is one: what to repaint as an upload moves. */
-  notify: ((force: boolean) => void) | null = null;
+  /** The message box on screen for this chat, while there is one. */
+  box: BoxOnScreen | null = null;
   /**
-   * A message this chat's box is sending (its uploads finishing, then the hub asked), which outlives the box as its
-   * uploads do: `text` is what it sends, and `done` says whether it went. A box drawn again meanwhile waits for it.
+   * What this chat is sending, in words for its box ("Finishing uploads…"), which outlives the box as its uploads do. While it goes on
+   * nothing else can be sent (send.ts).
    */
-  sending: { text: string; ask?: boolean; done: Promise<boolean> } | null = null;
-
-  /** A message and Ask others share one lock. The original box settles it even after it has gone away. */
-  beginSend(text: string, ask: boolean): ((sent: boolean) => void) | null {
-    if (this.sending || !this.jobs.alive) return null;
-    let settle!: (sent: boolean) => void;
-    const flight = { text, ask, done: new Promise<boolean>((resolve) => { settle = resolve; }) };
-    this.sending = flight;
-    return (sent) => {
-      if (this.sending === flight) this.sending = null;
-      settle(sent);
-    };
-  }
+  sending: string | null = null;
 
   constructor() {
-    this.jobs = new UploadJobs((force) => this.notify?.(force));
+    this.jobs = new UploadJobs((force) => this.box?.draw(force));
+  }
+
+  /** What the machine calls the attachments here, as a message names them; null while some aren't up. */
+  get names(): string[] | null {
+    const all = [...this.files, ...this.folders];
+    const up = all.flatMap((a) => nameOf(a) ?? []);
+    return up.length === all.length ? up : null;
+  }
+
+  /** The same, once they're all up. */
+  async uploaded(): Promise<string[]> {
+    await Promise.all([...this.files, ...this.folders].map((a) => this.jobs.get(a.id)?.promise));
+    const { names } = this;
+    if (!names) throw new Error(UPLOAD_FAILED);
+    return names;
+  }
+
+  /** These went with a message: they leave the desk. */
+  sent(names: readonly string[]): void {
+    const went = (a: PendingFile | PendingFolder) => names.includes(nameOf(a) ?? "");
+    for (const f of this.files) if (went(f) && f.preview) URL.revokeObjectURL(f.preview);
+    for (const a of [...this.files, ...this.folders]) if (went(a)) this.jobs.remove(a.id);
+    this.files = this.files.filter((f) => !went(f));
+    this.folders = this.folders.filter((f) => !went(f));
   }
 
   get empty(): boolean {

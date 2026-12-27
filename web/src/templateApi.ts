@@ -3,9 +3,10 @@
 
 import type { AskChoice, PromptTemplate, TemplateInput } from "@crosstalk/shared";
 import { ApiError, api, type Connection } from "./api";
-import { askNames, hasMention, mentionedChoices, readTargets } from "./asks";
-import { hubStore, useStore } from "./store";
-import { draftId, writeDraft } from "./drafts";
+import { askNames, mayName, mentionedChoices, readTargets } from "./asks";
+import { hubStore, pairedHub, useStore } from "./store";
+import { draftId, keepOutgoing, writeDraft } from "./drafts";
+import { uuid } from "./folders";
 import { machineKey } from "./machines";
 import { templateProblem } from "./templates";
 
@@ -84,25 +85,30 @@ const listed = (names: readonly string[]) => (names.length < 2 ? (names[0] ?? ""
  * when it wasn't sent (null when it was). `agent`: the chat's agent's name.
  */
 export async function sendFirstMessage(conn: Connection, roomId: string, text: string, agent: string): Promise<string | null> {
-  if (hasMention(text)) {
+  const id = draftId(machineKey(conn), roomId);
+  const hub = pairedHub(machineKey(conn)).getState();
+  if (mayName(text, hub.accounts)) {
     let named: AskChoice[];
     try {
       // The hub leaves the chat's own agent out of the list (its name in the message is just text).
       named = mentionedChoices(text, readTargets(await api<unknown>("GET", `/api/asks/targets?room=${encodeURIComponent(roomId)}&machines=1`, undefined, conn)).choices);
     } catch {
-      writeDraft(draftId(machineKey(conn), roomId), text);
+      writeDraft(id, text);
       return "Couldn't check who the @name in your first message is, so it's waiting in the message box. Send it from there.";
     }
     if (named.length) {
-      writeDraft(draftId(machineKey(conn), roomId), text);
+      writeDraft(id, text);
       return `Your first message names ${listed(askNames(named, agent))}, who can only be asked about a message in the chat. It's in the message box: take off ${listed(named.map((c) => `@${c.handle}`))} to send it to ${agent}.`;
     }
   }
+  const sendId = uuid();
   try {
-    await api("POST", `/api/rooms/${encodeURIComponent(roomId)}/messages`, { text }, conn);
+    await hub.postMessage(roomId, { id: sendId, text });
     return null;
   } catch (e) {
-    writeDraft(draftId(machineKey(conn), roomId), text);
+    writeDraft(id, text);
+    // Sent from the box as it is, it's the same message to a machine that has it after all.
+    keepOutgoing(id, { id: sendId, text, at: Date.now(), chat: "", step: "back", attachments: [] });
     const why = (e instanceof Error ? e.message : String(e)).replace(/[.\s]+$/, "");
     return `The chat started, but its first message didn't go: ${why}. It's waiting in the message box. Send it from there.`;
   }

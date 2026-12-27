@@ -157,6 +157,10 @@ test.describe("with motion", () => {
       await expect(sheet).toBeVisible();
       // The focus moved into it at once, while it slides.
       await expect.poll(() => focused(page), { timeout: 1000 }).toBe("dialog: Chat settings");
+      const byText = page.getByText("May do", { exact: true });
+      const byLabel = page.getByLabel("May do", { exact: true });
+      await expect(byText).toHaveCount(1);
+      await expect(byLabel).toHaveCount(1);
       // Still coming up (its entrance takes a minute here), and its Close button is where a tap lands.
       const close = await midEntrance(page, '[role="dialog"]', '[aria-label="Close"]');
       expect(close.hit, "a tap on the Close button while the sheet comes up lands on it").toBe(true);
@@ -168,9 +172,9 @@ test.describe("with motion", () => {
       await expect.poll(() => focused(page), { timeout: 1000 }).toBe("button: Chat settings");
       // The copy is inert and hidden from screen readers; its words can't be found by text, label or role.
       expect(await copyOf(page, "sheet")).toEqual(AS_A_COPY);
-      await expect(page.getByText("Other chats' agents can reach this chat")).toHaveCount(0);
-      await expect(page.getByLabel("Other chats' agents can reach this chat")).toHaveCount(0);
-      expect(await page.locator("body").ariaSnapshot()).not.toContain("Other chats");
+      await expect(byText).toHaveCount(0);
+      await expect(byLabel).toHaveCount(0);
+      expect(await page.locator("body").ariaSnapshot()).not.toContain("May do");
       // A tap under the leaving copy reaches the page: the message box, under where the sheet was.
       const box = page.getByRole("textbox", { name: "Message", exact: true });
       const b = (await box.boundingBox())!;

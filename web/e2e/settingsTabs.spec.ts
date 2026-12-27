@@ -32,7 +32,7 @@ test("Settings opens on its list of pages: a finger-sized row each, saying what'
   await expect(page.getByRole("searchbox", { name: "Search settings", exact: true })).toBeVisible();
   await noHorizontalOverflow(page);
   // The footer line that sat under every tab is gone: the version and folders are under Machines → Advanced.
-  await expect(region(page, "Settings")).not.toContainText("new chat folders go in");
+  await expect(region(page, "Settings")).not.toContainText(/folders go in/);
 });
 
 test("a page opens over the list with Back to it, and the address follows so a reload comes back", async ({ page }) => {

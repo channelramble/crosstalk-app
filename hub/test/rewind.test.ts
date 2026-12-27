@@ -56,13 +56,15 @@ class Agent implements AgentDriver {
 /**
  * Claude Code's conversation as the real driver keeps it: each input goes in with its own id, every message a turn
  * delivers (TurnInput.messageIds) rewinds to just before that turn's input, and a rewind cuts the conversation there.
- * `fail` turns take the message in and then fail; while `inApp` is set, it refuses before taking anything in.
+ * `fail` turns take the message in and then fail, `limited` ones run out of the plan's messages there; while `inApp` is
+ * set, it refuses before taking anything in.
  */
 class Session implements AgentDriver {
   readonly provider = "claude" as const;
   static inputs: { uuid: string; prompt: string }[] = [];
   static refs = new Map<string, string>();
   static fail = 0;
+  static limited = 0;
   static inApp = false;
   async runTurn(input: TurnInput, sink: TurnSink): Promise<TurnResult> {
     if (Session.inApp) return { ok: false, error: "This chat is open in the Claude app right now. Close it there, then tap Try again." };
@@ -75,6 +77,11 @@ class Session implements AgentDriver {
       Session.fail--;
       sink.text("Started on it…");
       return { ok: false, error: "API Error: overloaded" };
+    }
+    if (Session.limited > 0) {
+      Session.limited--;
+      sink.text("Started on it…");
+      return { ok: false, error: "You've hit your limit", limit: { kind: "usage", label: "5-hour", resetsAt: Date.now() + 3_600_000, source: "text" } };
     }
     sink.text(`Done: ${input.prompt.slice(-30)}`);
     return { ok: true };
@@ -316,6 +323,38 @@ test("after Try again, taking the message back makes the agent forget the failed
     await t.done();
   }
 });
+
+for (const [when, meanwhile] of [
+  ["while it waits for the limit", null],
+  ["once the wait was stopped", (t) => t.app.engine.stop(t.room.id)],
+  ["once it's not to wait", (t) => t.app.engine.dontWait(t.room.id)],
+  ["once a later message was answered", (t) => t.say("Keep the old table")],
+] as [string, ((t: ReturnType<typeof setup>) => unknown) | null][]) {
+  test(`a message whose reply a limit stopped also leaves the agent's conversation when it's unsent or edited, ${when}`, async () => {
+    for (const text of [null, "Migrate the test DB"]) {
+      const t = setup();
+      registerDriver("claude", () => new Session());
+      Object.assign(Session, { inputs: [], refs: new Map(), fail: 0, limited: 0, inApp: false });
+      try {
+        await t.say("Set up the project");
+        Session.limited = 1;
+        const ask = await t.say("Migrate the prod DB");
+        expect(t.messages().at(-1)).toStartWith("agent:stopped:Started on it");
+        await meanwhile?.(t);
+        await t.app.reviseMessage(ask.id, text, "Phone");
+        for (let i = 0; i < 100 && t.app.engine.isBusy(); i++) await Bun.sleep(10);
+        expect(Session.inputs.map((x) => x.prompt)).toEqual(["Set up the project", ...(text ? [text] : [])]);
+        expect(t.app.engine.limitWaiting(t.room.id)).toBeNull();
+        // The edit can be taken back in its turn.
+        const sent = t.app.store.listMessages(t.room.id).findLast((m) => m.authorKind === "human")!;
+        if (text) await t.app.reviseMessage(sent.id, null, "Phone");
+        expect(Session.inputs.map((x) => x.prompt)).toEqual(["Set up the project"]);
+      } finally {
+        await t.app.shutdown(); // a limit's notification may be on its way
+      }
+    }
+  });
+}
 
 test("rewinding to a reply over messages the agent never got takes back all of them, with their failed replies", async () => {
   const t = setup();

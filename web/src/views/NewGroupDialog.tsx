@@ -7,6 +7,7 @@ import { agentReady, hubStore, useMachines, useStore } from "../store";
 import { Dialog, ProviderAvatar, ServiceAvatar } from "../ui";
 import { groupAgentOptions, hopsOf, leftOutLine, roundsOf, suggestHandles, type GroupAgentOption } from "../groupChat";
 import { answeringChoice } from "../newChat";
+import { accountOut } from "../switchAgent";
 import { AgentOptions, cleanChoice, type AgentChoice } from "./AgentOptions";
 import { cleanHelpersOn } from "./HelpersOn";
 import { FolderPicker, NEW_FOLDER, OTHER_FOLDER } from "./FolderPicker";
@@ -42,12 +43,12 @@ export function NewGroupDialog({ onClose }: { onClose: () => void }) {
   const { options, left } = useMemo(() => groupAgentOptions({ accounts: accountList, providers: selected?.providers ?? {}, machine: machines.length > 1 ? selected?.name ?? null : null }), [accountList, selected?.providers, selected?.name, machines.length]);
   const nextKey = useRef(0);
   /**
-   * An agent as it starts: your defaults for it, on an account that can answer (a signed-out main sign-in gives way to
-   * another of its accounts, as New chat does), or on the account its row named, whose own models it then starts on.
+   * An agent as it starts: your defaults for it, on an account that can answer (one that's signed out or out of messages
+   * gives way to another, as in New chat), or on the account its row named, whose own models it then starts on.
    */
   const chosen = (provider: ChatProvider, d: RoomDefaults, option?: GroupAgentOption): AgentChoice => {
     const base = fromDefaults(d.agent[provider]);
-    if (!option) return answeringChoice(base, provider, accountList, selected?.providers[provider]?.signedIn);
+    if (!option) return answeringChoice(base, provider, accountList, selected?.providers[provider]?.signedIn, (a) => accountOut(provider, a.id, selected!) !== undefined);
     return option.account === base.account ? base : { ...base, account: option.account, model: option.model ?? "", effort: "", helperModel: "" };
   };
   const pick = (provider: ChatProvider, defaults: RoomDefaults | null, option?: GroupAgentOption): Pick => ({ key: nextKey.current++, provider, choice: defaults ? chosen(provider, defaults, option) : null, name: "" });

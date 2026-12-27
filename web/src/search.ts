@@ -124,6 +124,10 @@ export async function searchMachine(conn: Connection, term: string): Promise<{ h
 /** Search replies are only for the words and pairing that asked, even if that machine has since gone offline. */
 export type SearchSlot = Pick<MachineHits, "answer" | "problem" | "busy"> & { term: string; conn: Connection };
 
-export function currentSearch(slot: SearchSlot | undefined, term: string | null, conn: Connection) {
-  return slot?.term === term && slot.conn === conn ? slot : undefined;
+/** What a machine's last search says about `term`. While that machine is asked about new words (`asking`), its hits for the words before stay if they show the new ones too. */
+export function currentSearch(slot: SearchSlot | undefined, term: string | null, conn: Connection, asking = false) {
+  if (!slot || !term || slot.conn !== conn) return undefined;
+  if (slot.term === term) return slot;
+  if (!asking || !slot.answer) return undefined;
+  return { answer: { ...slot.answer, hits: slot.answer.hits.filter((h) => markSnippet(h.snippet, term).some((p) => p.hit)) }, busy: true, problem: null };
 }

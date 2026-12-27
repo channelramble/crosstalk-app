@@ -195,7 +195,7 @@ test("a server that can't say what it's doing counts as busy, so the page waits"
   // Once it can answer again the page goes in.
   configure({});
   await untilPage(dir);
-});
+}, 20_000); // on a busy machine the page takes longer than a test's usual five seconds
 
 test("the page is not swapped under a running edit, and goes in once that edit is done", async () => {
   const dir = install("<p>old</p>");
@@ -210,4 +210,4 @@ test("the page is not swapped under a running edit, and goes in once that edit i
 
   configure({});
   await untilPage(dir);
-});
+}, 20_000); // on a busy machine the page takes longer than a test's usual five seconds

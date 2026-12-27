@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { settingsPath, MULTI_ACCOUNT_PROVIDERS, type Provider } from "@crosstalk/shared";
 import { accountDescription } from "../accounts";
+import { accountState } from "../accountsList";
 import { useStore } from "../store";
 
 export function AccountPicker({ provider, value, onChange, label = "Account" }: { provider: Provider; value: string; onChange: (id: string) => void; label?: string }) {
@@ -22,7 +23,7 @@ export function AccountPicker({ provider, value, onChange, label = "Account" }: 
       <span style={{ display: "block", fontWeight: 600, marginBottom: 6 }}>{label}</span>
       <select className="select" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
         {!list.some((a) => a.id === "default") && <option value="default">Default account</option>}
-        {list.map((a) => <option key={a.id} value={a.id}>{accountDescription(a.label, a.account)}{a.signedIn === false ? " · Not signed in" : ""}</option>)}
+        {list.map((a) => <option key={a.id} value={a.id}>{accountDescription(a.label, a.account)}{a.signedIn === false ? ` · ${accountState(a, null, null).text}` : ""}</option>)}
         {value !== "default" && !list.some((a) => a.id === value) && <option value={value}>{loading ? "Loading selected account…" : "Selected account unavailable"}</option>}
       </select>
     </label>

@@ -2,7 +2,7 @@
 // terminal's, which share one transcript store) and Codex threads (shared by the Codex app, CLI and IDE extension).
 // Chats in this app can continue them, and can bring in what was said there.
 
-import { constants, copyFileSync, existsSync, mkdirSync, openSync, readSync, closeSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { constants, copyFileSync, existsSync, mkdirSync, openSync, readSync, closeSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { LocalSession } from "@crosstalk/shared";
@@ -21,8 +21,13 @@ export function isGroupRoomSession(firstPrompt: string | null | undefined): bool
 
 // ===================================================================== Claude Code
 
+/** Claude Code's own folder on this machine: the main sign-in's (extra accounts have theirs elsewhere). Tests have a made-up one. */
+export function claudeHome(): string {
+  return process.env.CLAUDE_CONFIG_DIR || process.env.CROSSTALK_CLAUDE_HOME || join(homedir(), ".claude");
+}
+
 /** Where Claude Code keeps its transcripts (the main sign-in; extra accounts keep their own elsewhere). */
-export function claudeProjectsDir(configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")): string {
+export function claudeProjectsDir(configDir = claudeHome()): string {
   return join(configDir, "projects");
 }
 
@@ -36,6 +41,40 @@ export function claudeProjectDirName(cwd: string): string {
   let h = 0;
   for (let i = 0; i < cwd.length; i++) h = ((h << 5) - h + cwd.charCodeAt(i)) | 0;
   return `${name.slice(0, 200)}-${Math.abs(h).toString(36)}`;
+}
+
+/**
+ * The folder Claude Code counts as a folder's project: the top of its repository, the main one for a worktree (a bare
+ * repository's own folder), and the folder itself outside a repository.
+ */
+export function claudeProjectRoot(cwd: string): string {
+  let at = resolve(cwd);
+  try {
+    at = realpathSync(at);
+  } catch {
+    // not made yet: by its path
+  }
+  for (let dir = at; ; dir = dirname(dir)) {
+    const git = join(dir, ".git");
+    const st = statSync(git, { throwIfNoEntry: false });
+    if (st?.isDirectory()) return dir;
+    if (st?.isFile()) {
+      try {
+        const own = resolve(dir, /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(git, "utf8"))![1]);
+        // A worktree says where the repository it belongs to is; a submodule is a repository of its own.
+        const common = realpathSync(resolve(own, readFileSync(join(own, "commondir"), "utf8").trim()));
+        return basename(common) === ".git" ? dirname(common) : common;
+      } catch {
+        return dir;
+      }
+    }
+    if (dirname(dir) === dir) return at;
+  }
+}
+
+/** Where Claude Code keeps what it noted for itself about a folder's project (its auto memory: MEMORY.md and the notes beside it). */
+export function claudeNotesDir(cwd: string, projectsDir = claudeProjectsDir()): string {
+  return join(projectsDir, claudeProjectDirName(claudeProjectRoot(cwd)), "memory");
 }
 
 /** The Claude desktop app's own list of its Code sessions (title, folder, archived), by Claude Code session id. */
@@ -252,28 +291,100 @@ export interface TranscriptCopy {
 /**
  * Copies a session's transcript into another folder's project directory, so Claude Code started in that folder finds
  * it (and forks it) on --resume: one copy per name the folder goes by (its path and, if that differs, the real path
- * Claude Code reports). Returns the copies it made, to delete once the fork exists; none when the transcript is
- * already in that folder's directory. A file already there is left as it is, and never counted as a copy.
+ * Claude Code reports). `projectsDir` is another sign-in's when the copy goes to that one. Returns the copies it made, to
+ * delete once the fork exists; none when the transcript is already in that folder's directory. One that was there
+ * already is brought up to date and never counted as a copy; null when someone went on by themselves in that one.
  */
-export function copyClaudeTranscript(path: string, cwd: string, projectsDir = claudeProjectsDir()): TranscriptCopy[] {
+export function copyClaudeTranscript(path: string, cwd: string, projectsDir = claudeProjectsDir()): TranscriptCopy[] | null {
   const names = new Set([claudeProjectDirName(resolve(cwd))]);
   try {
     names.add(claudeProjectDirName(realpathSync(cwd)));
   } catch {
     // not made yet: its path is its name
   }
-  if (names.has(basename(dirname(path)))) return [];
+  if (names.has(basename(dirname(path))) && resolve(dirname(dirname(path))) === resolve(projectsDir)) return [];
+  const files = [...names].map((name) => join(projectsDir, name, basename(path)));
+  const older = files.filter((to) => !existsSync(to) || within(to, path));
+  if (files.some((to) => !older.includes(to) && !within(path, to))) return null;
   const out: TranscriptCopy[] = [];
-  for (const name of names) {
-    const dir = join(projectsDir, name);
-    const to = join(dir, basename(path));
-    if (existsSync(to)) continue;
-    mkdirSync(dir, { recursive: true });
-    copyFileSync(path, to, constants.COPYFILE_EXCL);
+  for (const to of older) {
+    const was = existsSync(to);
+    mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
+    replaceFile(path, to);
+    if (was) continue;
     const st = statSync(to);
     out.push({ path: to, size: st.size, mtimeMs: st.mtimeMs });
   }
   return out;
+}
+
+/**
+ * Copies a conversation from one sign-in's projects folder to another's, whole: its transcript, its helpers' and the
+ * outputs saved beside it. Claude Code started on the other sign-in then goes on in it (--resume). One that's there
+ * already (it went the other way before) is replaced when this one has everything in it, and kept when it has everything
+ * in this one ("there"). Null when there's nothing to go on in: it's gone, or each went on by itself since.
+ */
+export function bringClaudeConversation(sessionId: string, fromProjects: string, toProjects: string): "copied" | "there" | null {
+  const from = claudeTranscriptPath(sessionId, fromProjects);
+  if (!from) return null;
+  const dir = join(toProjects, basename(dirname(from)));
+  const to = join(dir, basename(from));
+  const there = existsSync(to);
+  if (there && !within(to, from)) return within(from, to) ? "there" : null;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  copyFolder(from.slice(0, -".jsonl".length), to.slice(0, -".jsonl".length));
+  replaceFile(from, to);
+  return "copied";
+}
+
+/** A copy under another name first, so what's there is always whole. On APFS (and Btrfs, XFS) it takes no room of its own. */
+function replaceFile(from: string, to: string) {
+  const temp = `${to}.${process.pid}.tmp`;
+  try {
+    copyFileSync(from, temp, constants.COPYFILE_FICLONE);
+    renameSync(temp, to);
+  } catch (e) {
+    rmSync(temp, { force: true });
+    throw e;
+  }
+}
+
+function copyFolder(from: string, to: string) {
+  if (!existsSync(from)) return;
+  mkdirSync(to, { recursive: true, mode: 0o700 });
+  for (const e of readdirSync(from, { withFileTypes: true })) {
+    const [a, b] = [join(from, e.name), join(to, e.name)];
+    if (e.isDirectory()) copyFolder(a, b);
+    else if (e.isFile()) {
+      const [sa, sb] = [statSync(a), statSync(b, { throwIfNoEntry: false })];
+      if (!sb || sb.size !== sa.size || sb.mtimeMs < sa.mtimeMs) replaceFile(a, b);
+    }
+  }
+}
+
+/**
+ * Whether everything said in transcript `a` is in `b` too. Claude Code only adds to a transcript, so they're the same up to
+ * where one went on; it also adds lines nobody said (without an id) as it starts and exits, which don't count.
+ */
+function within(a: string, b: string): boolean {
+  const [x, y] = [readFileSync(a), readFileSync(b)];
+  const most = Math.min(x.length, y.length);
+  const block = 64 * 1024;
+  let same = 0;
+  while (same < most && x.compare(y, same, Math.min(same + block, most), same, Math.min(same + block, most)) === 0) same = Math.min(same + block, most);
+  if (same === x.length) return true;
+  // From the start of the line where they first differ (at the latest).
+  const start = same ? x.lastIndexOf(10, same - 1) + 1 : 0;
+  const said = (text: string) => text.split("\n").flatMap((line) => {
+    try {
+      const e = JSON.parse(line);
+      return (e.type === "user" || e.type === "assistant") && typeof e.uuid === "string" ? [e.uuid as string] : [];
+    } catch {
+      return []; // blank, or cut off
+    }
+  });
+  const others = new Set(said(y.toString("utf8", start)));
+  return said(x.toString("utf8", start)).every((id) => others.has(id));
 }
 
 /** Whether a transcript copy is still exactly as it was made (nobody went on with the conversation in it). */
@@ -429,10 +540,19 @@ export function readClaudeTranscript(path: string, offset = 0, skip: [number, nu
 
 // ===================================================================== Codex
 
-/** Codex threads as `thread/list` returns them → local sessions. Subagent and throwaway threads are left out. */
+/** Codex's own folder on this machine: the main sign-in's (extra accounts have theirs elsewhere). Tests have a made-up one. */
+export function codexHome(): string {
+  return process.env.CODEX_HOME || process.env.CROSSTALK_CODEX_HOME || join(homedir(), ".codex");
+}
+
+/**
+ * Codex threads as `thread/list` returns them, newest first → local sessions. Subagent and throwaway threads are left out.
+ * One that went back to an earlier message is listed once for each time (Codex 0.169 keeps a file for each): the first counts.
+ */
 export function codexThreadsToSessions(threads: Json[], opts: { exclude?: Set<string>; linked?: Map<string, string> } = {}): LocalSession[] {
+  const seen = new Set<string>();
   return (Array.isArray(threads) ? threads : [])
-    .filter((t) => t?.id && !t.parentThreadId && !t.ephemeral && !opts.exclude?.has(t.id) && !isGroupRoomSession(t.preview))
+    .filter((t) => t?.id && !t.parentThreadId && !t.ephemeral && !opts.exclude?.has(t.id) && !isGroupRoomSession(t.preview) && !seen.has(t.id) && seen.add(t.id))
     .map((t) => ({
       provider: "codex" as const,
       id: String(t.id),

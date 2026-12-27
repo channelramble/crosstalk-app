@@ -1,10 +1,10 @@
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { ArrowLeftRight, Clock, Copy, FastForward, History, MonitorSmartphone, Pencil, RotateCcw, Sparkles, SlidersHorizontal, Square, Undo2, X } from "lucide-react";
-import { EFFORT_LABELS, OTHER_MODELS_WORK, PROVIDER_INFO, helperAtWork, isNoReadNowAgent, isNoRewindAgent, isServiceKeyRefusal, turnOrder, type Approval, type ChatProvider, type Member, type Message, type Room, type SignInNeed, type Turn } from "@crosstalk/shared";
+import { DEFAULT_ACCOUNT, EFFORT_LABELS, OTHER_MODELS_WORK, PROVIDER_INFO, helperAtWork, isNoReadNowAgent, isNoRewindAgent, isServiceKeyRefusal, turnOrder, type Approval, type ChatProvider, type Member, type Message, type Room, type SignInNeed, type Turn } from "@crosstalk/shared";
 import { olderThan } from "../version";
 import { ApiError, api } from "../api";
-import { accountKey, isClaudePlan, memberAccount } from "../accounts";
+import { memberAccount, plansOf } from "../accounts";
 import { chatIdentity, identityWhere } from "../chatIdentity";
 import { machineName, pendingApprovals, selectRoomMembers, useMachines, usesApiKey, useStore } from "../store";
 import { machineTag } from "../chatList";
@@ -17,7 +17,7 @@ import { Composer } from "./Composer";
 import { CardArrival, CopyReply, MessageRow, TurnError, shownText } from "./RoomView";
 import { RaiseLimit } from "./ChatCost";
 import { OpenAiServices } from "./ServiceKey";
-import { answerText } from "../answers";
+import { answerText, cardsBelow } from "../answers";
 import { JumpToLatest, useLatest } from "./JumpToLatest";
 import { placeOf, restorePlace, sizeKey, type Place } from "../scrollPlace";
 import { SidebarButton } from "./ChatSidebar";
@@ -415,9 +415,11 @@ export function ChatScreen({ room }: { room: Room }) {
   const { catalog: headCatalog } = useCatalog(member && !group && member.provider !== "mock" ? member.provider : null, member ? memberAccount(member) : null);
   const modelName = member && (member.resolvedModel ?? member.model) ? modelWord(member, headCatalog?.models ?? []) : null;
   // Which agent it is, the avatar and the message box say: the line has room for the model and the folder. A group
-  // chat's line names its agents.
-  const login = !group && member?.provider === "claude" ? accounts[accountKey("claude", memberAccount(member))] : undefined;
-  const planLabel = login && isClaudePlan(login) && Object.values(accounts).some((a) => a.id !== login.id && isClaudePlan(a)) ? login.label : null;
+  // chat's line names its agents. An account you added is always named, the main one while another is signed in too: until
+  // then there's nothing to tell apart.
+  const plans = !group && member ? plansOf(accounts, member.provider) : [];
+  const plan = plans.find((a) => a.id === memberAccount(member!));
+  const planLabel = plan && (plan.id !== DEFAULT_ACCOUNT || plans.some((a) => a !== plan && a.signedIn !== false)) ? plan.label : null;
   const sub = group
     ? [groupNames(members) || "No agents yet", folderName(room.cwd)].join(" · ")
     : // A chat on a service names the service first: its model alone wouldn't say what it runs on.
@@ -524,7 +526,7 @@ export function ChatScreen({ room }: { room: Room }) {
                   room={room}
                   messages={messages}
                   index={i}
-                  turn={m.turnId ? data?.turns[m.turnId] : undefined}
+                  turn={m.turnId && m.authorKind === "agent" ? data?.turns[m.turnId] : undefined}
                   agentName={agentName}
                   author={group ? nameOf(m.memberId) : undefined}
                   busy={busy}
@@ -584,13 +586,11 @@ export function ChatScreen({ room }: { room: Room }) {
               );
             })}
             {openInApp && <OpenInApp room={room} retry={replyOffersRetry} onDuplicate={() => setDuplicating(true)} onDismiss={() => dismiss(`app:${lastReply?.turnId ?? lastReply?.id ?? ""}`)} />}
-            {approvals
-              .filter((a) => !a.turnId || !messages.some((m) => m.turnId === a.turnId))
-              .map((a) => (
-                <CardArrival key={a.id}>
-                  <ApprovalCard approval={a} member={memberById[a.memberId]} />
-                </CardArrival>
-              ))}
+            {cardsBelow(approvals, messages).map((a) => (
+              <CardArrival key={a.id}>
+                <ApprovalCard approval={a} member={memberById[a.memberId]} />
+              </CardArrival>
+            ))}
           </div>
           </EntranceScope>
           </LeaveLatestContext.Provider>
@@ -693,8 +693,8 @@ function RelayMessage({ message: m, handles, arrive = false }: { message: Messag
         <div className="bubble">
           <Markdown text={m.text} handles={handles} />
         </div>
-        <div className="row wrap" style={{ gap: 4 }}>
-          <button className="link-action relay-unsend" onClick={unsend}>
+        <div className="row relay-actions">
+          <button className="link-action" onClick={unsend}>
             <Undo2 size={12} /> Unsend
           </button>
           <HideButton message={m} />
@@ -940,6 +940,7 @@ export const YourMessage = memo(function YourMessage({ message: m, prev, handles
     : unread
       ? `${agentName} hasn't read it yet, so it's just changed and sent again.`
       : `If ${agentName} already read it, it goes back to just before this message and forgets it and everything after; replies after it leave the chat. Files it changed stay changed.`;
+  const editNote = m.hiddenAt && !tooLate ? `${rewindNote} The new version stays hidden from other models, and so does its answer.` : rewindNote;
   const act = async (fn: () => Promise<unknown>) => {
     setSaving(true);
     try {
@@ -957,8 +958,8 @@ export const YourMessage = memo(function YourMessage({ message: m, prev, handles
       <div className="msg human">
         <div className="body editing">
           <textarea className="input edit-box" value={draft} onChange={(e) => setDraft(e.target.value)} rows={Math.min(10, Math.max(2, draft.split("\n").length))} autoFocus aria-label="Edit message" />
-          <p className="help edit-note">{rewindNote}</p>
-          {confirmEdit && <RewindDialog title="Edit and rewind?" detail={rewindNote} agentName={agentName} group={group} busy={busy} roomId={room.id} onConfirm={() => act(() => api("PATCH", `/api/messages/${m.id}`, { text: draft }))} onClose={() => setConfirmEdit(false)} />}
+          <p className="help edit-note">{editNote}</p>
+          {confirmEdit && <RewindDialog title="Edit and rewind?" detail={editNote} agentName={agentName} group={group} busy={busy} roomId={room.id} onConfirm={() => act(() => api("PATCH", `/api/messages/${m.id}`, { text: draft }))} onClose={() => setConfirmEdit(false)} />}
           {/* Not read yet (asked once): if the agent reads it meanwhile, the hub refuses, and it's asked about again. */}
           <div className="row" style={{ gap: 8, justifyContent: "flex-end" }}>
             <button className="btn small" disabled={saving} onClick={() => (setEditing(false), setDraft(m.text))}>
@@ -1233,7 +1234,7 @@ export function AgentReply({ room, messages, index, turn, agentName, author, bus
   const whose = turn?.memberId ?? m.memberId;
   const switchFix = useContext(SwitchOpener) !== null && failed && newest && !retried && mine && !!whose;
   // Kept from the chat's other models: once it's written.
-  const canHide = useStore((s) => !!s.hub?.hides) && !!room.chat && m.status !== "streaming";
+  const canHide = useStore((s) => !!s.hub?.hides) && !!room.chat && m.authorKind === "agent" && m.status !== "streaming";
   // Once it's written (while it streams, the text is still changing). A failed reply has Copy in its header, beside the
   // time (MessageRow), and its row is for getting the request answered: Copy isn't said twice.
   const canCopy = !!m.text.trim() && m.status !== "streaming" && !(failed && !retried);

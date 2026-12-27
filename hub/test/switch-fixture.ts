@@ -32,7 +32,8 @@ export function setup() {
   const deps = (engine as unknown as { deps: EngineDeps }).deps;
   const calls: { ctx: DriverContext; input: TurnInput; sink: TurnSink }[] = [];
   const replies: Reply[] = [];
-  const knobs = { interrupt: async () => {}, dispose: async () => {} };
+  /** `rewind`: the agents started from then on can go back to before a message; without it they start again. */
+  const knobs: { interrupt: () => Promise<void>; dispose: () => Promise<void>; rewind?: (messageId: string) => Promise<string[]> } = { interrupt: async () => {}, dispose: async () => {} };
   deps.createDriver = (ctx) => ({
     provider: ctx.member.provider,
     runTurn: async (input, sink) => {
@@ -42,6 +43,7 @@ export function setup() {
     },
     interrupt: () => knobs.interrupt(),
     dispose: () => knobs.dispose(),
+    rewind: knobs.rewind,
   });
   deps.afterTurn = undefined;
   deps.turnStarting = undefined;
@@ -61,7 +63,7 @@ export function setup() {
   return {
     app, engine, store, room, id, calls, replies, knobs, say, ask,
     plan: (provider = "claude", model: string | null = null) => switches.plan(id, { provider, model }),
-    change: (provider = "claude", opts: { model?: string; carryOn?: boolean; stop?: boolean } = {}) => switches.switch(id, { provider, ...opts }),
+    change: (provider = "claude", opts: { account?: string; model?: string; carryOn?: boolean; stop?: boolean } = {}) => switches.switch(id, { provider, ...opts }),
     session: () => store.getMemberSession(id),
     hide: (messageId: string) => hideMessage(app, messageId, { hidden: true }),
   };

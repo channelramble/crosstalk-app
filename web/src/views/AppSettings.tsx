@@ -130,8 +130,10 @@ export function AppSettings() {
       return;
     }
     shown.current = page;
+    // Another address has come in since this page was drawn: that one is where to be now, not this page.
+    if (useStore.getState().view !== view) return;
     // The address follows the page (a reload opens it again), under Settings' own name whichever older address drew it.
-    if (useStore.getState().view !== "settings") {
+    if (view !== "settings") {
       viewed.current = "settings";
       useStore.setState({ view: "settings" });
     }
@@ -140,7 +142,7 @@ export function AppSettings() {
     // A page starts at its top, the list where it was left; and a reader lands in it rather than back at the top bar.
     if (scroller.current) scroller.current.scrollTop = page ? 0 : listScroll.current;
     scroller.current?.focus({ preventScroll: true });
-  }, [page]);
+  }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
   // After the page's own sections are drawn, so the one asked for is there to land on.
   useEffect(() => {
     if (!place || !scroller.current) return;

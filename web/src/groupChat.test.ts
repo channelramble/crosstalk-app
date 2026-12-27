@@ -74,6 +74,8 @@ test("who has read a message, and who still has to answer your newest one", () =
   // For the lead only, who read it: nothing to answer now.
   expect(notAnswered(lead(null), read, { seq: 11, text: "go", mentions: [] }, false)).toEqual([]);
   expect(notAnswered(lead(null), read, { seq: 11, text: "@codex go", mentions: [read[1].id] }, false).map((m) => m.handle)).toEqual(["codex"]);
+  // Hidden from other models: for whom it was said to then, whoever leads now.
+  expect(notAnswered(lead(null), read, { seq: 11, text: "go", mentions: [], hiddenFor: [read[1].id] }, false).map((m) => m.handle)).toEqual(["codex"]);
   // While anything works, or on a hub that doesn't say what they read, nothing is offered.
   expect(notAnswered(lead(null, "roundrobin"), read, { seq: 11, text: "go", mentions: [] }, true)).toEqual([]);
   expect(notAnswered(lead(null), [{ ...read[0], readSeq: undefined }], { seq: 11, text: "go", mentions: [] }, false)).toEqual([]);

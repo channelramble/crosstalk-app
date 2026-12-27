@@ -13,6 +13,8 @@ export interface SignInTarget {
   machine: string;
   /** A reply of the chat it was opened from failed on it: once signed in, the next step is that chat's Try again. */
   stopped?: boolean;
+  /** The account was added a moment ago, for this sign-in: cancelled or not finished, it goes again. */
+  added?: boolean;
   /** The button that opened it: the keyboard goes back there when the sheet closes, while it's still on screen. */
   opener?: HTMLElement | null;
   /**

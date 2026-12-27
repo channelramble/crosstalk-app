@@ -19,6 +19,7 @@ import { NewGroupDialog } from "./views/NewGroupDialog";
 import { SignInHost } from "./views/SignInHost";
 import { useSidebar } from "./sidebar";
 import { useShortcuts } from "./shortcuts";
+import { resumeSends } from "./send";
 import { showInSettings } from "./navigation";
 import { thisDevice, timeShort, useBookPosture, useIsMobile } from "./ui";
 import { EntranceScope, FlipGroup, leave } from "./motion";
@@ -36,6 +37,7 @@ export function App() {
         if (e?.status !== 401) useStore.getState().toast("error", e?.message ?? String(e));
       })
       .finally(() => setBooting(false));
+    resumeSends();
   }, []);
 
   if (booting && !conn) return null;
@@ -555,8 +557,15 @@ function ToastItem({ toast: t }: { toast: Toast }) {
         <button
           className="btn small primary toast-action"
           onClick={() => {
+            const screen = () => {
+              const { view, roomId, agent } = useStore.getState();
+              return `${view}|${roomId}|${agent}`;
+            };
+            const was = screen();
             dismiss(t.id);
             t.action!.run();
+            // It opened another screen: the chats drawer isn't left over it.
+            if (screen() !== was) useSidebar.getState().setDrawer(false);
           }}
         >
           {t.action.label}

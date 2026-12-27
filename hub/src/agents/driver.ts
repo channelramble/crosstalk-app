@@ -26,11 +26,10 @@ export interface TurnInput {
   /** The human's messages this turn delivers (a chat's), so they can be rewound to later. */
   messageIds?: string[];
   /**
-   * Set in a chat that was switched between agents: when the conversation to resume turns out to be gone and a new one
-   * starts, what that one is told first instead of `systemNote` — the whole chat so far (null: nothing). Asked for only
-   * then, once.
+   * Set in a chat: when the conversation to resume turns out to be gone and a new one starts, what that one is told first
+   * instead of `systemNote` — the whole chat so far (null: nothing). Asked for only then, once.
    */
-  forNew?: () => string | null;
+  forNew?: () => Promise<string | null>;
 }
 
 export interface ActivityInput {
@@ -67,9 +66,10 @@ export interface TurnSink {
   updateActivity(id: string, patch: Partial<ActivityInput> & { appendDetail?: string }): void;
   /**
    * Ask the human. Resolves when someone decides (or the turn is stopped -> "deny"). `signal`: the agent settled the
-   * request some other way (answered in another app, say): the card closes ("deny").
+   * request some other way (answered in another app, say): the card closes ("deny"). `helper`: a helper of the agent's asks.
+   * It can work on after the reply, a stopped one too, so its card stays when that ends.
    */
-  approval(req: ApprovalRequest, opts?: { signal?: AbortSignal }): Promise<ApprovalDecision>;
+  approval(req: ApprovalRequest, opts?: { signal?: AbortSignal; helper?: boolean }): Promise<ApprovalDecision>;
   /**
    * The agent has just read a message the human sent mid-reply (it went into the reply: steer): what it writes from here goes in a new
    * reply below that message, so it never looks like it answered before being asked.
@@ -105,6 +105,9 @@ export interface TurnSink {
   readonly signal: AbortSignal;
 }
 
+/** The conversation to go back in isn't on this machine any more (AgentDriver.rewind). */
+export class ConversationGone extends Error {}
+
 export interface TurnResult {
   ok: boolean;
   error?: string;
@@ -123,6 +126,18 @@ export interface TurnResult {
    * engine from an error sentence.
    */
   auth?: AuthHit | null;
+  /**
+   * The conversation this turn was to go on in isn't on this machine any more, and nothing was asked of the model: the
+   * engine starts a new one in the same reply, told the chat so far. (Codex and the agents on services start one
+   * themselves: TurnInput.forNew.) "original": this chat is a copy that hadn't started its own yet, and the original's
+   * doesn't have what the copy ends with any more (it went back to an earlier message since).
+   */
+  gone?: true | "original";
+  /**
+   * The AI service refused the conversation for what it holds (OpenAI, what's encrypted for another account), so nothing was
+   * done in this turn, by the agent's own id of it: the engine goes on in a copy without that, in the same reply.
+   */
+  refused?: string;
 }
 
 export interface DriverContext {
@@ -236,6 +251,12 @@ export interface AgentDriver {
   readonly provider: Provider;
   /** Run one turn. Must resolve (not throw) when sink.signal aborts. */
   runTurn(input: TurnInput, sink: TurnSink): Promise<TurnResult>;
+  /**
+   * What the agent may do from its next turn on, said before each: for one whose turns say so themselves (Codex). Looser
+   * permissions then need no new process, and count from the next reply, also while helpers keep this one. (Tighter ones
+   * still do: what those helpers were allowed stays theirs.)
+   */
+  setPermissions?(mode: PermissionMode): void;
   /** Stop the in-flight turn as gracefully as the agent allows. */
   interrupt(): Promise<void>;
   /**
@@ -290,9 +311,11 @@ export interface AgentDriver {
    * process's first turn: Codex's helpers' final answers, queued in its app-server's memory for the chat's next turn (a
    * helper that finished after the reply did; Codex starts no turn for it and never writes it to the thread). The engine
    * takes it (`take`) as it replaces or ends the process and puts it in the next turn (Engine.carryNotes); without
-   * `take` it's only looked at (busy.json). Null when there's nothing.
+   * `take` it's only looked at (busy.json). One answer at a time, the oldest first. Null when there's nothing (more).
    */
   carryNote?(take?: boolean): string | null;
+  /** When the work was given out whose answer `carryNote` says next: which of the agent's replies it belongs to. */
+  carriedSince?(): number[];
   /**
    * How many prompts the agent scheduled for later inside this process (Claude Code's CronCreate and ScheduleWakeup),
    * which end with it: what a restart would lose, so the chat can say so.

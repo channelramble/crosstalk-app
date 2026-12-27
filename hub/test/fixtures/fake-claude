@@ -1,12 +1,13 @@
 #!/usr/bin/env bun
 // Stand-in for `claude -p --input-format stream-json --output-format stream-json` used by driver tests.
 // Emits the same event shapes Claude Code's headless mode documents.
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync, writeSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 // ---- Sign-in, scripted (never Claude Code's real one). FAKE_CLAUDE_AUTH_FILE holds the shared sign-in's state, the way
 // the keychain item holds Claude Code's: "in" (signed in, the default), or "out" (cleared, as Claude Code clears it when
-// the server refuses a refresh token). `auth status` reads it; `auth login` writes "in" when it's given the right code.
+// the server refuses a refresh token). `auth status` reads it; `auth login` writes "in" when it's given the right code, and
+// `auth logout` writes "out".
 const authFile = process.env.FAKE_CLAUDE_AUTH_FILE;
 const authState = () => (authFile && existsSync(authFile) ? readFileSync(authFile, "utf8").trim() : "in");
 if (process.argv[2] === "--version") {
@@ -27,6 +28,11 @@ if (process.argv[2] === "auth" && process.argv[3] === "status") {
     : { loggedIn: false, authMethod: "none", apiProvider: "firstParty" };
   process.stdout.write(JSON.stringify(status, null, 2) + "\n");
   process.exit(loggedIn ? 0 : 1);
+}
+if (process.argv[2] === "auth" && process.argv[3] === "logout") {
+  if (authFile) writeFileSync(authFile, "out");
+  process.stdout.write("Successfully logged out from your Anthropic account.\n");
+  process.exit(0);
 }
 if (process.argv[2] === "auth" && process.argv[3] === "login") {
   // As `claude auth login` (2.1.289-2.1.316) does it: the link (an OSC 8 link on a terminal), then it waits for the
@@ -93,14 +99,27 @@ const resumed = resumeIdx > 0 ? process.argv[resumeIdx + 1] : null;
 // --fork-session continues in a new session; --resume-session-at ends the copy at that entry.
 const forking = process.argv.includes("--fork-session");
 const atIdx = process.argv.indexOf("--resume-session-at");
-const sessionId = forking ? process.env.FAKE_CLAUDE_FORK_ID || "99999999-8888-7777-6666-555555555555" : resumed ?? "11111111-2222-3333-4444-555555555555";
+// FAKE_CLAUDE_KEEPS=1: it keeps its conversations as Claude Code does, one file each under projects/ in its sign-in's folder
+// (CLAUDE_CONFIG_DIR): a new one gets an id of its own, --resume finds only one that's there, every message and answer is
+// added as it's taken up and given, and a rewind (which it answers) goes back in it.
+const keeps = process.env.FAKE_CLAUDE_KEEPS === "1";
+const sessionId = forking ? process.env.FAKE_CLAUDE_FORK_ID || "99999999-8888-7777-6666-555555555555" : resumed ?? (keeps ? crypto.randomUUID() : "11111111-2222-3333-4444-555555555555");
 // FAKE_CLAUDE_PROJECTS: like Claude Code, find a resumed session in this folder's project directory (and write a fork there).
-const projects = process.env.FAKE_CLAUDE_PROJECTS;
+const projects = process.env.FAKE_CLAUDE_PROJECTS ?? (keeps ? join(process.env.CLAUDE_CONFIG_DIR ?? "", "projects") : undefined);
+// FAKE_CLAUDE_LACKS="--allow-account-switch": an older Claude Code, without that option.
+const lacks = process.env.FAKE_CLAUDE_LACKS;
+if (lacks && process.argv.includes(lacks)) {
+  process.stderr.write(`error: unknown option '${lacks}'\n`);
+  process.exit(1);
+}
 if (projects && resumed) {
   const dir = join(projects, process.cwd().replace(/[^a-zA-Z0-9]/g, "-"));
   const from = join(dir, `${resumed}.jsonl`);
   if (!existsSync(from)) {
-    process.stderr.write(`No conversation found with session ID: ${resumed}\n`);
+    // As the real one says it: a result of its own first, then this.
+    const msg = `No conversation found with session ID: ${resumed}`;
+    writeSync(1, `${JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, session_id: sessionId, errors: [msg], num_turns: 0, usage: {} })}\n`);
+    process.stderr.write(`${msg}\n`);
     process.exit(1);
   }
   if (forking) {
@@ -132,7 +151,18 @@ const totals = (process.env.FAKE_CLAUDE_TOTALS ?? "").split(",").filter(Boolean)
 // nothing answered closes it with Claude Code's own "No response requested." when its next input comes: that line is
 // never answered then.
 const transcript = process.env.FAKE_CLAUDE_TRANSCRIPT;
+const kept = keeps && projects ? join(projects, process.cwd().replace(/[^a-zA-Z0-9]/g, "-"), `${sessionId}.jsonl`) : null;
+let newest: string | null = kept && existsSync(kept) ? (readFileSync(kept, "utf8").trim().split("\n").map((l) => JSON.parse(l)).findLast((e) => e.uuid)?.uuid ?? null) : null;
+/** The id the hub gave the message that's taken up now. */
+let given: string | null = null;
 const record = (role: "user" | "assistant", text: string, by: string | null) => {
+  if (kept) {
+    mkdirSync(dirname(kept), { recursive: true });
+    const uuid = (role === "user" && given) || crypto.randomUUID();
+    const content = [{ type: "text", text }];
+    appendFileSync(kept, `${JSON.stringify({ type: role, uuid, parentUuid: newest, isSidechain: false, sessionId, cwd: process.cwd(), timestamp: new Date().toISOString(), message: role === "user" ? { role, content } : { role, model: by, content } })}\n`);
+    newest = uuid;
+  }
   if (transcript) appendFileSync(transcript, JSON.stringify({ role, text, model: role === "assistant" ? by : null, start: startNo }) + "\n");
 };
 let unansweredChecked = !resumed;
@@ -270,7 +300,7 @@ async function turn(text: string, takenUp = false) {
   // sign-in couldn't be saved (not a sign-in problem). Each costs nothing: no request leaves. And answers of the API
   // itself, which 2.1.316 words alike for a 401 and a 403: FIRST_PARTY_401 (Anthropic refused the sign-in: stale),
   // FORBIDDEN_403 (the organization is disabled: not a sign-in problem), GATEWAY_401 (a gateway's own token: no
-  // api_error_origin, not Claude Code's sign-in).
+  // api_error_origin, not Claude Code's sign-in). IDENTITY_CHECK: Anthropic wants to see an ID first (2.1.358).
   type AuthFail = { kind: string; words: string; apiError?: string; status?: number; origin?: string };
   const authFail: AuthFail | null =
     staleRun || authState() === "out" || text.includes("STALE_LOGIN")
@@ -287,7 +317,9 @@ async function turn(text: string, takenUp = false) {
                 ? { kind: "authentication_failed", words: 'Failed to authenticate. API Error: 403 {"type":"error","error":{"type":"permission_error","message":"This organization has been disabled."}}', status: 403, origin: "first_party" }
                 : text.includes("GATEWAY_401")
                   ? { kind: "authentication_failed", words: 'Failed to authenticate. API Error: 401 {"error":{"message":"Authentication Error, Invalid proxy server token passed","type":"auth_error","code":"401"}}', status: 401 }
-                  : null;
+                  : text.includes("IDENTITY_CHECK")
+                    ? { kind: "invalid_request", words: "API Error: 400 Identity verification is required to continue.", status: 400, origin: "first_party" }
+                    : null;
   const failAuth = (f: AuthFail) => {
     const api = { ...(f.status ? { api_error_status: f.status } : {}), ...(f.origin ? { api_error_origin: f.origin } : {}), ...(f.apiError ? { api_error: f.apiError } : {}) };
     out({ type: "assistant", parent_tool_use_id: null, session_id: sessionId, message: { id: `msg_${Math.random()}`, model: "<synthetic>", role: "assistant", content: [{ type: "text", text: f.words }], usage: { input_tokens: 0, output_tokens: 0 } }, error: f.kind, ...api });
@@ -620,6 +652,10 @@ for await (const chunk of Bun.stdin.stream()) {
       // gets no answer). FAKE_CLAUDE_SUMMARIZED=1: it can't, having summarized the earlier messages since.
       appendFileSync(process.env.FAKE_CLAUDE_REWIND_LOG, JSON.stringify(msg.request.target_message_uuid) + "\n");
       out({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: { rewound: process.env.FAKE_CLAUDE_SUMMARIZED !== "1" } } });
+    } else if (msg.type === "control_request" && msg.request?.subtype === "rewind_conversation" && kept) {
+      const to = existsSync(kept) ? readFileSync(kept, "utf8").trim().split("\n").map((l) => JSON.parse(l)).find((e) => e.uuid === msg.request.target_message_uuid) : null;
+      if (to) newest = to.parentUuid;
+      out({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: { rewound: !!to } } });
     } else if (msg.type === "control_request" && ["initialize", "set_model", "get_context_usage"].includes(msg.request?.subtype)) {
       // What Crosstalk asks to list the models and their context windows: answered locally, no prompt involved.
       const sub = msg.request.subtype;
@@ -648,6 +684,7 @@ for await (const chunk of Bun.stdin.stream()) {
         if (process.env.FAKE_CLAUDE_TAKE_IN !== "1") queue.push({ uuid: msg.uuid, text });
         continue;
       }
+      given = msg.uuid ?? null;
       if (queueMode) void run(text);
       else {
         begin();

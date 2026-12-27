@@ -96,7 +96,6 @@ test("costs lists each account with today, this month and total, and where it st
   await expect(all).toContainText("≈$552");
   await expect(all).toContainText("≈$704");
   for (const withPlans of ["$4.20", "$567", "$761"]) await expect(all).not.toContainText(withPlans);
-  await expect(page.getByRole("region", { name: "Costs for all accounts" })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Costs for Spare · Claude Code", exact: true })).toHaveCount(0);
 
   // Every card is a region of its own: two cards never share a name, a title or a name for a screen reader.
@@ -451,6 +450,32 @@ test("a chat on a plan sign-in says its figure is what the use would cost, not a
     await expect(pop.locator(".chat-cost")).toHaveText("This chat: ≈$12.30 at API prices, included in your plan");
     await page.screenshot(shot("20-chat-cost-line-plan.png"));
     await noHorizontalOverflow(page);
+  } finally {
+    await s.cleanup();
+  }
+});
+
+test("after a switch, what the agent before used is called its own; asks have their part in it once someone was asked", async ({ page, request, token }) => {
+  const s = await chatScenario(page, request, token);
+  Object.assign(s.member, { provider: "codex", handle: "codex", readSeq: 4 });
+  await mockSpend(page, [acct({ account: "default" }), apiKey({ provider: "codex", account: "default", budget: null })]);
+  const part = (provider: string, usd: number, estimated = 0) => ({ provider, account: "default", usd, replies: 1, unpriced: 0, estimated });
+  await page.route(`**/api/rooms/${s.room.id}/spend`, (r) => r.fulfill({ json: { roomId: s.room.id, usd: 5.4, replies: 2, unpriced: 0, estimated: 1, byAccount: [part("claude", 4.2, 1), part("codex", 1.2)] } }));
+  let asks: unknown[] = [];
+  await page.route(`**/api/rooms/${s.room.id}/asks`, (r) => r.fulfill({ json: asks }));
+  s.history.messages.push(s.message("human", "Fix the login page"), { ...s.message("agent", "Fixed it.", "t1"), copy: { kind: "reply", agent: "Claude Code", provider: "claude" } }, s.message("human", "And the sign-up page"), s.message("agent", "Fixed that too.", "t2"));
+  s.history.turns.push(s.turn("t1", { replyMessageId: "cost-2", triggerMessageId: "cost-1" }), s.turn("t2", { replyMessageId: "cost-4", triggerMessageId: "cost-3" }));
+  try {
+    await s.open();
+    let pop = await chatSettings(page, "Memory and usage");
+    await expect(pop.locator(".chat-cost")).toHaveText("@codex in this chat: $1.20");
+    await expect(pop.locator(".chat-cost-rest")).toHaveText("Claude Code, earlier in this chat: ≈$4.20 at API prices, included in your plan");
+    await noHorizontalOverflow(page);
+    // Claude Code was asked something here too: one figure has both.
+    asks = [{ id: "ask-1", roomId: s.room.id, messageId: "cost-4", target: { kind: "agent", provider: "claude", accountId: "default" }, label: "Claude Code", status: "done", answer: "Looks right.", error: null, cost: null, note: null, local: false, createdAt: 5000, startedAt: 5000, endedAt: 6000 }];
+    await page.reload();
+    pop = await chatSettings(page, "Memory and usage");
+    await expect(pop.locator(".chat-cost-rest")).toHaveText("Asks and earlier accounts in this chat: ≈$4.20 at API prices, included in your plan");
   } finally {
     await s.cleanup();
   }

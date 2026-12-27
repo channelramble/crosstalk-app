@@ -6,6 +6,7 @@ import { ArrowDown, ArrowUp, Ellipsis, FileText, Pencil, Plus, Trash2 } from "lu
 import { CHAT_PROVIDERS, PROVIDER_INFO, TEMPLATE_NAME_MAX, TEMPLATE_STARTERS, TEMPLATE_TEXT_MAX, type ChatProvider, type PromptTemplate, type TemplateInput } from "@crosstalk/shared";
 import { TemplateError, addTemplate, deleteTemplate, moveTemplate, restoreStarters, saveTemplate, templateFailed, type TemplateMachine } from "../templateApi";
 import { blanksIn, changedInput, olderHub, recentFolders, templateLine, templatePreview } from "../templates";
+import { accountKey } from "../accounts";
 import { useMachines, useStore } from "../store";
 import { AskTwiceDialog, Dialog, useAutosize } from "../ui";
 import { AgentOptions, type AgentChoice } from "./AgentOptions";
@@ -184,6 +185,7 @@ export function TemplatesList({ templates, loaded, machine, several, target }: {
 
 /** A template's row: its name, what it sets and how it starts, Edit, and a ⋯ for its options (move, rename, delete). */
 function TemplateRow({ template: t, place, open, busy, onOpen, onEdit, onRename, onDelete, onMove }: { template: PromptTemplate; place: { index: number; count: number }; open: boolean; busy: boolean; onOpen: (open: boolean) => void; onEdit: () => void; onRename: () => void; onDelete: () => void; onMove: (to: number) => void }) {
+  const account = useStore((s) => (t.agent && t.account ? s.accounts[accountKey(t.agent, t.account)]?.label : null));
   const item = useRef<HTMLLIElement>(null);
   const more = useRef<HTMLButtonElement>(null);
   const tray = `tpl-tray-${t.id}`;
@@ -219,7 +221,7 @@ function TemplateRow({ template: t, place, open, busy, onOpen, onEdit, onRename,
       <div className="tpl-row">
         <div className="tpl-text">
           <div className="tpl-name">{t.name}</div>
-          <div className="tpl-line">{templateLine(t)}</div>
+          <div className="tpl-line">{templateLine(t, account)}</div>
           <div className="tpl-preview">{templatePreview(t.text)}</div>
         </div>
         <div className="tpl-actions">
@@ -258,16 +260,16 @@ interface Form {
   path: string;
 }
 
-const noChoice = (): AgentChoice => ({ account: "default", model: "", effort: "", permissionMode: "ask" });
+const noChoice = (): AgentChoice => ({ account: "", model: "", effort: "", permissionMode: "ask" });
 
-/** `hasAccount`: whether this machine has that account for that agent (one removed since shows as the main sign-in). */
+/** `hasAccount`: whether this machine has that account for that agent (one removed since shows as your default). */
 function formOf(t: PromptTemplate | null, folders: string[], hasAccount: (agent: ChatProvider, id: string) => boolean): Form {
   const folder = !t?.folder ? NEW_FOLDER : folders.includes(t.folder) ? t.folder : OTHER_FOLDER;
   return {
     name: t?.name ?? "",
     text: t?.text ?? "",
     agent: t?.agent ?? "",
-    choice: { ...noChoice(), account: t?.agent && t.account && hasAccount(t.agent, t.account) ? t.account : "default", model: t?.model ?? "", effort: t?.effort ?? "" },
+    choice: { ...noChoice(), account: t?.agent && t.account && hasAccount(t.agent, t.account) ? t.account : "", model: t?.model ?? "", effort: t?.effort ?? "" },
     folder,
     path: folder === OTHER_FOLDER ? (t?.folder ?? "") : "",
   };
@@ -282,7 +284,7 @@ function inputOf(f: Form): TemplateInput {
     name: f.name.trim(),
     text: f.text,
     agent: f.agent || null,
-    account: f.agent && f.choice.account !== "default" ? f.choice.account : null,
+    account: f.agent ? f.choice.account || null : null,
     model: f.agent ? f.choice.model.trim() || null : null,
     effort: f.agent ? f.choice.effort.trim() || null : null,
     folder: f.folder === NEW_FOLDER ? null : f.folder === OTHER_FOLDER ? f.path.trim() || null : f.folder,
@@ -300,7 +302,7 @@ function TemplateEditor({ machine, template, onDelete, onClose }: { machine: Tem
   const hasAccount = (agent: ChatProvider, id: string) => Object.values(accounts).some((a) => a.provider === agent && a.id === id);
   // With the template's own folder among them when it's one of this machine's chats'.
   const [start] = useState(() => formOf(template, folders, hasAccount));
-  // Its account was removed from this machine since: it's on the main sign-in now, and saved so (the account can't be picked).
+  // Its account was removed from this machine since: it's on your default now, and saved so (the account can't be picked).
   const [accountGone] = useState(() => !!template?.agent && !!template.account && !hasAccount(template.agent, template.account));
   const [form, setForm] = useState(start);
   const [error, setError] = useState("");
@@ -375,10 +377,8 @@ function TemplateEditor({ machine, template, onDelete, onClose }: { machine: Tem
             </option>
           ))}
         </select>
-        <span className="help">{form.agent ? "Model and effort left on Your default are what New chat picks." : "The one you open New chat for."}</span>
-        {accountGone && form.agent === template?.agent && form.choice.account === "default" && (
-          <span className="help">The account it had isn't on this machine anymore, so it's set to {Object.values(accounts).find((a) => a.provider === form.agent && a.id === "default")?.label ?? "Main"}.</span>
-        )}
+        <span className="help">{form.agent ? "What's left on Your default is what New chat picks." : "The one you open New chat for."}</span>
+        {accountGone && form.agent === template?.agent && !form.choice.account && <span className="help">The account it had isn't on this machine anymore, so it's set to Your default.</span>}
       </label>
       {form.agent && <AgentOptions key={form.agent} provider={form.agent} value={form.choice} onChange={(choice) => set({ choice })} showPermissions={false} showHelpers={false} connection={machine.conn} unset="Your default" />}
       <FolderPicker

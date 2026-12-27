@@ -115,7 +115,7 @@ test("with /api/settings/hub failing, quick questions and cross-chat say so, and
   const storage = page.locator(".storage-fixed");
   await expect(storage).toContainText("clears tool caches and unused installed dependencies on its own");
   await expect(storage).toContainText("You're warned when less than 15 GB is free.");
-  await expect(page.getByRole("checkbox", { name: "Clear caches on its own", exact: true })).toHaveCount(0);
+  await expect(page.locator(".card").filter({ has: storage }).getByRole("checkbox")).toHaveCount(0);
 });
 
 test("with another machine picked, the Notifications card says notifications come through the home machine", async ({ page, request, token }) => {

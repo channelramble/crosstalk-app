@@ -12,3 +12,9 @@ export function withSent(messages: Message[], sent: Message): Message[] {
   const i = messages.findIndex(later);
   return i < 0 ? [...messages, sent] : [...messages.slice(0, i), sent, ...messages.slice(i)];
 }
+
+/** Whether a chat's messages have the one sent with this id (Message.sendId). */
+export const sentHere = (messages: readonly Message[] | undefined, id: string): boolean => !!messages?.some((m) => m.sendId === id);
+
+/** How long after the tap on Send a message still goes by itself (sent again, or by a page opened again). Later the person says so: it may have been said some other way by then. */
+export const SEND_FRESH_MS = 2 * 60_000;

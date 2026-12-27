@@ -1,3 +1,4 @@
+import { keepPageStill, typingIn } from "./pageStill";
 import { onZoom, zoomFactor } from "./zoom";
 
 /** What `screenRoom` looks at, in CSS pixels as the screen has them (before the app's zoom and pinch zoom). */
@@ -76,6 +77,9 @@ export function trackVisualViewport() {
   const ua = navigator.userAgent;
   const apple = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
   root.classList.toggle("ios-viewport", apple);
+  const still = apple ? keepPageStill() : null;
+  // When the keyboard went (performance.now()): it can be gone a moment before the page hears it's leaving the front.
+  let went = -Infinity;
   const touch = window.matchMedia("(pointer: coarse)");
   /** Whether the keyboard is up and the room left, from what has focus and the visible part's size; says if typing. */
   const measure = (field: Element | null, width: number, height: number, page: number) => {
@@ -106,8 +110,16 @@ export function trackVisualViewport() {
     const { height, width, top, scale } = next;
     const page = root.clientHeight;
     if (!(height > 0 && width > 0 && page > 0) || !Number.isFinite(top)) return;
-    sized = next;
     const pinched = Math.abs(scale - 1) > 0.01;
+    if (width !== sized.width) still?.show();
+    else still?.keyboard(page - height > KEYBOARD_MIN, height <= sized.height);
+    // Back in the app, its keyboard on the way: the chat keeps the room it had above it, so that only the keyboard moves.
+    if (still?.returning() && height > sized.height) {
+      if (!pinched) setLength("--app-top", Math.max(0, Math.min(top, page - height)) / zoomFactor());
+      still.moved();
+      return;
+    }
+    sized = next;
     // On iOS the root is fixed. Forcing the document back up while WebKit keeps panning to the caret
     // moves the entire chat back and forth on every key. Leave native pinch and pan alone.
     if (!apple && !pinched && window.scrollY) window.scrollTo(0, 0);
@@ -117,7 +129,10 @@ export function trackVisualViewport() {
     // WebKit can report the old offset after the keyboard has gone, or a negative offset during overscroll.
     if (!pinched) setLength("--app-top", (apple ? Math.max(0, Math.min(top, page - height)) : top) / zoom);
     const field = document.activeElement;
+    const up = root.classList.contains("keyboard-open");
     const typing = measure(field, width, height, page);
+    if (up && !root.classList.contains("keyboard-open")) went = performance.now();
+    still?.moved();
     // Smaller now (the keyboard came up, the phone turned): a field being typed in stays in sight in its page.
     if (typing && height / zoom < before - 1 && field instanceof HTMLElement && !field.closest(".composer")) {
       requestAnimationFrame(() => {
@@ -172,7 +187,6 @@ export function trackVisualViewport() {
     peeks.forEach(clearTimeout);
     peeks = document.hidden ? [] : PEEKS.map((ms) => setTimeout(peek, ms));
   };
-  const typingIn = (el: Element | null) => !!el && (el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && !["checkbox", "radio", "button", "submit", "range", "color", "file"].includes(el.type)) || (el as HTMLElement).isContentEditable);
   let watch: ReturnType<typeof setInterval> | undefined;
   const watching = () => {
     const on = !document.hidden && touch.matches && typingIn(document.activeElement);
@@ -190,13 +204,17 @@ export function trackVisualViewport() {
   };
   // A focused field often stays focused across an app switch. Restart keyboard checks even without a focus event.
   window.addEventListener("pageshow", typingChanged);
+  let left = false;
   document.addEventListener("visibilitychange", () => {
+    const field = document.activeElement;
     if (document.hidden) {
       cancelAnimationFrame(frame);
       frame = 0;
       clearTimeout(fallback);
       clearTimeout(again);
-    }
+      left = typingIn(field) && (root.classList.contains("keyboard-open") || performance.now() - went < 1500);
+      still?.show();
+    } else if (still && left && typingIn(field)) still.returned(field, schedule);
     typingChanged();
   });
   document.addEventListener("focusin", typingChanged);

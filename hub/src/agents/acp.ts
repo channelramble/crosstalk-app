@@ -252,7 +252,7 @@ export class AcpDriver implements AgentDriver {
       return { ok: false, error: "stopped" };
     }
     turn.rpc = this.rpc;
-    const told = this.startedOver && input.forNew ? input.forNew() : input.systemNote;
+    const told = this.startedOver && input.forNew ? await input.forNew() : input.systemNote;
     this.startedOver = false;
     let text = told ? `${told}\n\n---\n\n${input.prompt}` : input.prompt;
     const onAbort = () => void this.interrupt();

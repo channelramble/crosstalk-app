@@ -2,7 +2,7 @@
 // step, a change's answer shows at once unless newer word came first, a failed change says why, and a hub from before
 // templates has none (not an empty list).
 import { afterEach, expect, test } from "bun:test";
-import type { PromptTemplate } from "@crosstalk/shared";
+import type { AgentAccount, PromptTemplate } from "@crosstalk/shared";
 
 const originals = new Map<string, PropertyDescriptor | undefined>();
 function replace(key: string, value: unknown) {
@@ -51,7 +51,7 @@ const names = (list: PromptTemplate[] | null | undefined) => list?.map((t) => t.
  * has `hub.templates` (none: a hub from before templates); a change to them is answered, when `arrive` is called, with the
  * list as the hub had it right after the change, or with `fail` if that's set.
  */
-async function appWithHub(base: string, hub: { templates?: PromptTemplate[]; fail?: { status: number; error: string; code?: string } }) {
+async function appWithHub(base: string, hub: { templates?: PromptTemplate[]; accounts?: Partial<AgentAccount>[]; fail?: { status: number; error: string; code?: string } }) {
   Socket.instances = [];
   replace("WebSocket", Socket);
   replace("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
@@ -63,7 +63,7 @@ async function appWithHub(base: string, hub: { templates?: PromptTemplate[]; fai
     const u = new URL(String(url));
     if (u.pathname === "/api/state") {
       seen.states++;
-      return new Response(JSON.stringify({ hub: { id: "h", name: "Mac mini" }, device: { id: "d", name: "Phone" }, rooms: [], members: [], approvals: [], usage: [], providers: [], accounts: [], storage: null, roomActivity: {}, ...(hub.templates ? { templates: hub.templates } : {}) }));
+      return new Response(JSON.stringify({ hub: { id: "h", name: "Mac mini" }, device: { id: "d", name: "Phone" }, rooms: [], members: [], approvals: [], usage: [], providers: [], accounts: hub.accounts ?? [], storage: null, roomActivity: {}, ...(hub.templates ? { templates: hub.templates } : {}) }));
     }
     if (u.pathname.startsWith("/api/templates")) {
       seen.sent.push({ method: init?.method ?? "GET", path: u.pathname, body: init?.body ? JSON.parse(String(init.body)) : undefined });
@@ -206,9 +206,9 @@ test("the hub's refusal comes through in its own words, and deleting one that's 
 });
 
 test("a chat's first message is sent once it's made; one naming another agent, or one that can't go, waits in its message box", async () => {
+  const app = await appWithHub("http://hub", { accounts: [{ provider: "codex", id: "default", label: "Codex" }, { provider: "claude", id: "work", label: "Claude work" }] });
   const saved = new Map<string, string>();
   replace("localStorage", { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v), removeItem: (k: string) => void saved.delete(k) });
-  replace("navigator", { userAgent: "test" });
   const posted: { url: string; body: unknown }[] = [];
   const looked: string[] = [];
   let failWith: string | null = null;
@@ -225,12 +225,13 @@ test("a chat's first message is sent once it's made; one naming another agent, o
     posted.push({ url: String(url), body: JSON.parse(String(init?.body)) });
     return failWith ? new Response(JSON.stringify({ error: failWith }), { status: 413 }) : new Response(JSON.stringify({ id: "m1" }));
   });
-  const { sendFirstMessage } = await import("./templateApi");
-  const conn = { baseUrl: "http://hub", token: "t", deviceName: "Phone" };
+  const { sendFirstMessage } = app.templates;
+  const { conn } = app.store.getState();
+  const id = expect.stringMatching(/^[\w-]{36}$/);
   expect(await sendFirstMessage(conn, "r1", "Fix the login page.", "Claude Code")).toBeNull();
-  expect(posted).toEqual([{ url: "http://hub/api/rooms/r1/messages", body: { text: "Fix the login page." } }]);
+  expect(posted).toEqual([{ url: "http://hub/api/rooms/r1/messages", body: { id, text: "Fix the login page." } }]);
   expect(saved.size).toBe(0);
-  // Nothing that looks like a name: who can be asked isn't looked up.
+  // Nobody it could name: who can be asked isn't looked up.
   expect(looked).toEqual([]);
 
   // It names another agent: others are asked about a message in the chat, and this one has none, so it waits in the message
@@ -248,20 +249,22 @@ test("a chat's first message is sent once it's made; one naming another agent, o
     "Your first message names Codex and Opus 5.5, who can only be asked about a message in the chat. It's in the message box: take off @codex and @claude-work to send it to Claude Code.",
   );
 
-  // Only looks like a name (a package, an address, a name in code, or the chat's own agent): sent as it is.
+  // Only looks like a name (a package, an address, a name in code, or the chat's own agent): sent as it is, at once.
   for (const [room, text] of [["r4", "Upgrade @types/react to 19."], ["r5", "Mail me at me@example.com, and see `@codex`."], ["r6", "@claude start with the tests."]]) {
     expect(await sendFirstMessage(conn, room, text, "Claude Code")).toBeNull();
-    expect(posted.at(-1)).toEqual({ url: `http://hub/api/rooms/${room}/messages`, body: { text } });
+    expect(posted.at(-1)).toEqual({ url: `http://hub/api/rooms/${room}/messages`, body: { id, text } });
     expect(saved.has(key(room))).toBe(false);
   }
+  expect(looked).toEqual(["r2 1", "r3 1"]);
   // Who that is can't be told: never sent to the chat's agent while unsure.
   listFails = true;
-  expect(await sendFirstMessage(conn, "r7", "Upgrade @types/react to 19.", "Codex")).toBe("Couldn't check who the @name in your first message is, so it's waiting in the message box. Send it from there.");
-  expect(saved.get(key("r7"))).toBe("Upgrade @types/react to 19.");
+  expect(await sendFirstMessage(conn, "r7", "@codex: which is faster?", "Claude Code")).toBe("Couldn't check who the @name in your first message is, so it's waiting in the message box. Send it from there.");
+  expect(saved.get(key("r7"))).toBe("@codex: which is faster?");
   expect(posted).toHaveLength(4);
 
   // Refused: kept for the message box, with the hub's words.
   failWith = "message too long.";
   expect(await sendFirstMessage(conn, "r8", "Long one", "Codex")).toBe("The chat started, but its first message didn't go: message too long. It's waiting in the message box. Send it from there.");
   expect(saved.get(key("r8"))).toBe("Long one");
+  app.stop();
 });

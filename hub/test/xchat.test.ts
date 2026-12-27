@@ -535,6 +535,13 @@ describe("read_chat", () => {
     const huge = put(h, notes, { authorKind: "agent", memberId: notes.member.id, authorName: "codex", text: "B".repeat(25_000) });
     const shaped = h.app.xchat.read(self(h), notes.room.id, { seq: huge.seq });
     expect([shaped.messages.length, shaped.messages[0].text.length, shaped.messages[0].cut]).toEqual([1, 20_000, 5_000]);
+    // A reply that's still being written too: the list shows it, and says how to read all of it so far.
+    const now = put(h, notes, { authorKind: "agent", memberId: notes.member.id, authorName: "codex", text: "C".repeat(4_000), status: "streaming" });
+    const list = await h.app.xchat.toolRead(s.member, { chat: notes.room.id, limit: 1 });
+    expect(list).toContain(` · still writing] ${"C".repeat(3_000)}…(+1,000 characters: read_chat chat=${notes.room.id} seq=${now.seq})`);
+    expect(await h.app.xchat.toolRead(s.member, { chat: notes.room.id, seq: now.seq })).toEndWith(` · still writing] ${"C".repeat(4_000)}`);
+    // A number no message has is said to be just that, not taken for the one before it.
+    expect(() => h.app.xchat.read(self(h), notes.room.id, { seq: now.seq + 1 })).toThrow(`No message #${now.seq + 1} in "Notes"`);
     expect(syncs).toBe(0);
 
     // A chat that continues a conversation from the agent's own app says what it can't show.
@@ -1284,6 +1291,10 @@ describe("start_chat", () => {
     expect(await h.app.xchat.toolStart(s.member, { agent: "claude", title: "New", text: "Go", wait_minutes: 0 })).toBe("Not started: Claude Code isn't installed on Mac mini.");
     setReady(h.app, true, false);
     expect(await h.app.xchat.toolStart(s.member, { agent: "codex", title: "New", text: "Go", wait_minutes: 0 })).toBe("Not started: Codex isn't signed in on Mac mini.");
+    // A model server of yours is no way out: its model has to be picked too.
+    h.app.store.kvSet("accounts", JSON.stringify([{ provider: "codex", id: "server", kind: "endpoint", label: "Qwen", baseUrl: "http://127.0.0.1:9" }]));
+    (h.app.providers as unknown as { statuses: Map<string, unknown> }).statuses.set("codex", h.app.providers.get("codex"));
+    expect(await h.app.xchat.toolStart(s.member, { agent: "codex", title: "Newer", text: "Go", wait_minutes: 0 })).toBe("Not started: Codex isn't signed in on Mac mini.");
     expect(h.app.store.listRooms().map((r) => r.name)).toEqual(["Side project"]);
   });
 
@@ -1294,16 +1305,44 @@ describe("start_chat", () => {
     expect(out).toContain(`Claude Code replied in "Quick check" on Mac mini after 1 min. ${DONE_NOTE}\n\nTurn 1: `);
   });
 
-  test("start_chat uses the main sign-in even when Settings → Defaults picks another account for that agent", async () => {
-    const h = await makeHub("Mac mini");
-    h.app.store.kvSet("accounts", JSON.stringify([{ provider: "claude", id: "work", label: "Work API key", kind: "apikey" }]));
-    h.app.setDefaults({ agent: { claude: { permissionMode: "ask", model: null, effort: null, account: "work" } } });
-    const s = h.sender("Side project", { provider: "claude", config: { effort: "high" } });
-    h.app.store.updateMember(s.member.id, { model: "claude-test-model" });
-    s.member = h.app.store.getMember(s.member.id)!;
-    await h.app.xchat.toolStart(s.member, { agent: "claude", title: "Billing check", text: "Check the invoices", wait_minutes: 0 });
-    const room = h.app.store.listRooms().find((r) => r.name === "Billing check")!;
-    expect(h.app.store.listMembers(room.id)[0].config.account).toBeUndefined();
+  test("start_chat picks an account that can answer: the starting chat's own plan, else your default, and never a paid key while a plan is signed in", async () => {
+    const TUESDAY = Date.now() + 3 * 24 * 3600_000;
+    /** From a chat of `from` on `on`, with these signed in and this much of their weekly limit used: where the new Claude chat runs. */
+    const startedOn = async (o: { from?: Provider; on?: string; main?: boolean; work?: boolean; mainUsed?: number; workUsed?: number; default?: string }) => {
+      const h = await makeHub("Mac mini");
+      h.app.store.kvSet("accounts", JSON.stringify([{ provider: "claude", id: "key", label: "API key", kind: "apikey" }, { provider: "claude", id: "work", label: "Work" }]));
+      const signIn = (id: string, signedIn: boolean) => ({ ...h.app.providers.get("claude"), provider: "claude" as const, installed: true, signedIn, account: signedIn ? `${id}@example.com` : null });
+      const known = h.app.providers as unknown as { statuses: Map<string, unknown>; accountStatus: Map<string, unknown> };
+      known.statuses.set("claude", signIn("main", o.main ?? true));
+      known.accountStatus.set("claude:work", signIn("work", o.work ?? true));
+      known.accountStatus.set("claude:key", signIn("key", true));
+      setReady(h.app, true, o.main ?? true);
+      for (const [accountId, usedPercent] of [["default", o.mainUsed ?? 10], ["work", o.workUsed ?? 10]] as const) h.app.store.setUsage({ provider: "claude", accountId, account: null, plan: null, windows: [{ label: "Weekly", usedPercent, resetsAt: TUESDAY }], credits: null, note: null, updatedAt: Date.now() });
+      h.app.setDefaults({ agent: { claude: { permissionMode: "ask", model: "sonnet", effort: "low", ...(o.default ? { account: o.default } : {}) } } });
+      const s = h.sender("Side project", { provider: o.from ?? "claude", config: { effort: "high", ...(o.on ? { account: o.on } : {}) } });
+      h.app.store.updateMember(s.member.id, { model: "opus" });
+      await h.app.xchat.toolStart(h.app.store.getMember(s.member.id)!, { agent: "claude", title: "Check the invoices", text: "Please", wait_minutes: 0 });
+      const m = h.app.store.listMembers(h.app.store.listRooms().find((r) => r.name === "Check the invoices")!.id)[0];
+      return [m.config.account ?? "main", m.model, m.config.effort];
+    };
+    // The same agent: on this chat's plan, with its model, whatever your default account is.
+    expect(await startedOn({ default: "key" })).toEqual(["main", "opus", "high"]);
+    expect(await startedOn({ on: "work" })).toEqual(["work", "opus", "high"]);
+    expect(await startedOn({ on: "work", main: false })).toEqual(["work", "opus", "high"]);
+    // Unless that plan is out of messages and another one isn't.
+    expect(await startedOn({ on: "work", workUsed: 100 })).toEqual(["main", "opus", "high"]);
+    expect(await startedOn({ mainUsed: 100 })).toEqual(["work", "opus", "high"]);
+    expect(await startedOn({ mainUsed: 100, workUsed: 100 })).toEqual(["main", "opus", "high"]);
+    // Another agent's chat: your default for Claude Code, and its model.
+    expect(await startedOn({ from: "codex", default: "work" })).toEqual(["work", "sonnet", "low"]);
+    expect(await startedOn({ from: "codex", mainUsed: 100 })).toEqual(["work", "sonnet", "low"]);
+    expect(await startedOn({ from: "codex", main: false })).toEqual(["work", "sonnet", "low"]);
+    // A key is for what it was picked for: a chat on it, or your default.
+    expect(await startedOn({ on: "key" })).toEqual(["main", "opus", "high"]);
+    expect(await startedOn({ mainUsed: 100, work: false })).toEqual(["main", "opus", "high"]);
+    expect(await startedOn({ from: "codex", default: "key" })).toEqual(["key", "sonnet", "low"]);
+    // With no plan signed in at all, it's what there is.
+    expect(await startedOn({ main: false, work: false })).toEqual(["key", "opus", "high"]);
   });
 });
 

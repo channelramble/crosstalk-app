@@ -4,10 +4,10 @@
 // one-shot runner (oneshot.ts), the same one Ask others and helpers on another account (helpers.ts) use.
 //
 // Who can be asked: the accounts the person ticked in Settings → Agents together (TeamworkSettings.who), never the
-// asking chat's own. With nothing ticked it is what it always was: the other one of Claude Code and Codex, on its main
-// sign-in, through the tool named after it (ask_codex, ask_claude); with a choice made, the tool is ask_agent.
+// asking chat's own. With nothing ticked it's the other one of Claude Code and Codex, on your default account for it,
+// through the tool named after it (ask_codex, ask_claude); with a choice made, the tool is ask_agent.
 
-import { CHAT_PROVIDERS, DEFAULT_ACCOUNT, EFFORT_LABELS, PROVIDER_INFO, helperAccountLabel, limitResetTime, memberAccount, type ChatProvider, type Member } from "@crosstalk/shared";
+import { CHAT_PROVIDERS, DEFAULT_ACCOUNT, EFFORT_LABELS, PROVIDER_INFO, accountToStartOn, helperAccountLabel, isPlan, limitResetTime, memberAccount, type ChatProvider, type Member } from "@crosstalk/shared";
 import type { App } from "./app";
 import { askHandle } from "./asks";
 import { oneShotCost, runOneShot } from "./oneshot";
@@ -31,25 +31,35 @@ export interface Askable {
   name: string;
 }
 
+/** The limit that's too full to spend more of that plan on a question, if one is (TeamworkSettings.skipAbovePercent). */
+function tooFull(app: App, provider: ChatProvider, account: string) {
+  const { skipAbovePercent } = app.hubSettings().teamwork;
+  return app.store.getUsage(provider, account)?.windows.find((w) => (w.usedPercent ?? 0) >= skipAbovePercent && (!w.resetsAt || w.resetsAt > Date.now()));
+}
+
 /**
  * Who this agent may ask, in the order the tool offers them. `chosen`: the person picked the accounts (the tool is
- * ask_agent); otherwise it's the other one of Claude Code and Codex on its main sign-in, as before that could be chosen.
- * Accounts that are gone, and the chat's own, are left out; whether one can answer right now is checked when it's asked.
+ * ask_agent); otherwise it's the other one of Claude Code and Codex, on the account your defaults have for it, or another
+ * of its plans while that one can't be asked (a paid key nobody ticked never is). Accounts that are gone, and the chat's
+ * own, are left out; whether one can answer right now is checked when it's asked.
  */
 export function askable(app: App, asker: Member): { list: Askable[]; chosen: boolean } {
   const who = app.hubSettings().teamwork.who;
   const mine = (provider: string, account: string) => provider === asker.provider && account === memberAccount(asker);
+  const all = app.providers.accounts();
   if (!Array.isArray(who)) {
     const other: ChatProvider = asker.provider === "claude" ? "codex" : "claude";
-    return { list: [{ provider: other, account: DEFAULT_ACCOUNT, handle: PROVIDER_INFO[other].defaultHandle, name: PROVIDER_INFO[other].name }], chosen: false };
+    const usual = app.defaults().agent[other]?.account ?? DEFAULT_ACCOUNT;
+    const able = all.filter((x) => x.provider === other && (isPlan(x) || x.id === usual));
+    const a = accountToStartOn(able, usual, (x) => !!tooFull(app, other, x.id) || !!app.spend.checkBudget(other, x.id)) ?? able.find((x) => x.id === usual);
+    return { list: [{ provider: other, account: a?.id ?? usual, handle: PROVIDER_INFO[other].defaultHandle, name: a ? helperAccountLabel(a, all) : PROVIDER_INFO[other].name }], chosen: false };
   }
-  const all = app.providers.accounts();
   const taken = new Set<string>();
   const list: Askable[] = [];
   for (const w of who) {
     const a = all.find((x) => x.provider === w.provider && x.id === w.account);
     if (!a || !(CHAT_PROVIDERS as readonly string[]).includes(a.provider) || mine(a.provider, a.id)) continue;
-    const name = a.id === DEFAULT_ACCOUNT ? PROVIDER_INFO[a.provider].name : helperAccountLabel(a, all);
+    const name = helperAccountLabel(a, all);
     const handle = askHandle(a.provider as ChatProvider, a.id, name, taken);
     taken.add(handle);
     list.push({ provider: a.provider as ChatProvider, account: a.id, handle, name });
@@ -78,17 +88,15 @@ export async function askHelper(app: App, askerId: string, question: string, who
   if (asked.size > 500) asked.delete(asked.keys().next().value!);
 
   // Never spend the last of a plan on a second opinion, nor past a spending limit.
-  const usage = app.store.getUsage(other, account);
-  const high = usage?.windows.find((w) => (w.usedPercent ?? 0) >= tw.skipAbovePercent && (!w.resetsAt || w.resetsAt > Date.now()));
+  const high = tooFull(app, other, account);
   if (high) return `${name}'s plan is at ${Math.round(high.usedPercent!)}% of its ${high.label} limit, so Crosstalk didn't ask (it skips agents above ${tw.skipAbovePercent}%). Continue on your own.`;
   if (!app.providers.which(other)) return `${name} isn't installed on the hub. Continue on your own.`;
-  const signedIn = account === DEFAULT_ACCOUNT ? app.providers.get(other).signedIn : app.providers.accounts().find((a) => a.provider === other && a.id === account)?.signedIn;
-  if (signedIn === false) return `${name} isn't signed in on the hub. Continue on your own.`;
+  if (app.providers.signedIn(other, account) === false) return `${name} isn't signed in on the hub. Continue on your own.`;
   const limit = app.spend.checkBudget(other, account);
   if (limit) return `${limit.replace(/, so this reply didn't start\.?$/, "")}, so Crosstalk didn't ask. Continue on your own.`;
 
   // A light model keeps a question to a plan cheap (the machine's own choice); any other account answers on its default.
-  const pick = account === DEFAULT_ACCOUNT ? tw.helper[other] ?? { model: null, effort: null } : { model: null, effort: null };
+  const pick = app.providers.onPlan(other, account) ? tw.helper[other] ?? { model: null, effort: null } : { model: null, effort: null };
   const abort = new AbortController();
   // Stop with the asker: a stopped reply doesn't need its answer.
   const watch = setInterval(() => {

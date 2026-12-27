@@ -178,13 +178,15 @@ test("failed attachments block sending and Retry completes the real upload", asy
     await page.locator('input[aria-label="Choose attachments"]').setInputFiles({ name: "retry.txt", mimeType: "text/plain", buffer: Buffer.from("retry intact") });
     const pending = page.getByLabel("Attachments", { exact: true });
     await expect(pending).toContainText("Upload interrupted");
+    const yours = async () => (await (await request.get(`http://127.0.0.1:8451/api/rooms/${room.id}/history`, { headers: auth })).json()).messages.filter((m: { authorKind: string }) => m.authorKind === "human").length;
     await page.getByRole("button", { name: "Send", exact: true }).click();
-    const history = await (await request.get(`http://127.0.0.1:8451/api/rooms/${room.id}/history`, { headers: auth })).json();
-    expect(history.messages.filter((m: { role: string }) => m.role === "human")).toHaveLength(0);
+    await expect(page.getByText("An attachment didn't upload. Retry it or remove it, then send.", { exact: true })).toBeVisible();
+    expect(await yours()).toBe(0);
     await pending.getByRole("button", { name: "Retry", exact: true }).click();
     await expect(pending.getByText("Ready", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByRole("button", { name: "retry.txt", exact: true })).toBeVisible();
+    expect(await yours()).toBe(1);
     expect(attempts).toBe(2);
   } finally { await request.delete(`http://127.0.0.1:8451/api/rooms/${room.id}`, { headers: auth }); }
 });

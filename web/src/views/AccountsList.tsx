@@ -1,13 +1,13 @@
 // Settings → Accounts: every account once, in one list, grouped under plain headings (Claude Code, Codex, Other
-// services, Your own models), each row with its state in words and its own actions, and direct access to a second Claude login.
+// services, Your own models), each row with its state in words and its own actions, and one button that adds any of them.
 // Before this an account showed twice (a row under "AI services" saying "Press Sign in under Claude Code below", and
 // the agent card's own Accounts row a long scroll lower), with four different add buttons. What the rows say is
 // accountsList.ts; the dialogs and the hub calls behind every action are the ones Settings always had.
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { ChevronRight, Cpu, Download, KeyRound, Loader2, LogIn, Plus, RefreshCw } from "lucide-react";
-import { CHAT_PROVIDERS, MULTI_ACCOUNT_PROVIDERS, PROVIDER_INFO, memberAccount, type AccountSpend, type AgentAccount, type ChatProvider, type LoginFlow, type Provider, type ProviderStatus, type ServicePlan, type ServiceTestResult } from "@crosstalk/shared";
+import { CHAT_PROVIDERS, MULTI_ACCOUNT_PROVIDERS, PROVIDER_INFO, helpersOf, memberAccount, settingsPath, type AccountSpend, type AgentAccount, type ChatProvider, type LoginFlow, type Member, type Provider, type ProviderStatus, type Room, type ServicePlan, type ServiceTestResult } from "@crosstalk/shared";
 import { api, ApiError } from "../api";
-import { accountDescription, accountKey, isClaudePlan } from "../accounts";
+import { SIGN_OUT_MS, accountDescription, accountKey, plansOf } from "../accounts";
 import { accountAbout, accountGroups, accountState, agentLine, canLimit, limitButton, type AccountGroup } from "../accountsList";
 import { loadCatalog } from "../catalogs";
 import { isFeatherless } from "../featherless";
@@ -19,7 +19,7 @@ import { useStore } from "../store";
 import { Dialog, ProviderAvatar } from "../ui";
 import { useCatalog } from "../useCatalog";
 import { loadSpend } from "../useSpend";
-import { AddClaudeAccount, AddClaudeAccountButton } from "./AddClaudeAccount";
+import { AddPlanAccount } from "./AddPlanAccount";
 import { UsageLine } from "./HomeScreen";
 import { AddServiceSheet, type SheetStart } from "./AddServiceSheet";
 import { InstallBox, noteStatus, useAgentInstall } from "./AgentInstall";
@@ -31,14 +31,14 @@ import { ApiKeyAccountDialog, EndpointDialog, LoginDialog, startLogin } from "./
 import { ConfirmDialog, NameDialog } from "./SmallDialogs";
 
 /** What "Add an account" can add; each opens the dialog Settings always had for it. */
-type Adding = { kind: "signin"; provider: ChatProvider } | { kind: "apikey"; provider: ChatProvider } | { kind: "service"; start: SheetStart };
+type Adding = { kind: "signin"; provider: ChatProvider; another?: boolean } | { kind: "apikey"; provider: ChatProvider } | { kind: "service"; start: SheetStart };
 
 export function AccountsList() {
   const accounts = useStore((s) => s.accounts);
   const providers = useStore((s) => s.providers);
   const refreshAccounts = useStore((s) => s.refreshAccounts);
-  const [choosing, setChoosing] = useState(false);
-  const [adding, setAdding] = useState<Adding | null>(null);
+  /** A server found on this machine, about to be added. */
+  const [found, setFound] = useState<SheetStart | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const load = async () => {
@@ -59,9 +59,7 @@ export function AccountsList() {
   const none = groups.every((g) => !g.accounts.length);
   return (
     <>
-      <button className="btn primary block acct-add" onClick={() => setChoosing(true)}>
-        <Plus size={16} aria-hidden /> Add an account
-      </button>
+      <AddAccount className="primary acct-add" />
       <p className="help acct-intro">An account is who answers a chat: your Claude or ChatGPT plan, an API key, another service, or a model of your own.</p>
       {error && (
         <div role="alert" className="small acct-error">
@@ -73,8 +71,24 @@ export function AccountsList() {
       )}
       {loading && none && !error && <p className="help">Loading accounts…</p>}
       {groups.map((g) => (
-        <Group key={g.id} group={g} status={g.agent ? providers[g.agent] : undefined} onUse={(start) => setAdding({ kind: "service", start })} />
+        <Group key={g.id} group={g} status={g.agent ? providers[g.agent] : undefined} onUse={setFound} />
       ))}
+      {found && <AddServiceSheet start={found} onClose={() => setFound(null)} />}
+    </>
+  );
+}
+
+/** "Add an account": asks what to add, then opens the dialog for it. The one button for it on any screen that has one (Switch agent does too). */
+export function AddAccount({ className }: { className: string }) {
+  const refreshAccounts = useStore((s) => s.refreshAccounts);
+  const [choosing, setChoosing] = useState(false);
+  const [adding, setAdding] = useState<Adding | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <button ref={button} type="button" className={`btn block ${className}`} aria-haspopup="dialog" onClick={() => setChoosing(true)}>
+        <Plus size={16} aria-hidden /> Add an account
+      </button>
       {choosing && (
         <AddAccountSheet
           onClose={() => setChoosing(false)}
@@ -84,8 +98,8 @@ export function AccountsList() {
           }}
         />
       )}
-      {adding?.kind === "signin" && <AddSignIn provider={adding.provider} onClose={() => setAdding(null)} />}
-      {adding?.kind === "apikey" && <ApiKeyAccountDialog provider={adding.provider} account={null} onClose={() => (setAdding(null), void load())} />}
+      {adding?.kind === "signin" && <AddSignIn provider={adding.provider} another={adding.another} opener={button} onClose={() => setAdding(null)} />}
+      {adding?.kind === "apikey" && <ApiKeyAccountDialog provider={adding.provider} account={null} onClose={() => (setAdding(null), void refreshAccounts().catch(() => {}))} />}
       {adding?.kind === "service" && <AddServiceSheet start={adding.start} onClose={() => setAdding(null)} />}
     </>
   );
@@ -111,7 +125,6 @@ function Group({ group: g, status, onUse }: { group: AccountGroup; status: Provi
       ) : (
         <p className="help acct-empty">{EMPTY[g.id === "services" || g.id === "own" ? g.id : "agent"](g.title)}</p>
       )}
-      {g.agent === "claude" && <AddClaudeAccountButton />}
       {g.id === "own" && <FoundOnThisMachine onUse={(s) => onUse({ preset: "local", baseUrl: s.baseUrl, label: s.label, test: true })} />}
       {g.id === "own" && <ByAddress />}
     </section>
@@ -154,6 +167,8 @@ function AgentLineRow({ provider, status }: { provider: Provider; status: Provid
   const install = useAgentInstall(provider);
   const toast = useStore((s) => s.toast);
   const [checking, setChecking] = useState(false);
+  // What's wrong with its own sign-in is said on that account's row.
+  const own = useStore((s) => s.accounts[provider]);
   const name = PROVIDER_INFO[provider].name;
   const line = agentLine(provider, status);
   const busy = install.phase !== "idle" && install.phase !== "done";
@@ -187,9 +202,30 @@ function AgentLineRow({ provider, status }: { provider: Provider; status: Provid
         </button>
       </div>
       {line.note && <p className="help">{line.note}</p>}
-      {status?.error && !line.note && <p className="small acct-agent-error">{status.error}</p>}
+      {status?.error && status.error !== own?.error && !line.note && <p className="small acct-agent-error">{status.error}</p>}
       {(install.phase !== "idle" || install.problem) && <InstallBox install={install} />}
     </section>
+  );
+}
+
+/** An account can't go while chats use it: which ones, each opened with a tap, and what to do there. */
+function StillUsedDialog({ label, chats, onClose }: { label: string; chats: Room[]; onClose: () => void }) {
+  const openRoom = useStore((s) => s.openRoom);
+  const one = chats.length === 1;
+  return (
+    <Dialog title={`${label} can't be removed yet`} onClose={onClose} footer={<button className="btn" onClick={onClose}>Close</button>}>
+      <p className="small">{one ? "This chat uses it. Open it" : `These ${chats.length} chats use it. Open each one`}, pick another account in Chat settings, then remove {label} here.</p>
+      <div className="cs-cards">
+        {chats.map((r) => (
+          <button key={r.id} type="button" className="cs-card" onClick={() => (onClose(), openRoom(r.id))}>
+            <span className="cs-card-text">
+              <span className="cs-card-title">{r.name}</span>
+            </span>
+            <ChevronRight size={16} className="muted" aria-hidden="true" />
+          </button>
+        ))}
+      </div>
+    </Dialog>
   );
 }
 
@@ -205,6 +241,7 @@ export function AccountRow({ account: a, agentInstalled = true }: { account: Age
   const toast = useStore((s) => s.toast);
   const accounts = useStore((s) => s.accounts);
   const members = useStore((s) => s.members);
+  const rooms = useStore((s) => s.rooms);
   const openCode = useStore((s) => s.providers.opencode);
   const signIns = useStore((s) => s.signIns);
   const machine = useMachineName();
@@ -227,11 +264,8 @@ export function AccountRow({ account: a, agentInstalled = true }: { account: Age
   const apikey = a.kind === "apikey";
   const plan = !endpoint && !apikey;
   const usage = useStore((s) => s.usage[key]);
-  const claudePlan = isClaudePlan(a) && a.signedIn;
-  const windows = claudePlan ? usage?.windows.filter((w) => w.usedPercent !== null && (!w.resetsAt || w.resetsAt > Date.now())).slice(0, 2) : null;
-  const same = claudePlan && a.account?.includes("@") && Object.values(accounts).find((x) =>
-    isClaudePlan(x) && x.id !== a.id && x.signedIn && x.account?.toLowerCase() === a.account?.toLowerCase()
-  );
+  const windows = plan && a.signedIn ? usage?.windows.filter((w) => w.usedPercent !== null && (!w.resetsAt || w.resetsAt > Date.now())).slice(0, 2) : null;
+  const same = plan && a.signedIn && a.account?.includes("@") && plansOf(accounts, a.provider).find((x) => x.id !== a.id && x.signedIn && x.account?.toLowerCase() === a.account?.toLowerCase());
   // What a check found is about the address and key it used: changing them takes it away.
   const about = `${a.endpoint?.baseUrl}|${a.endpoint?.hasKey}|${a.endpoint?.protocol}`;
   useEffect(() => setOutcome(null), [about]);
@@ -314,9 +348,17 @@ export function AccountRow({ account: a, agentInstalled = true }: { account: Age
       setBusy(null);
     }
   };
-  /** The chats whose agent runs on this account. */
-  const chats = new Set(Object.values(members).filter((m) => m.provider === a.provider && memberAccount(m) === a.id).map((m) => m.roomId)).size;
-  const chatsUsing = chats === 0 ? "No chats use this account" : chats === 1 ? "1 chat uses this account" : `${chats} chats use this account`;
+  /** The chats whose agent runs on this account, and the ones that hand their helpers' work to it. */
+  const chatsWith = (uses: (m: Member) => boolean) => {
+    const ids = new Set(Object.values(members).filter(uses).map((m) => m.roomId));
+    return Object.values(rooms).filter((r) => ids.has(r.id) && !r.archived);
+  };
+  const chats = chatsWith((m) => m.provider === a.provider && memberAccount(m) === a.id);
+  const helped = chatsWith((m) => {
+    const on = helpersOf(m.config);
+    return on?.provider === a.provider && on.account === a.id;
+  }).length;
+  const chatsUsing = chats.length === 0 ? "No chats use this account" : chats.length === 1 ? "1 chat uses this account" : `${chats.length} chats use this account`;
   const limit = async () => {
     setProblem("");
     // What it has spent and its limit so far: read first when this page hasn't got it yet.
@@ -460,18 +502,21 @@ export function AccountRow({ account: a, agentInstalled = true }: { account: Age
           onClose={() => setDialog(null)}
         />
       )}
-      {dialog === "remove" && (
+      {dialog === "remove" && chats.length > 0 && <StillUsedDialog label={a.label} chats={chats} onClose={() => setDialog(null)} />}
+      {dialog === "remove" && !chats.length && (
         <ConfirmDialog
           title={`Remove ${accountDescription(a.label, a.account)}?`}
           confirmLabel="Remove"
           workingLabel="Removing…"
           onConfirm={async () => {
-            await api("DELETE", `/api/accounts/${a.provider}/${a.id}`);
+            const { signedOut } = await api<{ signedOut?: boolean }>("DELETE", `/api/accounts/${a.provider}/${a.id}`, undefined, undefined, SIGN_OUT_MS);
+            if (signedOut === false) toast("warn", `${a.label} is removed, but ${agent} couldn't sign it out first: a copy of its sign-in may still be on ${machine}. Crosstalk doesn't use it any more.`);
             await refreshAccounts();
           }}
           onClose={() => setDialog(null)}
         >
-          {plan ? "Its saved sign-in is deleted from this machine." : "Its key is deleted from this machine."} {chatsUsing}; chats keep their messages.
+          {!plan ? "Its key is deleted from this machine." : a.signedIn === false ? "It isn't signed in." : "It's signed out, and its saved sign-in is deleted from this machine."} Chats that used it keep their messages. New chats, helpers and templates that were set to use it won't any more.
+          {helped > 0 && ` ${helped === 1 ? "1 chat runs its helpers" : `${helped} chats run their helpers`} on it: pick another account for helpers in ${helped === 1 ? "its" : "their"} Chat settings.`}
         </ConfirmDialog>
       )}
       {dialog === "signout" && (
@@ -480,7 +525,7 @@ export function AccountRow({ account: a, agentInstalled = true }: { account: Age
           confirmLabel="Sign out"
           workingLabel="Signing out…"
           onConfirm={async () => {
-            await api("POST", `/api/accounts/${a.provider}/${a.id}/logout`);
+            await api("POST", `/api/accounts/${a.provider}/${a.id}/logout`, undefined, undefined, SIGN_OUT_MS);
             await refreshAccounts();
           }}
           onClose={() => setDialog(null)}
@@ -515,18 +560,22 @@ function unspent(a: AgentAccount): AccountSpend {
  */
 function AddAccountSheet({ onPick, onClose }: { onPick: (what: Adding) => void; onClose: () => void }) {
   const providers = useStore((s) => s.providers);
+  const accounts = useStore((s) => s.accounts);
+  const members = useStore((s) => s.members);
   const choices: { title: string; help: string; what: Adding; off?: string }[] = [
-    ...CHAT_PROVIDERS.map((p) => ({
-      title: `Sign in to ${PROVIDER_INFO[p].name} with your plan`,
-      help: p === "claude" ? "Your Claude Pro or Max plan. You sign in on Anthropic's own page." : "Your ChatGPT plan's Codex limits. You sign in on OpenAI's own page.",
-      what: { kind: "signin", provider: p } as Adding,
-      off: providers[p]?.installed === false ? `Install ${PROVIDER_INFO[p].name} first: its line under ${PROVIDER_INFO[p].name} has Install.` : undefined,
-    })),
+    ...CHAT_PROVIDERS.flatMap((p) => {
+      const own = p === "claude" ? "Your Claude Pro or Max plan. You sign in on Anthropic's own page." : "Your ChatGPT plan's Codex limits. You sign in on OpenAI's own page.";
+      const signIn = { title: `Sign in to ${PROVIDER_INFO[p].name} with your plan`, help: own, what: { kind: "signin", provider: p } as Adding, off: providers[p]?.installed === false ? `Install ${PROVIDER_INFO[p].name} first: its line in ${settingsPath("ai-services")} has Install.` : undefined };
+      // Its main account is signed out and has chats: another plan goes beside it, not in its place.
+      const main = accounts[accountKey(p, "default")];
+      const kept = main?.signedIn === false && Object.values(members).some((m) => m.provider === p && memberAccount(m) === "default");
+      return kept && !signIn.off ? [{ ...signIn, help: `Signs ${main.label} in again, for the chats that are on it.` }, { ...signIn, title: `Another ${PROVIDER_INFO[p].name} account`, help: `Another plan beside ${main.label}, with a name of its own.`, what: { kind: "signin", provider: p, another: true } as Adding }] : [signIn];
+    }),
     ...CHAT_PROVIDERS.map((p) => ({
       title: `An API key for ${PROVIDER_INFO[p].name}`,
       help: `Billed per use by ${PROVIDER_INFO[p].vendor.split(" ·")[0]}, not from your plan.`,
       what: { kind: "apikey", provider: p } as Adding,
-      off: providers[p]?.installed === false ? `Install ${PROVIDER_INFO[p].name} first: its line under ${PROVIDER_INFO[p].name} has Install.` : undefined,
+      off: providers[p]?.installed === false ? `Install ${PROVIDER_INFO[p].name} first: its line in ${settingsPath("ai-services")} has Install.` : undefined,
     })),
     { title: "Another service", help: "Kimi, DeepSeek, OpenRouter, NanoGPT and others, with their key. Crosstalk checks it before you add it.", what: { kind: "service", start: {} } },
     { title: "A model running on this machine", help: "Ollama, LM Studio, llama.cpp or another one running here. Free; nothing leaves this machine.", what: { kind: "service", start: { preset: "local" } } },
@@ -550,9 +599,10 @@ function AddAccountSheet({ onPick, onClose }: { onPick: (what: Adding) => void; 
 
 /**
  * "Sign in to Claude Code with your plan". The agent's main account not signed in yet: its sign-in starts at once.
- * Signed in already: this adds another account for that agent (a name first), then signs that one in.
+ * Signed in already, or `another` asked for: this adds another account for that agent (a name first), then signs that one
+ * in. `opener`: the button it was asked for with.
  */
-function AddSignIn({ provider, onClose }: { provider: ChatProvider; onClose: () => void }) {
+function AddSignIn({ provider, another: asked, opener, onClose }: { provider: ChatProvider; another?: boolean; opener: RefObject<HTMLElement | null>; onClose: () => void }) {
   const main = useStore((s) => s.accounts[accountKey(provider, "default")]);
   const refreshAccounts = useStore((s) => s.refreshAccounts);
   const signIns = useStore((s) => s.signIns);
@@ -562,12 +612,12 @@ function AddSignIn({ provider, onClose }: { provider: ChatProvider; onClose: () 
   const sheet = signIns !== null && PHONE_SIGN_IN.includes(provider);
   const [login, setLogin] = useState<{ account: AgentAccount; flow: LoginFlow } | null>(null);
   // Decided once, as it opens: the main account signing in mid-way mustn't turn this into "add another".
-  const [another] = useState(() => !!main?.signedIn);
+  const [another] = useState(() => asked || !!main?.signedIn);
   // The sign-in's own dialog took over from the name sheet: closing that sheet mustn't close this.
   const handed = useRef(false);
   const start = async (a: AgentAccount) => {
     if (sheet) {
-      openSignIn({ provider, account: a.id, accountLabel: a.label, machineKey: useStore.getState().active, machine, focusAfter: () => document.querySelector<HTMLElement>(`[data-account="${accountKey(provider, a.id)}"] button`) });
+      openSignIn({ provider, account: a.id, accountLabel: a.label, machineKey: useStore.getState().active, machine, added: another, focusAfter: () => document.querySelector<HTMLElement>(`[data-account="${accountKey(provider, a.id)}"] button, button[data-switch-account="${accountKey(provider, a.id)}"]`) ?? opener.current });
       onClose();
       return;
     }
@@ -589,7 +639,7 @@ function AddSignIn({ provider, onClose }: { provider: ChatProvider; onClose: () 
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (login) return <LoginDialog provider={provider} accountId={login.account.id} label={login.account.label} flow={login.flow} onClose={() => (void refreshAccounts(), onClose())} />;
   if (!another) return null;
-  if (provider === "claude" && sheet) return <AddClaudeAccount onClose={onClose} />;
+  if (sheet) return <AddPlanAccount provider={provider} opener={opener} onClose={onClose} />;
   if (!MULTI_ACCOUNT_PROVIDERS.includes(provider)) {
     return (
       <Dialog title={`${name} is signed in`} onClose={onClose} footer={<button className="btn primary" onClick={onClose}>Done</button>}>
@@ -604,7 +654,7 @@ function AddSignIn({ provider, onClose }: { provider: ChatProvider; onClose: () 
       value=""
       maxLength={40}
       placeholder="e.g. Personal or Work"
-      help={`${name} is signed in already as ${main?.label ?? "Main"}. This adds another account beside it: name it, then sign it in.`}
+      help={`This adds another account beside ${main?.label ?? "Main"}: name it, then sign it in.`}
       saveLabel="Save and sign in"
       onSave={async (label) => {
         const added = await api<AgentAccount>("POST", "/api/accounts", { provider, label });

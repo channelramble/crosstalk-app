@@ -19,17 +19,20 @@ export function withHidden(messages: readonly Message[], ids: Iterable<string>, 
 }
 
 /**
- * What hiding a message did: that its answers went with it, and who knows it anyway. What a model has read, it can't
- * unread; and a file stays where it is, for anyone in that folder to open.
+ * What hiding a message did: that its answers went with it, and who has it. What a model has read, it can't unread; and
+ * a file stays where it is, for anyone in that folder to open.
  */
-export function hiddenWords(m: Pick<Message, "authorKind" | "text">, done: HideResult, hidden: boolean): { level: "info" | "warn"; text: string } {
+export function hiddenWords(m: Pick<Message, "id" | "authorKind" | "text">, done: HideResult, hidden: boolean): { level: "info" | "warn"; text: string } {
   const human = m.authorKind === "human";
-  const answers = done.messages.length - 1;
-  const what = human ? answers === 1 ? "Message and reply" : answers > 1 ? `Message and ${answers} replies` : "Message" : "Reply";
-  if (!hidden) return { level: "info", text: `${what} visible to other models again.` };
-  const knows = done.knows.length ? ` ${listed(done.knows)} already received it.` : "";
-  const files = hasFiles(m.text) || done.messages.some((x) => hasFiles(x.text)) ? " Files in the shared folder are still accessible." : "";
-  return { level: knows || files ? "warn" : "info", text: `${what} hidden from future handoffs.${knows}${files}` };
+  const answers = human ? done.messages.filter((x) => x.authorKind === "agent").length : 0;
+  const withIt = !answers ? "" : answers === 1 ? ", with the answer to it" : `, with the ${answers} answers to it`;
+  if (!hidden) return { level: "info", text: `Other models here can read it again${withIt}.` };
+  // How many models here have it: none in a copy of a group chat, whose messages were for the original's.
+  const kept = done.messages.find((x) => x.id === m.id)?.hiddenFor?.length ?? 1;
+  const keeps = !kept ? "" : !human ? " Only the model that wrote it keeps it." : kept === 1 ? " Only the model it was sent to keeps it." : " Only the models it was sent to keep it.";
+  const knows = done.knows.length ? ` ${listed(done.knows)} ${done.knows.length === 1 ? "has" : "have"} read it already, and can't unread it.` : "";
+  const files = hasFiles(m.text) || done.messages.some((x) => hasFiles(x.text)) ? " The files stay in the chat's folder, where any agent here can open them." : "";
+  return { level: knows || files ? "warn" : "info", text: `Hidden from other models${withIt}.${knows || keeps}${files}` };
 }
 
 /**

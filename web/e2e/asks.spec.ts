@@ -662,7 +662,7 @@ test("when who can be asked can't be looked up, Send to the chat as it is is the
     const hint = page.locator(".ask-check").filter({ hasText: "Couldn't check who you can ask." });
     await hint.getByRole("button", { name: "Send to the chat as it is", exact: true }).click();
     await expect.poll(() => s.sentMessages.length).toBe(1);
-    expect(s.sentMessages).toEqual([{ text: "@opus and @codex is this right?" }]);
+    expect(s.sentMessages).toEqual([{ id: expect.any(String), text: "@opus and @codex is this right?" }]);
     // Nobody was asked on the side: the person chose the chat.
     expect(s.posted).toEqual([]);
     await expect(box).toHaveValue("");
@@ -685,10 +685,10 @@ test("a name typed before the list of who can be asked came: Send waits for it, 
     await expect(page.locator(".ask-chip")).toHaveCount(0);
     const send = page.getByRole("button", { name: "Send", exact: true });
     await send.click();
-    // It says it's checking, Send is off, the draft stays and nothing has gone anywhere.
+    // It says it's checking, Send is off, the box is free for more words and nothing has gone anywhere.
     await expect(page.getByRole("status").filter({ hasText: "Checking who you can ask…" })).toBeVisible();
     await expect(send).toBeDisabled();
-    await expect(box).toHaveValue("@codex is this right?");
+    await expect(box).toHaveValue("");
     expect(s.calls).toEqual([]);
     await snap(page, "32-checking.png");
     // The list comes (the one request, shared): the one named is asked, without a tap; nothing goes to the chat.
@@ -703,7 +703,7 @@ test("a name typed before the list of who can be asked came: Send waits for it, 
   } finally { await s.cleanup(); }
 });
 
-test("a list that doesn't come: after about 8 seconds Send says it couldn't check, sends nothing, and a late answer puts it right", async ({ page, request, token }) => {
+test("a list that doesn't come: after about 8 seconds the draft is back and it says it couldn't check, and a late answer puts it right", async ({ page, request, token }) => {
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 390, height: 844 });
   const s = await scenario(page, request, token);
@@ -764,7 +764,7 @@ test("an empty chat has nothing to ask about: Send says so, with Take off @names
     await box.fill("@codex opinion?");
     await blocked.getByRole("button", { name: "Send to the chat as it is", exact: true }).click();
     await expect.poll(() => s.sentMessages.length).toBe(1);
-    expect(s.sentMessages).toEqual([{ text: "@codex opinion?" }]);
+    expect(s.sentMessages).toEqual([{ id: expect.any(String), text: "@codex opinion?" }]);
     expect(s.calls).toEqual(["message"]);
     expect(s.posted).toEqual([]);
     await expect(box).toHaveValue("");
@@ -872,7 +872,7 @@ test("only names that can't be asked, or a question too long to keep: Send says 
   } finally { await s.cleanup(); }
 });
 
-test("text that only looks like a name goes to the chat as normal text, after the check when the list isn't here yet", async ({ page, request, token }) => {
+test("text that only looks like a name goes to the chat as normal text: at once when no agent here is called that, else after the check", async ({ page, request, token }) => {
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 390, height: 844 });
   const s = await scenario(page, request, token);
@@ -884,25 +884,30 @@ test("text that only looks like a name goes to the chat as normal text, after th
     await s.open();
     const box = messageBox(page);
     const send = page.getByRole("button", { name: "Send", exact: true });
+    // The list of who can be asked isn't here yet, and doesn't matter.
     await box.fill("install @types/react and mail me@example.com");
     await expect.poll(() => s.targets.requests).toBe(1);
     await send.click();
-    await expect(page.getByRole("status").filter({ hasText: "Checking who you can ask…" })).toBeVisible();
-    expect(s.calls).toEqual([]);
-    // The list is here and nobody has that name: it was text all along, and goes to the chat as it is.
-    release();
     await expect.poll(() => s.sentMessages.length).toBe(1);
-    expect(s.sentMessages).toEqual([{ text: "install @types/react and mail me@example.com" }]);
-    expect(s.posted).toEqual([]);
+    expect(s.sentMessages).toEqual([{ id: expect.any(String), text: "install @types/react and mail me@example.com" }]);
     await expect(box).toHaveValue("");
-    // With the list already here there is nothing to wait for; the chat's own agent named is text too.
+    // Codex signed in twice would be called this: nothing goes before the machine has said so.
+    await box.fill("ask @codex-2 about it");
+    await send.click();
+    await expect(page.getByRole("status").filter({ hasText: "Checking who you can ask…" })).toBeVisible();
+    expect(s.calls).toEqual(["message"]);
+    // The list is here and nobody has that name: it was text all along.
+    release();
+    await expect.poll(() => s.sentMessages.length).toBe(2);
+    expect(s.sentMessages[1]).toEqual({ id: expect.any(String), text: "ask @codex-2 about it" });
+    // The chat's own agent named is text too.
     await box.fill("@claude and @types/node too");
     await expect(page.locator(".ask-chip")).toHaveCount(0);
     await expect(send).toBeVisible();
     await send.click();
-    await expect.poll(() => s.sentMessages.length).toBe(2);
-    expect(s.sentMessages[1]).toEqual({ text: "@claude and @types/node too" });
-    expect(s.calls).toEqual(["message", "message"]);
+    await expect.poll(() => s.sentMessages.length).toBe(3);
+    expect(s.sentMessages[2]).toEqual({ id: expect.any(String), text: "@claude and @types/node too" });
+    expect(s.calls).toEqual(["message", "message", "message"]);
     expect(s.posted).toEqual([]);
   } finally { await s.cleanup(); }
 });
@@ -929,7 +934,7 @@ test("another model of the chat's own agent: the line and the button name the mo
   } finally { await s.cleanup(); }
 });
 
-test("while the hub is still answering an ask: text typed meanwhile stays, and a draft the browser reworded meanwhile is still cleared", async ({ page, request, token }) => {
+test("while the hub is still answering an ask: text typed meanwhile stays whole, and the asked words don't stay when the browser rewords them", async ({ page, request, token }) => {
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 390, height: 844 });
   const s = await scenario(page, request, token);
@@ -943,37 +948,33 @@ test("while the hub is still answering an ask: text typed meanwhile stays, and a
     await s.open();
     const box = messageBox(page);
     const ask = page.getByRole("button", { name: "Ask Codex", exact: true });
-    // Typed after the draft while the hub hasn't answered: only the draft goes once the ask is accepted, what came after it stays.
+    const asking = page.getByRole("status").filter({ hasText: "Asking…" });
+    // The next question, typed while the hub hasn't answered, begins like the one on its way.
     let open = hold();
-    await box.fill("@codex opinion?");
+    await box.fill("@codex why?");
     await ask.click();
     await expect.poll(() => s.posted.length).toBe(1);
-    await expect(page.getByRole("status").filter({ hasText: "Asking…" })).toBeVisible();
-    await box.pressSequentially(" and X");
-    await expect(box).toHaveValue("@codex opinion? and X");
-    open();
-    await expect(box).toHaveValue("and X");
-    expect(s.posted).toEqual([{ roomId: s.room.id, messageId: "ref-2", targets: [CODEX.target], note: "opinion?" }]);
-    // The browser reworded the draft's last word meanwhile (an autocorrection committed): the draft that was asked still
-    // goes, so a second tap can't ask it again.
-    open = hold();
-    await box.fill("@codex is this rigth");
-    await ask.click();
-    await expect.poll(() => s.posted.length).toBe(2);
-    await box.fill("@codex is this right");
-    open();
+    await expect(asking).toBeVisible();
     await expect(box).toHaveValue("");
-    await expect(page.getByRole("status").filter({ hasText: "Asking…" })).toHaveCount(0);
-    // ...and what was typed after the reworded word stays.
-    open = hold();
-    await box.fill("@codex is this rigth");
-    await ask.click();
-    await expect.poll(() => s.posted.length).toBe(3);
-    await box.fill("@codex is this right and X");
+    await box.pressSequentially("@codex why? And how");
     open();
-    await expect(box).toHaveValue("and X");
-    expect(s.posted).toHaveLength(3);
-    expect(s.calls).toEqual(["asks", "asks", "asks"]);
+    await expect(asking).toHaveCount(0);
+    await expect(box).toHaveValue("@codex why? And how");
+    expect(s.posted).toEqual([{ roomId: s.room.id, messageId: "ref-2", targets: [CODEX.target], note: "why?" }]);
+    // The browser corrects the last word of what was just asked (an autocorrection committed), which fills the box with it
+    // again: it doesn't stay, so a second tap can't ask it twice.
+    for (const [typed, fixed] of [["is this rigth", "is this right"], ["did you check github", "did you check GitHub"], ["him or i", "him or I"]]) {
+      open = hold();
+      const before = s.posted.length;
+      await box.fill(`@codex ${typed}`);
+      await ask.click();
+      await expect.poll(() => s.posted.length).toBe(before + 1);
+      await box.fill(`@codex ${fixed}`);
+      open();
+      await expect(asking).toHaveCount(0);
+      await expect(box).toHaveValue("");
+    }
+    expect(s.calls).toEqual(["asks", "asks", "asks", "asks"]);
   } finally { await s.cleanup(); }
 });
 

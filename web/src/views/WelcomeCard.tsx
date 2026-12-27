@@ -3,7 +3,7 @@ import { Check } from "lucide-react";
 import { CHAT_PROVIDERS, PROVIDER_INFO, type ChatProvider } from "@crosstalk/shared";
 import { showInSettings } from "../navigation";
 import { useSidebar } from "../sidebar";
-import { agentReady, agentSignedIn, useMachines, useStore } from "../store";
+import { agentOnPlan, agentReady, agentSignedIn, useMachines, useStore } from "../store";
 import { firstChatTarget } from "../newChat";
 import { openSignIn } from "../signInSheet";
 import { PHONE_SIGN_IN } from "../signIn";
@@ -25,12 +25,12 @@ export function WelcomeCard() {
   const setCreating = useSidebar((s) => s.setCreating);
   const machines = useMachines((m) => m.list);
   const [dismissed, setDismissed] = useState(() => welcomeDismissed());
-  // What a new chat starts with: the first agent that's signed in on any machine (the dialog asks which machine), or
-  // for someone with no plan who added an AI service, that service (newChat.ts firstChatTarget). Never an agent that
-  // would open on a signed-out account while a service of theirs could answer.
+  // What a new chat starts with: the first agent that's signed in on any machine (the dialog asks which machine), one on a
+  // plan before one on a paid key, or for someone with no plan who added an AI service, that service (newChat.ts
+  // firstChatTarget). Never an agent that would open on a signed-out account while a service of theirs could answer.
   const services = useChatStarters(false).services;
   const first = firstChatTarget({
-    own: CHAT_PROVIDERS.filter((p) => machines.some((m) => agentSignedIn(m, p))),
+    own: [agentOnPlan, agentSignedIn].flatMap((can) => CHAT_PROVIDERS.filter((p) => machines.some((m) => can(m, p)))),
     services,
     ready: CHAT_PROVIDERS.filter((p) => machines.some((m) => agentReady(m, p))),
   });

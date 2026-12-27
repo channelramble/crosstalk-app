@@ -2,7 +2,7 @@ import { mkdirSync, existsSync, readFileSync, writeFileSync, chmodSync, closeSyn
 import { homedir, hostname } from "node:os";
 import { join, resolve } from "node:path";
 
-export const HUB_VERSION = "0.15.3";
+export const HUB_VERSION = "0.16.0";
 /** A random name for this run of the hub, new at every start. It tells nothing about the machine; the hub knows its own answer by it. */
 export const HUB_RUN = crypto.randomUUID();
 
@@ -20,6 +20,16 @@ export const CONFIG_PATH = join(HOME, "config.json");
 export const SECRETS_PATH = join(HOME, "secrets.json");
 export const RUN_DIR = join(HOME, "run"); // generated MCP configs, per-member files
 export const HOSTNAME = hostname();
+
+/**
+ * A chat on an extra account hands that account's own folder (accounts/claude/<id> in a Crosstalk folder) to every command
+ * its agent runs, so also to a hub started by hand from there, where it would stand for the main sign-in's. A folder of
+ * yours that isn't one of those stays: the agents can be told to use one.
+ */
+for (const name of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_CLI_HOME"]) {
+  const home = /^(.+)[\\/]accounts[\\/]\w+[\\/][^\\/]+[\\/]?$/.exec(process.env[name] ?? "")?.[1];
+  if (home && existsSync(join(home, "crosstalk.db"))) delete process.env[name];
+}
 
 const DEFAULTS: HubConfig = {
   port: Number(process.env.CROSSTALK_PORT || 7420),

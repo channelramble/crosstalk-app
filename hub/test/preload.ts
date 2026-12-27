@@ -6,10 +6,21 @@ import { join } from "node:path";
 import { noteSpawns, runEnds, testBegins, testEnds } from "./standins";
 // A test subprocess must never inherit the live hub's URL, Unix socket or member credentials.
 for (const key of Object.keys(process.env)) if (key.startsWith("CROSSTALK_")) delete process.env[key];
+// Nor the sign-in it was started with. A chat on an extra account hands its folder (CLAUDE_CONFIG_DIR, CODEX_HOME) to every
+// command its agent runs: tests run from there would take that real account for this hub's Main.
+for (const key of Object.keys(process.env)) if (/^(CLAUDE|ANTHROPIC_|CODEX_|OPENAI_|GEMINI_|GOOGLE_)/.test(key)) delete process.env[key];
 process.env.CROSSTALK_HOME = testHome;
+// Claude Code's own folder (~/.claude): never the real one with its conversations, notes, settings and MCP servers.
+process.env.CROSSTALK_CLAUDE_HOME = join(testHome, "claude-home");
+// Codex's (~/.codex): never the real one, nor the Codex app's server that runs there.
+process.env.CROSSTALK_CODEX_HOME = join(testHome, "codex-home");
 process.env.CROSSTALK_WORKSPACES = join(testHome, "workspaces");
 process.env.CROSSTALK_PUBLIC_URL = "";
 process.env.CROSSTALK_INTERNAL_SECRET = "";
+// Free disk space is always the same: a machine that's nearly full puts a warning in every prompt (storage.ts).
+process.env.CROSSTALK_DISK_FREE = String(100 * 1024 ** 3);
+// The build and download caches a hub clears (storage.ts) are in this folder, never this computer's own.
+process.env.CROSSTALK_CACHES_HOME = testHome;
 // Price lists (prices.ts) come only from here: a closed port on this machine, so no test reaches the internet for one.
 process.env.CROSSTALK_PRICES_URL = "http://127.0.0.1:9/prices.json";
 // An API-key account's Claude models (Anthropic's Models API, providers/claude.ts): a closed port too, unless a test starts a fake.

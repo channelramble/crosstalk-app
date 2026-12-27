@@ -2,6 +2,7 @@
 // Minimal Codex app-server for driver tests. With FAKE_CODEX_FREEZE_MARK set, the first turn freezes like a stuck
 // app-server: it ignores SIGTERM and answers nothing more (only SIGKILL ends it). Later processes answer normally.
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { keeper } from "./fake-codex-keeps";
 const out = (o: unknown) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...(o as object) }) + "\n");
 // FAKE_CODEX_HIDDEN_MODELS=1: Codex also has a model it keeps out of its picker ("hide" in its catalog), which model/list
 // gives only with includeHidden. FAKE_CODEX_REFUSE_HIDDEN=1: an older Codex that refuses includeHidden.
@@ -12,6 +13,8 @@ if (process.argv[2] === "debug" && process.argv[3] === "models") {
   process.stdout.write(JSON.stringify({ models: [{ slug: "gpt-test", display_name: "GPT test", context_window: 272000, max_context_window: 872000, effective_context_window_percent: 95, visibility: "list" }, ...(hiddenModels ? [reserve] : [])] }));
   process.exit(0);
 }
+// FAKE_CODEX_KEEPS=1: it keeps its conversations as Codex does, one file each in its sign-in's folder (fake-codex-keeps.ts).
+const keeps = process.env.FAKE_CODEX_KEEPS === "1" ? keeper(out) : null;
 const mark = process.env.FAKE_CODEX_FREEZE_MARK;
 let frozen = false;
 let n = 0;
@@ -83,6 +86,7 @@ for await (const chunk of Bun.stdin.stream()) {
       asks.delete(m.id);
       continue;
     }
+    if (keeps?.(m)) continue;
     switch (m.method) {
       case "initialize":
         // FAKE_CODEX_VERSION: the version its user agent names, as Codex's does (otherwise it says none).
@@ -113,13 +117,14 @@ for await (const chunk of Bun.stdin.stream()) {
       }
       case "thread/read": {
         // FAKE_CODEX_NO_READ=1: threads can't be read (a chat bringing in what was said in the Codex app gets nothing).
+        // FAKE_CODEX_READABLE: they can't be until the file it names is there.
         // FAKE_CODEX_THREAD_TURNS: the thread's turns (JSON), as said in the Codex app. FAKE_CODEX_READ_DELAY: how long
         // a read takes (ms). FAKE_CODEX_READ_LOG: a line is added to this file for each read.
         if (process.env.FAKE_CODEX_READ_LOG) appendFileSync(process.env.FAKE_CODEX_READ_LOG, `${m.params.threadId}\n`);
         const late = m.params.threadId === "th-late" && lateHelper ? [{ id: "late-turn", status: lateHelper.status, items: lateHelper.answer ? [{ type: "agentMessage", id: "late-answer", text: lateHelper.answer }] : [] }] : null;
         const turns = late ?? (process.env.FAKE_CODEX_THREAD_TURNS ? JSON.parse(process.env.FAKE_CODEX_THREAD_TURNS) : [{ id: "helper-turn", status: "inProgress" }]);
         const answer = () =>
-          process.env.FAKE_CODEX_NO_READ === "1"
+          process.env.FAKE_CODEX_NO_READ === "1" || (process.env.FAKE_CODEX_READABLE && !existsSync(process.env.FAKE_CODEX_READABLE))
             ? out({ id: m.id, error: { code: -32600, message: "thread not loaded" } })
             : out({ id: m.id, result: { thread: { id: m.params.threadId, model: process.env.FAKE_CODEX_HELPER_MODEL ?? "gpt-test", reasoningEffort: process.env.FAKE_CODEX_HELPER_EFFORT ?? "medium", turns } } });
         const delay = Number(process.env.FAKE_CODEX_READ_DELAY || 0);
@@ -191,25 +196,48 @@ for await (const chunk of Bun.stdin.stream()) {
         // HELPER_OUTLIVES: the reply starts a helper agent (a thread of its own whose parent is the chat's) and ends while
         // it works. The helper finishes once the file FAKE_CODEX_HELPER_DONE names exists (else after 200 ms): its answer
         // (its last agentMessage, then its turn/completed), with no turn of the chat's running, goes to the mailbox and
-        // starts nothing, as Codex 0.160 does it.
+        // starts nothing, as Codex 0.160 does it. FAKE_CODEX_HELPER_RUNS, FAKE_CODEX_HELPER_EDITS: it asks to run this
+        // command, or to add this file, first, and its answer is what was decided. With LONG_STEP the reply goes on until
+        // it's stopped, which leaves the helper working.
         if (text.includes("HELPER_OUTLIVES")) {
           const helper = "th-late";
+          const goesOn = text.includes("LONG_STEP");
           out({ method: "turn/started", params: { threadId: tid, turn: { id } } });
           out({ method: "thread/started", params: { thread: { id: helper, parentThreadId: tid, agentNickname: "Tests", agentRole: "worker", model: process.env.FAKE_CODEX_MODEL || "gpt-test", reasoningEffort: "medium" } } });
           out({ method: "turn/started", params: { threadId: helper, turn: { id: "late-turn" } } });
           lateHelper = { status: "inProgress" };
           out({ method: "item/agentMessage/delta", params: { threadId: tid, turnId: id, itemId: "a1", delta: "Asked a helper to run the tests." } });
-          out({ method: "turn/completed", params: { threadId: tid, turn: { id, status: "completed" } } });
+          if (!goesOn) out({ method: "turn/completed", params: { threadId: tid, turn: { id, status: "completed" } } });
           void (async () => {
             const done = process.env.FAKE_CODEX_HELPER_DONE;
             if (done) while (!existsSync(done)) await Bun.sleep(20);
             else await Bun.sleep(200);
-            const answer = "The tests pass: 412 of 412.";
+            const at = { threadId: helper, turnId: "late-turn" };
+            const { FAKE_CODEX_HELPER_RUNS: command, FAKE_CODEX_HELPER_EDITS: path } = process.env;
+            if (path) out({ method: "item/started", params: { ...at, item: { type: "fileChange", id: "late-edit", changes: [{ path, kind: { type: "add" }, diff: "" }], status: "inProgress" } } });
+            const asked = command ? ask("item/commandExecution/requestApproval", { ...at, itemId: "late-cmd", kind: "command", command, cwd: "/tmp" }) : path ? ask("item/fileChange/requestApproval", { ...at, itemId: "late-edit" }) : null;
+            const answer = asked ? `Decision: ${(await asked).decision}` : "The tests pass: 412 of 412.";
             out({ method: "item/completed", params: { threadId: helper, turnId: "late-turn", item: { type: "agentMessage", id: "late-answer", text: answer } } });
             lateHelper = { status: "completed", answer };
             out({ method: "turn/completed", params: { threadId: helper, turn: { id: "late-turn", status: "completed" } } });
             mailbox.push({ from: "/root/tests", text: answer });
           })();
+          if (!goesOn) break;
+        }
+        // HELPER_MORE: the agent gives that helper more work, as Codex 0.169 says it: an "interacted" activity on the
+        // chat's thread (no model or effort in it), then a turn of the helper's own, which asks to run a command. The reply
+        // ends once the helper has, with what was decided.
+        if (text.includes("HELPER_MORE")) {
+          const [helper, turnId] = ["th-late", "more-turn"];
+          const item = { type: "subAgentActivity", id: `more-${n}`, kind: "interacted", agentThreadId: helper, agentPath: "/root/tests", model: null, reasoningEffort: null };
+          out({ method: "turn/started", params: { threadId: tid, turn: { id } } });
+          for (const method of ["item/started", "item/completed"]) out({ method, params: { threadId: tid, turnId: id, item } });
+          out({ method: "turn/started", params: { threadId: helper, turn: { id: turnId } } });
+          void ask("item/commandExecution/requestApproval", { threadId: helper, turnId, itemId: "more-cmd", kind: "command", command: "npm test", cwd: "/tmp" }).then((r) => {
+            out({ method: "turn/completed", params: { threadId: helper, turn: { id: turnId, status: "completed" } } });
+            out({ method: "item/agentMessage/delta", params: { threadId: tid, turnId: id, itemId: "i1", delta: `Decision: ${r.decision}` } });
+            out({ method: "turn/completed", params: { threadId: tid, turn: { id, status: "completed" } } });
+          });
           break;
         }
         // OpenAI moves the reply to another model (REROUTE), or the agent starts a helper (SPAWN:<model>:<effort>).

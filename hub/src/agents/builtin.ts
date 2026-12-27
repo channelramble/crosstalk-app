@@ -957,7 +957,7 @@ export class BuiltinDriver implements AgentDriver {
     sink.signal.addEventListener("abort", onStop, { once: true });
     try {
       // The person's message goes in, remembered with its ids so it can be rewound to.
-      const told = this.gone && input.forNew ? input.forNew() : input.systemNote;
+      const told = this.gone && input.forNew ? await input.forNew() : input.systemNote;
       const text = told ? `${told}\n\n---\n\n${input.prompt}` : input.prompt;
       if (input.prompt.trim() === COMPACT_COMMAND) {
         const made = await this.compact(model, this.toolList(await this.browserTools(abort.signal)), sink, abort.signal, totals);

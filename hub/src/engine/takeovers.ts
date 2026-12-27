@@ -5,6 +5,29 @@
 
 import type { Provider, Unfinished } from "@crosstalk/shared";
 
+/** Something an agent is to be told with its next turn, or the one that takes its place: a helper's report, say. */
+export interface News {
+  text: string;
+  /** A helper's report: what it's called where the person sees it, folded under the reply that was told it. */
+  title?: string;
+  /**
+   * The replies it came from (Turn.id): hidden from the agent that would be told, or taken back, they take it along. None:
+   * it says nothing of what was talked about. Absent: that isn't known.
+   */
+  of?: string[];
+  /** The reply that was told it (Turn.id): it's in that agent's conversation, and no reply has gone on from it yet. */
+  read?: string;
+}
+
+/** As one that nobody has been told: for another conversation, or this one gone back to before it. */
+export const unread = ({ read: _by, ...n }: News): News => n;
+
+/** News as it was saved: older versions kept all of it as one text. */
+export function newsOf(saved: unknown): News[] {
+  if (typeof saved === "string") return saved ? [{ text: saved }] : [];
+  return Array.isArray(saved) ? saved.filter((n): n is News => typeof n?.text === "string") : [];
+}
+
 /** One part of the chat a conversation didn't hold and was told of (or is still to be: no `with`). */
 export interface Takeover {
   /** Who answered here until the switch, as people know it ("Claude Code", "Claude Code (Work)"), and on which account. */
@@ -29,18 +52,46 @@ export interface Takeover {
   turn?: string;
   /** The person asked to carry on with that at once: the turn that brings the note is that work. */
   goOn?: boolean;
-  /** What was waiting for the last agent's next reply and nobody had read (a helper's report, say), which went with it. */
-  left?: string;
+  /** What was waiting for the last agent's next reply (a helper's report, say) and nobody had gone on from, until a reply here does. */
+  left?: News[];
   /** What its process still had going, which ended with it, in words: "the command "npm test"". */
-  lost?: string;
+  lost?: News[];
   /** The model couldn't take the note in one go: how many times it has been halved since. */
   halved?: number;
 }
 
+/**
+ * A conversation that goes on with another of the same agent's sign-ins (Claude Code's or Codex's), while its file is still
+ * in the folder of the one that had it: in the member's session, as `moved`, until it's copied (Switches.bring), as the
+ * next reply starts.
+ */
+export interface Moved {
+  /** The folder it's in: Claude Code's projects, or Codex's own. */
+  folder: string;
+  /** Who answered in it, and the chat's newest message as it moved: for the note, if it can't be brought after all. */
+  from: string;
+  was: { provider: Provider; account: string };
+  at: number;
+}
+
+export function movedFrom(session: Record<string, unknown>): Moved | null {
+  const m = session.moved as Moved | undefined;
+  return m && typeof m === "object" && typeof m.folder === "string" && typeof m.at === "number" ? m : null;
+}
+
+/**
+ * The newest message of the chat a conversation has, where that isn't what counts as read: a limit stopped the reply that
+ * took it in (Engine.startWait), or it was put away while it lacked an older one (Standing.newest).
+ */
+export const hadOf = (session: Record<string, unknown>): number => (typeof session.had === "number" ? session.had : 0);
+
 /** The conversation's takeovers, oldest first. */
 export function takeoversOf(session: Record<string, unknown>): Takeover[] {
   const list = session.takeovers;
-  return Array.isArray(list) ? list.filter((t): t is Takeover => !!t && typeof t === "object" && typeof (t as Takeover).since === "number" && typeof (t as Takeover).at === "number") : [];
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((t): t is Takeover => !!t && typeof t === "object" && typeof (t as Takeover).since === "number" && typeof (t as Takeover).at === "number")
+    .map((t) => ({ ...t, ...(t.left ? { left: newsOf(t.left) } : {}), ...(t.lost ? { lost: newsOf(t.lost) } : {}) }));
 }
 
 /** The part it's still to be told of, with its next turn, or null. */
@@ -55,12 +106,22 @@ export function withTakeovers(session: Record<string, unknown>, list: Takeover[]
   return list.length ? { ...rest, takeovers: list } : rest;
 }
 
-/** The part that waited has been told: the note went in with these messages, and covered the chat up to `upTo`. */
-export function told(session: Record<string, unknown>, ids: string[], upTo: number, omitted: number[]): Record<string, unknown> {
+/** The part that waited has been told, to the reply `turn`: the note went in with these messages, and covered the chat up to `upTo`. */
+export function told(session: Record<string, unknown>, ids: string[], upTo: number, omitted: number[], turn: string): Record<string, unknown> {
   const list = takeoversOf(session);
   const last = list.at(-1);
   if (!last || last.with) return session;
-  return withTakeovers(session, [...list.slice(0, -1), { ...last, with: ids, upTo, omitted }]);
+  return withTakeovers(session, [...list.slice(0, -1), { ...last, with: ids, upTo, omitted, ...(last.left ? { left: last.left.map((n) => ({ ...n, read: turn })) } : {}) }]);
+}
+
+/** The news a note told this conversation and no reply has gone on from yet (News.read), and the session without them. */
+export function readIn(session: Record<string, unknown>): { news: News[]; rest: Record<string, unknown> } {
+  const list = takeoversOf(session);
+  const last = list.at(-1);
+  const news = last?.left?.filter((n) => n.read) ?? [];
+  if (!news.length) return { news, rest: session };
+  const { left: _told, ...t } = last!;
+  return { news, rest: withTakeovers(session, [...list.slice(0, -1), t]) };
 }
 
 /**
@@ -82,7 +143,7 @@ export function toldOf(list: Takeover[], m: { seq: number; hiddenAt?: number | n
 }
 
 /** To be told again, after a rewind took the note back. The turn that brought it is gone, so nothing carries on with it. */
-const untold = ({ with: _ids, upTo: _seq, omitted: _omitted, goOn: _on, ...t }: Takeover): Takeover => t;
+const untold = ({ with: _ids, upTo: _seq, omitted: _omitted, goOn: _on, ...t }: Takeover): Takeover => (t.left ? { ...t, left: t.left.map(unread) } : t);
 
 /** How a conversation goes back to just before one of the chat's messages. */
 export type WayBack =

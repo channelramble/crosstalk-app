@@ -870,6 +870,20 @@ a {
   background: var(--human-code-bg);
   color: var(--human-code-text);
 }
+/* A block of code is a panel of its own already: no strip behind its lines. */
+.msg.human .bubble pre code {
+  background: none;
+}
+/* It's cut out of the bubble: some of the page's own colour, which its words read on in every theme. (The system themes
+   draw theirs themselves.) */
+:root:not([data-era]) .msg.human .bubble {
+  --code-bg: color-mix(in srgb, var(--bg) 30%, transparent);
+}
+/* The quiet words of a theme are measured on the page, not on your bubble: a quote and a code block's labels take the
+   message's own colour there. */
+.msg.human .bubble :is(blockquote, .codeblock-lang, .codeblock-lines, .codeblock-copy) {
+  color: inherit;
+}
 .msg.system {
   justify-content: center;
   padding: 8px 0;
@@ -1124,6 +1138,31 @@ a {
   min-height: 22px;
   line-height: 1.4;
   font-size: 15px;
+}
+/* An iPhone's or iPad's field while its keyboard comes up, and the picture of it that's seen meanwhile (pageStill.ts). */
+[data-unseen] {
+  opacity: 0 !important;
+}
+.field-copy {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 2147483647;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  white-space: pre;
+  pointer-events: none;
+}
+.field-copy.lines {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.field-copy > span {
+  display: block;
+  flex: 1;
+  min-width: 0;
 }
 /* Grow without collapsing the focused box to one row on every edit while iOS is revealing the caret. */
 :root.ios-viewport .composer textarea {
@@ -2620,7 +2659,7 @@ a {
 }
 .usage-line {
   display: grid;
-  grid-template-columns: 92px 1fr auto;
+  grid-template-columns: min(92px, 30%) minmax(26px, 1fr) auto;
   align-items: center;
   gap: 8px;
   font-size: 12.5px;
@@ -2633,6 +2672,7 @@ a {
 }
 .usage-pct {
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .link-btn {
   border: 0;
@@ -3861,12 +3901,13 @@ h1 .api-badge {
   cursor: pointer;
 }
 @media (hover: hover) {
-  .link-action:hover:not(:disabled) {
+  .link-action:hover:not(:disabled):not([aria-disabled="true"]) {
     background: var(--surface);
     color: var(--text);
   }
 }
-.link-action:disabled {
+.link-action:disabled,
+.link-action[aria-disabled="true"] {
   opacity: 0.4;
   cursor: default;
 }
@@ -4129,7 +4170,8 @@ h1 .api-badge {
     color: var(--text);
   }
 }
-.msg.relay .relay-unsend {
+.msg.relay .relay-actions {
+  gap: 4px;
   margin-top: 4px;
   opacity: 0.7;
 }
@@ -4436,6 +4478,10 @@ a.get-repo {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+/* Closer together, so all three stand in one row on a phone. */
+.limit-wait .link-action {
+  padding-inline: 8px;
 }
 .not-answered {
   align-self: flex-end;

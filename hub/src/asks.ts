@@ -18,6 +18,7 @@ import {
   CHAT_PROVIDERS,
   DEFAULT_ACCOUNT,
   PROVIDER_INFO,
+  askHandleOf,
   limitResetTime,
   memberAccount,
   type AgentAccount,
@@ -201,20 +202,9 @@ const toAsk = (r: Row): Ask => ({
 
 // ------------------------------------------------------------------------------------------------ small pure things
 
-/**
- * What to type after @ for an account's agent: the agent's own name for its main sign-in ("claude", "codex"), else a
- * short slug of the account's name ("kimi", "local-qwen"); never one already `taken` (the next gets "-2", "-3"...).
- */
+/** What to type after @ for an account's agent (askHandleOf); never one already `taken` (the next gets "-2", "-3"...). */
 export function askHandle(provider: ChatProvider, account: string, label: string, taken: ReadonlySet<string> = new Set()): string {
-  const own = PROVIDER_INFO[provider].defaultHandle;
-  const slug = label
-    .toLowerCase()
-    .normalize("NFKD")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+/, "")
-    .slice(0, 24)
-    .replace(/-+$/, "");
-  const base = account === DEFAULT_ACCOUNT ? own : slug || own;
+  const base = askHandleOf(provider, account, label);
   let handle = base;
   for (let n = 2; taken.has(handle); n++) handle = `${base}-${n}`;
   return handle;

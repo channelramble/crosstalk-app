@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { ChevronRight, Laptop, Plus, RefreshCw, Settings } from "lucide-react";
-import { settingsPath, PROVIDER_INFO, isServiceOnlyAgent, slugHandle, type ChatProvider, type ServiceAgent, type LocalSession, type PromptTemplate, type Room, type RoomDefaults } from "@crosstalk/shared";
+import { settingsPath, PROVIDER_INFO, isPlan, isServiceOnlyAgent, limitResetTime, slugHandle, type ChatProvider, type ServiceAgent, type LocalSession, type PromptTemplate, type Room, type RoomDefaults } from "@crosstalk/shared";
 import { agentReady, usesApiKey, useMachines, useStore } from "../store";
 import { MachinePicker, useMachineName } from "./MachinePicker";
-import { accountKey, isClaudePlan } from "../accounts";
+import { accountKey } from "../accounts";
 import { useCatalog } from "../useCatalog";
 import { choiceWords } from "./AppSettings";
 import { serviceWhere, serviceWhereWords } from "../chatIdentity";
 import { showInSettings } from "../navigation";
 import { accountAnswers, agentStarters, answeringChoice, newChatAccount, serverModelOptions, targetChoice, type NewChatTarget } from "../newChat";
 import { StarterList, useChatStarters } from "./NewChatMenu";
+import { accountOut, outWords } from "../switchAgent";
 import { agentCanRun, noDot, openCodeUnusable, routeMissing } from "../services";
 import { api, ApiError } from "../api";
 import { usePlanMeters } from "./HomeScreen";
@@ -276,15 +277,14 @@ export function NewChatDialog({ target, folders = [], onClose }: { target: NewCh
   const [picked, setPicked] = useState<Picked | null>(null);
   const [message, setMessage] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
-  // Read by answers that belong to an earlier render (the defaults come after a pick): the pick, and your defaults.
+  // Read by answers that belong to an earlier render (the defaults come after a pick): the pick, your saved defaults, what
+  // New chat opened with (they can differ: onTarget), and the account you ticked since.
   const pickedNow = useRef<Picked | null>(null);
-  const defaultsNow = useRef<AgentChoice | null>(null);
+  const [saved, setSaved] = useState<AgentChoice | null>(null);
+  const opened = useRef<AgentChoice | null>(null);
+  const ticked = useRef<string | null>(null);
   /** The machine picked, as a template from `machine` goes on it (templates.ts withTemplate). */
-  const here = (machine: string): TemplateHere => ({
-    ownMachine: machine === active,
-    hasAccount: (id) => Object.values(selected?.accounts ?? {}).some((a) => a.provider === agent && a.id === id),
-    mainReady: !!selected?.providers[agent]?.installed && !!selected.providers[agent]?.signedIn,
-  });
+  const here = (machine: string): TemplateHere => ({ ownMachine: machine === active, account: (id) => selected?.accounts[accountKey(agent, id)] });
   // The folder picked is a template's: another template without one, or None, takes it back (one you pick stays).
   const templateFolder = useRef(false);
   const pickFolder = (value: string, typed?: string) => {
@@ -301,18 +301,30 @@ export function NewChatDialog({ target, folders = [], onClose }: { target: NewCh
     pickFolder(t.folder, "");
     templateFolder.current = true;
   };
+  /** Until when an account here is out of messages: undefined while it can answer, null when nothing says until when. */
+  const outOf = (id: string) => accountOut(agent, id, selected ?? {});
   /**
    * What a service or a server fixes, whatever the saved defaults say (newChat.ts targetChoice). An agent's own New chat
-   * fixes nothing, but never opens on a signed-out account while another of its accounts can answer (answeringChoice).
+   * fixes nothing, but doesn't open on an account that can't answer while another of its accounts can (answeringChoice).
    */
   const onTarget = (base: AgentChoice): AgentChoice =>
-    target.kind === "agent" ? answeringChoice(base, agent, Object.values(selected?.accounts ?? {}), selected?.providers[agent]?.signedIn) : targetChoice(base, target);
+    target.kind === "agent" ? answeringChoice(base, agent, Object.values(selected?.accounts ?? {}), selected?.providers[agent]?.signedIn, (a) => outOf(a.id) !== undefined) : targetChoice(base, target);
+  /** What a template goes on, and what's left when it's taken off: your defaults, on the account you ticked. */
+  const mine = () => opened.current && (ticked.current ? newChatAccount(opened.current, ticked.current, saved) : opened.current);
   /** Your defaults, with the picked template on them (and its folder, on its own machine). */
   const fromDefaults = (base: AgentChoice) => {
-    defaultsNow.current = onTarget(base);
+    setSaved(base);
+    opened.current = onTarget(base);
     const p = pickedNow.current;
-    setChoice(p ? withTemplate(p.template, defaultsNow.current, here(p.machine)) : defaultsNow.current);
+    setChoice(p ? withTemplate(p.template, opened.current, here(p.machine)) : opened.current);
     if (p && p.machine === active) takeFolder(p.template);
+  };
+  /** An account tapped: with your saved model when it's for that one, and a picked template's unless that names an account itself. */
+  const tick = (base: AgentChoice, id: string) => {
+    ticked.current = id;
+    const on = newChatAccount(base, id, saved);
+    const p = pickedNow.current;
+    setChoice(p && !p.template.account ? withTemplate(p.template, on, here(p.machine)) : on);
   };
 
   const request = useRef(0);
@@ -329,7 +341,9 @@ export function NewChatDialog({ target, folders = [], onClose }: { target: NewCh
   };
   useEffect(() => {
     setChoice(null);
-    defaultsNow.current = null;
+    setSaved(null);
+    opened.current = null;
+    ticked.current = null;
     templateFolder.current = false;
     setFolder(NEW_FOLDER);
     loadDefaults();
@@ -350,8 +364,9 @@ export function NewChatDialog({ target, folders = [], onClose }: { target: NewCh
   };
 
   /**
-   * Fills New chat in from a template (`value`: TemplatePick's), or takes it off ("None": back to your defaults). None, and
-   * a template for any agent, give back the agent New chat was opened for (another template's may have taken its place).
+   * Fills New chat in from a template (`value`: TemplatePick's), or takes it off ("None": back to your defaults, on the
+   * account you ticked). None, and a template for any agent, give back the agent New chat was opened for (another
+   * template's may have taken its place).
    */
   const pick = (value: string) => {
     const at = parsePick(value);
@@ -364,7 +379,7 @@ export function NewChatDialog({ target, folders = [], onClose }: { target: NewCh
       setMessage("");
       // Another agent's defaults come with it (the effect above); the same agent's are back at once.
       if (agent !== provider) setAgent(provider);
-      else if (defaultsNow.current) setChoice(defaultsNow.current);
+      else if (opened.current) setChoice(mine());
       takeFolder(null);
       return;
     }
@@ -377,13 +392,13 @@ export function NewChatDialog({ target, folders = [], onClose }: { target: NewCh
       // That machine's defaults for that agent come first (the effect above): the template goes on them there.
       setActive(next.machine);
       setAgent(nextAgent);
-    } else if (defaultsNow.current) {
-      setChoice(withTemplate(t, defaultsNow.current, here(next.machine)));
+    } else if (opened.current) {
+      setChoice(withTemplate(t, mine()!, here(next.machine)));
       takeFolder(t);
     }
   };
   // What of the picked template isn't used on the machine picked, and why.
-  const note = picked ? templateNote(picked.template, here(picked.machine), machines.find((m) => m.key === picked.machine)?.name ?? "another machine") : null;
+  const note = picked ? templateNote(picked.template, choice?.account ?? "default", here(picked.machine), machines.find((m) => m.key === picked.machine)?.name ?? "another machine") : null;
   // What the template's first message says once its blanks are filled in (all of them, to start).
   const firstMessage = picked ? fillBlanks(message, values).trim() : "";
   const blanksLeft = picked ? emptyBlanks(message, values).length : 0;
@@ -398,14 +413,15 @@ export function NewChatDialog({ target, folders = [], onClose }: { target: NewCh
   // only answer with an error, so Start gives way to the way to sign it in. A service or a server is its own account,
   // with nothing to sign in to.
   const chosen = choice && target.kind === "agent" ? selected?.accounts[accountKey(agent, choice.account)] : undefined;
-  // With multiple Claude plans, make the account visible even when More options is closed. Keep keys and services
-  // selectable here too, but never change the account of a chat opened directly from a service.
-  const claudeAccounts = agent === "claude" && target.kind === "agent" ? Object.values(selected?.accounts ?? {}).filter((a) => a.provider === agent) : [];
-  const showPlans = claudeAccounts.filter(isClaudePlan).length > 1;
+  // Who answers is asked at the top, not under More options, when the agent has several plans, or when your usual account
+  // can't answer now and there are others (keys and services too). Never for a chat opened on a service.
+  const accounts = target.kind === "agent" ? Object.values(selected?.accounts ?? {}).filter((a) => a.provider === agent) : [];
+  const usual = accounts.find((a) => a.id === saved?.account);
+  const showAccounts = accounts.filter(isPlan).length > 1 || (accounts.length > 1 && !!usual && (usual.signedIn === false || outOf(usual.id) !== undefined));
   // What More options holds now, said on its closed row: the name you gave, then the account (when it isn't the main
   // one), model, effort and permissions the chat starts with.
   const { catalog: moreCatalog } = useCatalog(agent, choice?.account ?? "default", selected?.conn);
-  const moreAccount = !showPlans && choice && choice.account !== "default" && !service && !server ? selected?.accounts[accountKey(agent, choice.account)]?.label ?? null : null;
+  const moreAccount = !showAccounts && choice && choice.account !== "default" && !service && !server ? selected?.accounts[accountKey(agent, choice.account)]?.label ?? null : null;
   const moreWords = [named || null, choice ? choiceWords(agent as ChatProvider, choice, moreCatalog?.models ?? [], { permissions: true, account: moreAccount }) : defaultsError ? null : "Loading your defaults…"].filter(Boolean).join(" · ");
   const moreOpen = more || !!picked || !!defaultsError;
   const toggleMore = (open: boolean) => {
@@ -420,6 +436,8 @@ export function NewChatDialog({ target, folders = [], onClose }: { target: NewCh
     }
   };
   const signedOut = target.kind === "agent" && !!choice && selected?.status === "open" && accountAnswers(Object.values(selected.accounts), agent, choice.account, selected.providers[agent]?.signedIn) === false;
+  const outNow = target.kind === "agent" && choice && !signedOut ? outOf(choice.account) : undefined;
+  const answers = chosen && accounts.length > 1 ? `${info.name} (${chosen.label})` : info.name;
   const onMachine = machines.length > 1 && selected ? ` on ${selected.name}` : "";
   const canStart = !busy && !!choice && !!selected && selected.status === "open" && !serviceMissing && !agentMissing && !signedOut && !(folder === OTHER_FOLDER && !path.trim()) && blanksLeft === 0;
   const start = async () => {
@@ -475,6 +493,11 @@ export function NewChatDialog({ target, folders = [], onClose }: { target: NewCh
                 : !selected?.providers[agent]?.installed
                   ? `${info.name} isn't installed${onMachine} yet, so it couldn't answer.`
                   : `${chosen && chosen.id !== "default" ? `${info.name}'s ${chosen.label} account` : info.name} isn't signed in${onMachine}, so it couldn't answer. Sign in, then start the chat.`}
+            </p>
+          )}
+          {outNow !== undefined && (
+            <p role="status" className="dialog-foot-note">
+              {`${answers} is out of messages ${outNow === null ? "for now, so it may not answer yet" : `until ${limitResetTime(outNow)}, so it can't answer before then`}.`}
             </p>
           )}
           <button className="btn" onClick={() => requestClose()}>
@@ -572,9 +595,9 @@ export function NewChatDialog({ target, folders = [], onClose }: { target: NewCh
           <span className="help">{ready ? `${shownName} runs on this machine, in its folders.` : unusable ? `${noDot(unusable)}. Install is under ${info.name} in Settings, with this machine picked.` : onlyOnServices ? `${info.name} isn't installed on this machine yet: install it from Settings with this machine picked.` : `${info.name} isn't signed in on this machine yet: sign it in from Settings with this machine picked.`}</span>
         </label>
       )}
-      {showPlans && choice && (
+      {showAccounts && choice && (
         <Part title="Account">
-          <AccountCards accounts={claudeAccounts} value={choice.account} onChange={(id) => setChoice(newChatAccount(choice, id))} disabled={busy} />
+          <AccountCards accounts={accounts} value={choice.account} onChange={(id) => tick(choice, id)} disabled={busy} out={(a) => outWords(outOf(a.id))} />
         </Part>
       )}
       <FolderPicker
@@ -624,14 +647,14 @@ export function NewChatDialog({ target, folders = [], onClose }: { target: NewCh
         </label>
         {choice ? (
           <AgentOptions
-            key={`${active}|${agent}|${target.kind}|${showPlans ? choice.account : ""}`}
+            key={`${active}|${agent}|${target.kind}|${showAccounts ? choice.account : ""}`}
             provider={agent}
             value={choice}
-            onChange={setChoice}
+            onChange={(v) => (v.account === choice.account ? setChoice(v) : tick(v, v.account))}
             connection={selected?.conn}
             accountList={selected?.accounts}
             // A service is the chat's identity: changing the account here would make it another chat. Its own settings can.
-            showAccount={!service && !server && !showPlans}
+            showAccount={!service && !server && !showAccounts}
             offer={server ? serverModelOptions(server.models) : undefined}
             starting
             cards

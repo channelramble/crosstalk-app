@@ -222,6 +222,8 @@ test.describe("on a computer", () => {
   test("Alt+N opens New chat with its first choice ready, and Esc closes it", async ({ page }) => {
     await open(page, "$long");
     await expect(page.locator(".csb-new")).toHaveAttribute("title", /^New chat \(/);
+    // Greyed out until the agents are known, and the shortcut does what the button would.
+    await expect(page.locator(".csb-new")).toBeEnabled();
     await page.keyboard.press("Alt+n");
     const menu = page.getByRole("menu", { name: "New chat" });
     await expect(menu).toBeVisible();

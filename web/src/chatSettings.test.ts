@@ -41,12 +41,25 @@ test("the sheet opens at the section a chip names, inside its agent's block in a
   expect(foldKey("chat", "m1")).toBe("chat");
 });
 
-test("what will happen is said before the choice: next reply, after this reply, or a fresh start", () => {
-  expect(whenWords("settings", member(), "Claude Code")).toBe("A change applies from Claude Code's next reply. The chat carries on as it is.");
-  expect(whenWords("permissions", member(), "Codex")).toBe("A change applies from Codex's next reply.");
-  expect(whenWords("settings", member({ status: "working" }), "Claude Code")).toBe("Claude Code is replying now. A change here applies once this reply ends.");
-  expect(whenWords("account", member(), "Claude Code")).toBe("Switching accounts starts Claude Code fresh: it forgets what was said so far. The messages stay.");
-  expect(whenWords("account", member({ status: "thinking" }), "Claude Code")).toEndWith("It happens once Claude Code finishes this reply.");
+test("what will happen is said before the choice: next reply, once what's at work is done, or a fresh start", () => {
+  const replying = member({ status: "working" });
+  expect(whenWords("settings", member(), "Claude Code", false)).toBe("A change applies from Claude Code's next reply. The chat carries on as it is.");
+  expect(whenWords("settings", replying, "Claude Code", false)).toBe("A change applies once Claude Code finishes this reply.");
+  expect(whenWords("settings", replying, "Claude Code", true)).toBe("A change applies once Claude Code and its helpers finish.");
+  // Only helpers are at work: no reply runs, though the status says "working" once a change waits for them.
+  expect(whenWords("settings", member(), "Claude Code", true)).toBe("A change applies once Claude Code's helpers finish.");
+  expect(whenWords("settings", member({ status: "working", statusDetail: "Finishing helpers before your new settings apply" }), "Claude Code", true)).toBe("A change applies once Claude Code's helpers finish.");
+  expect(whenWords("account", member(), "Claude Code", false)).toBe("Switching accounts starts Claude Code fresh: it forgets what was said so far. The messages stay.");
+  expect(whenWords("account", member({ status: "thinking" }), "Claude Code", false)).toEndWith("It happens once Claude Code finishes this reply.");
+});
+
+test("what an agent may do: the words are about the pick above them, and Codex may do more without waiting for its helpers", () => {
+  const codex = (m: Partial<Member> = {}) => member({ provider: "codex", ...m });
+  expect(whenWords("permissions", codex(), "Codex", false)).toBe("What you pick above applies from Codex's next reply.");
+  expect(whenWords("permissions", codex({ status: "working" }), "Codex", false)).toBe("What you pick above applies once Codex finishes this reply.");
+  expect(whenWords("permissions", codex(), "Codex", true)).toBe("Allowing more applies from Codex's next reply. Allowing less applies once Codex's helpers finish.");
+  expect(whenWords("permissions", codex({ status: "working" }), "Codex", true)).toBe("Allowing more applies once Codex finishes this reply. Allowing less applies once Codex and its helpers finish.");
+  expect(whenWords("permissions", member(), "Claude Code", true)).toBe("What you pick above applies once Claude Code's helpers finish.");
 });
 
 test("a change that waits says what it waits for", () => {

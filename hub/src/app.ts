@@ -55,7 +55,8 @@ import { PtyManager } from "./pty";
 import { Push } from "./push";
 import { Computers } from "./computers";
 import { cleanupUploads, shareImages } from "./uploads";
-import { Chats } from "./chats";
+import { nameFrom, namedAfter } from "./chatName";
+import { Chats, NEW_CHAT } from "./chats";
 import { dropForkCopies } from "./duplicate";
 import { Storage, diskSpace } from "./storage";
 import { Machines } from "./machines";
@@ -225,7 +226,8 @@ export class App {
       carryOnAfterLimit: () => this.hubSettings().carryOnAfterLimit !== false,
       // New replies wait while the machine is nearly out of memory and agents are what fills it (memory.ts).
       memoryHold: () => this.memory?.holding() ?? false,
-      accountLabel: (m) => this.accountLabelOf(m),
+      accountLabel: (m) => this.providers.nameBeside(m.provider, memberAccount(m)),
+      signedInAs: (m) => this.providers.signedInAs(m.provider, memberAccount(m)),
       onLimitWait: (e) => this.limitNote(e.kind, e.room, e.wait),
       chatContext: (room, member) => this.chats.context(room, member),
       afterTurn: (room, member) => this.chats.afterTurn(room, member),
@@ -238,7 +240,11 @@ export class App {
         this.switches.forget(id);
       },
       takeoverNote: (room, member, takeover, prompted) => this.switches.note(room, member, takeover, prompted),
+      recordDue: (memberId) => this.switches.recordDue(memberId),
       wentBack: (member, fromSeq) => this.switches.wentBack(member, fromSeq),
+      bringConversation: (room, member) => this.switches.bring(room, member),
+      copyConversation: (room, member, turn) => this.switches.copyConversation(room, member, turn),
+      tellAgain: (room, member) => this.switches.tellAgain(room, member),
       endpointFor: (m) => this.endpointFor(m.provider, memberAccount(m), m.model),
       checkFolder: (room) => this.checkFolder(room),
       checkBudget: (_room, m) => this.spend.checkBudget(m.provider, memberAccount(m)),
@@ -401,6 +407,8 @@ export class App {
       kvGet: (key) => this.store.kvGet(key),
       kvSet: (key, value) => this.store.kvSet(key, value),
       workspaceRoot: opts.config.workspaceRoot,
+      // Tests' hubs clear a folder of their own: what this looks after is in the home folder of whoever runs them.
+      home: process.env.CROSSTALK_CACHES_HOME || undefined,
       execPath: process.execPath,
       onStatus: (status) => this.bus.emit({ t: "storage", status }),
       onLow: (s) =>
@@ -550,7 +558,7 @@ export class App {
   private limitWarnings = new LimitWarnings({
     kvGet: (k) => this.store.kvGet(k),
     kvSet: (k, v) => this.store.kvSet(k, v),
-    accountLabel: (p, id) => (id === DEFAULT_ACCOUNT ? null : this.providers.accounts().find((a) => a.provider === p && a.id === id)?.label ?? null),
+    accountLabel: (p, id) => this.providers.nameBeside(p, id),
     notice: (text) => this.bus.emit({ t: "notice", level: "warn", text }),
     push: (note) => void this.push.send(note),
   });
@@ -601,13 +609,6 @@ export class App {
         }, 800);
       }
     }
-  }
-
-  /** What to call a member's account in a limit's words ("Work"); null for the agent's own sign-in. */
-  private accountLabelOf(m: Member): string | null {
-    const id = memberAccount(m);
-    if (id === DEFAULT_ACCOUNT) return null;
-    return this.providers.accounts().find((a) => a.provider === m.provider && a.id === id)?.label ?? null;
   }
 
   /**
@@ -685,6 +686,7 @@ export class App {
       switches: true,
       hides: true,
       commandAutoAccept: true,
+      sendIds: true,
       screen: { ready: this.screen.ready(), agents: this.screen.agentsAllowed() },
       update: this.updater.status(),
       release: this.selfUpdate.brief(),
@@ -943,10 +945,9 @@ export class App {
       if (t.who !== undefined) {
         if (!Array.isArray(t.who)) delete next.teamwork.who;
         else {
-          const all = this.providers.accounts();
           const seen = new Set<string>();
           next.teamwork.who = t.who
-            .filter((w) => !!w && typeof w.provider === "string" && typeof w.account === "string" && (CHAT_PROVIDERS as readonly string[]).includes(w.provider) && all.some((a) => a.provider === w.provider && a.id === w.account))
+            .filter((w) => !!w && typeof w.provider === "string" && typeof w.account === "string" && (CHAT_PROVIDERS as readonly string[]).includes(w.provider) && this.providers.hasAccount(w.provider, w.account))
             .filter((w) => !seen.has(`${w.provider}:${w.account}`) && !!seen.add(`${w.provider}:${w.account}`))
             .map((w) => ({ provider: w.provider, account: w.account }));
         }
@@ -1263,16 +1264,21 @@ export class App {
 
   /**
    * Edits or unsends one of your messages in a chat (Engine.reviseMessage): when the agent had read it, the chat goes
-   * back to just before it. The replies that leave the chat take their steps and errors with them.
+   * back to just before it. The replies that leave the chat take their steps and errors with them, and a chat named after
+   * this message gets its name from what it says now.
    */
   async reviseMessage(messageId: string, text: string | null, by: string): Promise<{ removed: string[]; sent: Message | null }> {
-    const roomId = this.store.getMessage(messageId)?.roomId;
-    const r = await this.engine.reviseMessage(messageId, text, by);
-    if (roomId) {
+    const m = this.store.getMessage(messageId);
+    const room = m && this.store.getRoom(m.roomId);
+    const named = room && namedAfter(this.store, room, m);
+    const r = await this.engine.reviseMessage(messageId, text, by, () => {
+      if (named) this.updateRoom(room.id, { name: nameFrom(text ?? "") || NEW_CHAT });
+    });
+    if (room) {
       // Questions the agent asked without waiting in the replies that left go with them.
-      this.engine.closeRewoundQuestions(roomId);
-      const turns = this.store.deleteTurnsWithoutReplies(roomId);
-      if (turns.length) this.bus.emit({ t: "turns.removed", roomId, ids: turns });
+      this.engine.closeRewoundQuestions(room.id);
+      const turns = this.store.deleteTurnsWithoutReplies(room.id);
+      if (turns.length) this.bus.emit({ t: "turns.removed", roomId: room.id, ids: turns });
     }
     return r;
   }
@@ -1595,6 +1601,7 @@ export class App {
     this.updater.stop();
     this.selfUpdate.stop();
     this.claudeUpdates.stop();
+    this.providers.stop();
     this.push.stopRetries();
     this.busy?.stop();
     this.storage.stop();

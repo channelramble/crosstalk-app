@@ -12,6 +12,8 @@ function project(root: string, id: string): Room {
 }
 
 const request = () => new Request("http://localhost/", { method: "POST", body: "contents" });
+/** One pixel. */
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jfsoAAAAASUVORK5CYII=", "base64");
 
 test("duplicating a chat keeps the attachment and its local path when the name contains quotes", async () => {
   const root = mkdtempSync(join(tmpdir(), "ct-copy-name-"));
@@ -45,12 +47,53 @@ test("shortening a long upload name never cuts an emoji in half or loses the ext
   }
 });
 
+test("a picture whose name has a parenthesis that stays open is shown, and never takes another link in", () => {
+  const root = mkdtempSync(join(tmpdir(), "ct-image-open-"));
+  try {
+    const room = project(root, "images");
+    const names = ["half (done.png", "plain.png"];
+    for (const name of names) writeFileSync(join(room.cwd, name), PNG);
+    const text = (half: string, plain: string) => [
+      `![a](${half}) and [b](${half} "Title")`,
+      `See [1](the list (short) and ![a](${plain}) (new)`,
+      `See [1](the list (short and ![a](${plain})`,
+    ].join("\n\n");
+    const out = shareImages(room, text(...(names as [string, string])));
+    const copies = readdirSync(join(room.cwd, ".crosstalk", "uploads"));
+    const urls = names.map((name) => getUpload(room, copies.find((c) => c.endsWith(name))!).url);
+    expect(out).toBe(text(...(urls as [string, string])));
+    // Wrapped in a link, once.
+    expect(shareImages(room, `[![a](${names[0]})](${names[0]})`)).toMatch(/^!\[a\]\(\/api\/rooms\/images\/uploads\/[^()]+\)$/);
+    // An escaped bracket starts no link.
+    expect(shareImages(room, "\\[a](plain.png)")).toBe("\\[a](plain.png)");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a reply made of brackets, parentheses, quotes or spaces is read at once, however long it is", () => {
+  const room = { id: "odd", cwd: "/nowhere" } as Room;
+  const pieces = ["[", "![", "[![", "[a](", "![a](", "[a](<", "[a](b \"", "[a](b (", "(", "(a) ", "(a", " ", "\n", "b ", "\\", "\\[", "\"", "](", "[![a](b)](", "`", "~~~"];
+  for (const start of ["", "[a](", "[![a](b ("]) {
+    for (const piece of pieces) {
+      // What would take minutes on the long text takes too long on the short one already.
+      for (const size of [2_000, 100_000]) {
+        const text = `${start}${piece.repeat(size / piece.length)}](`;
+        const from = performance.now();
+        shareImages(room, text);
+        const took = performance.now() - from;
+        if (took > 500) throw new Error(`${size} characters of ${JSON.stringify([start, piece])} took ${Math.round(took)} ms`);
+      }
+    }
+  }
+}, 30_000);
+
 test("a repeated image link with a numbered filename is shared once, including when wrapped in a link", () => {
   const root = mkdtempSync(join(tmpdir(), "ct-image-name-"));
   try {
     const room = project(root, "images");
     const name = "picture (2).png";
-    writeFileSync(join(room.cwd, name), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jfsoAAAAASUVORK5CYII=", "base64"));
+    writeFileSync(join(room.cwd, name), PNG);
     const result = shareImages(room, `![a](${name} "Title") [![b](${name})](${name})`);
     expect(result).toContain("/api/rooms/images/uploads/");
     const copies = readdirSync(join(room.cwd, ".crosstalk", "uploads"));

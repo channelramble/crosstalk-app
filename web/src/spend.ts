@@ -290,16 +290,18 @@ export function groupSpendLine(c: ChatSpend | null | undefined, member: Agent, a
     const part = lineFigures(c, member, true);
     const names = agents.filter(same).map((m) => `@${m.handle}`);
     if (!names.length) names.push(`@${member.handle}`);
-    const who = names.length < 2 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-    return chatSpendLine(part, account?.kind === "signin", !!account?.flat, `${who} in this chat`);
+    return chatSpendLine(part, account?.kind === "signin", !!account?.flat, `${listed(names)} in this chat`);
   }
   const all = agents.length ? agents : [member];
   const accounts = all.map((m) => accountOfMember(figures, m));
   return chatSpendLine(c, accounts.every((a) => a?.kind === "signin"), accounts.every((a) => !!a?.flat));
 }
 
-/** What a group chat's line calls its spend that is no agent's part (`groupRestLine`). */
+/** What a chat's line calls its spend that is no agent's part (`groupRestLine`). */
 export const GROUP_REST = "Asks and earlier accounts in this chat";
+
+/** "@claude", "@claude and @opus", "@claude, @opus and @keys". */
+const listed = (names: readonly string[]) => (names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
 
 type Part = NonNullable<ChatSpend["byAccount"]>[number];
 
@@ -329,9 +331,10 @@ export function groupRestFigures(c: ChatSpend | null | undefined, agents: readon
  * said the way an agent's part would be: what plan sign-ins used is what it would cost, covered by the plan and never
  * added to what was billed ("…: $3.10, plus ≈$1.20 at API prices, included in your plan"), and a service charging one flat
  * fee for the month adds nothing reply by reply. An account the figures don't have counts as billed: a plan covers only
- * what is known to be a plan's. Null when there is none.
+ * what is known to be a plan's. Null when there is none. `before`: who it was, when all of it is the agents' that answered
+ * before a switch ("Claude Code, earlier in this chat: …").
  */
-export function groupRestLine(c: ChatSpend | null | undefined, agents: readonly Pick<Member, "provider" | "config">[], figures: AccountSpend[] | null | undefined): string | null {
+export function groupRestLine(c: ChatSpend | null | undefined, agents: readonly Pick<Member, "provider" | "config">[], figures: AccountSpend[] | null | undefined, before: readonly string[] = []): string | null {
   const rest = groupRest(c, agents);
   if (!rest.length) return null;
   const of = (p: Part) => figures?.find((a) => a.provider === p.provider && a.account === p.account);
@@ -344,5 +347,5 @@ export function groupRestLine(c: ChatSpend | null | undefined, agents: readonly 
   if (priced(plan)) words.push(figureWords(addParts(plan), true, false));
   // Nothing with a price: a dash, said to be covered when nothing in it is billed.
   if (!words.length) words.push(billed.length ? "—" : `— · ${PLAN_INCLUDED}`);
-  return `${GROUP_REST}: ${words.join(", plus ")}`;
+  return `${before.length ? `${listed(before)}, earlier in this chat` : GROUP_REST}: ${words.join(", plus ")}`;
 }

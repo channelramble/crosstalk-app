@@ -9,10 +9,10 @@ import { IDLE, SIGNED_OUT_IDLE, SOCKET_PROTOCOL, socketProtocols, tokenFromReque
 import { HOSTNAME, HUB_RUN } from "./config";
 import { policyFor } from "./contentPolicy";
 import { logger } from "./util/log";
-import { cutText } from "./util/text";
 import { startInternalServer } from "./internal-server";
 import { embeddedAsset } from "./web-assets";
 import { attachmentText, folderFile, getUpload, listFolder, projectFile, saveFolderFile, saveUpload, saveZipFolder } from "./uploads";
+import { nameFrom } from "./chatName";
 import { NEW_CHAT } from "./chats";
 import { hideMessage } from "./hide";
 import { dropForkCopies, duplicateChat, exportChat, markDuplicated, receiveDuplicate } from "./duplicate";
@@ -110,15 +110,19 @@ export function buildRoutes(app: App): Route[] {
       const b = await body();
       const room = app.store.getRoom(params.id);
       if (!room) throw new HttpError(404, "That chat isn't here any more.");
+      // Sent again because the first answer got lost on its way: the message is here already.
+      const sendId = typeof b.id === "string" && /^[\w-]{8,64}$/.test(b.id) ? b.id : undefined;
+      const here = sendId ? app.store.messageSentAs(room.id, sendId) : null;
+      if (here) return here;
       const text = (String(b.text ?? "").trim() + attachmentText(room, b.attachments)).trim();
       if (!text) throw new HttpError(400, "empty message");
       if (text.length > MESSAGE_MAX) throw new HttpError(413, messageTooLongWords(text.length));
       // A new chat takes its name from its first message.
       if (room.chat && room.name === NEW_CHAT && String(b.text ?? "").trim()) {
-        app.updateRoom(room.id, { name: cutText(String(b.text).replace(/\s+/g, " ").trim(), 60) });
+        app.updateRoom(room.id, { name: nameFrom(String(b.text)) });
       }
       app.auth.spoke(device.id);
-      return app.engine.postHumanMessage(params.id, text, device.name, String(b.text ?? ""));
+      return app.engine.postHumanMessage(params.id, text, device.name, String(b.text ?? ""), { sendId });
     }),
     route("POST", "/api/rooms/:id/uploads", async ({ params, req, url }) => {
       const room = app.store.getRoom(params.id);
@@ -485,10 +489,8 @@ export function buildRoutes(app: App): Route[] {
       return app.providers.addAccount(P(String(b.provider ?? "")), String(b.label ?? ""));
     }),
     route("PATCH", "/api/accounts/:p/:id", async ({ params, body }) => app.providers.renameAccount(P(params.p), params.id, String((await body()).label ?? ""))),
-    route("DELETE", "/api/accounts/:p/:id", ({ params }) => {
-      app.providers.removeAccount(P(params.p), params.id);
-      return { ok: true };
-    }),
+    // `signedOut` false: it's removed, but its agent couldn't sign it out, so its sign-in may still be on this machine.
+    route("DELETE", "/api/accounts/:p/:id", async ({ params }) => ({ ok: true, signedOut: await app.providers.removeAccount(P(params.p), params.id) })),
     route("POST", "/api/accounts/:p/:id/login", async ({ params, body }) => {
       const b = await body().catch(() => ({}));
       return app.providers.loginAccount(P(params.p), params.id, b.method ? String(b.method) : undefined);

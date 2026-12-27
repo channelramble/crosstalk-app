@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { ChevronRight, Settings, Users } from "lucide-react";
 import { CHAT_PROVIDERS, PROVIDER_INFO, type ChatProvider, type UsageWindow } from "@crosstalk/shared";
-import { accountKey, isClaudePlan } from "../accounts";
+import { accountKey, plansOf } from "../accounts";
 import { isUnread, membersByRoom } from "../chatList";
 import { groupNames } from "../groupChat";
 import { chatIdentity } from "../chatIdentity";
@@ -9,7 +9,8 @@ import { GroupAvatar } from "./GroupAvatar";
 import { agentReady, useMachines, useStore } from "../store";
 import { useSidebar } from "../sidebar";
 import { StarterList, useChatStarters } from "./NewChatMenu";
-import { ChatAvatar, Logo, ProviderAvatar, timeAgo, timeUntil, useInterval } from "../ui";
+import { ChatAvatar, Logo, ProviderAvatar, timeAgo, useInterval } from "../ui";
+import { timeUntil } from "../usageWords";
 import { ApprovalCard } from "./ApprovalCard";
 import { SidebarButton } from "./ChatSidebar";
 import { MachinePicker, MachineTag } from "./MachinePicker";
@@ -161,11 +162,11 @@ function AgentCard({ provider }: { provider: ChatProvider }) {
   );
 }
 
-/** If several Claude plans are set up, keep each limit next to the name the user picked for it. */
+/** If an agent has several plans, keep each limit next to the name the user picked for it. */
 export function usePlanMeters(provider: ChatProvider) {
   const accounts = useStore((s) => s.accounts);
   const usage = useStore((s) => s.usage);
-  const plans = provider === "claude" ? Object.values(accounts).filter(isClaudePlan) : [];
+  const plans = plansOf(accounts, provider);
   const multi = plans.length > 1;
   const main = usage[accountKey(provider)];
   const shown = multi ? plans.filter((a) => a.signedIn) : [{ id: "default", label: "" }];

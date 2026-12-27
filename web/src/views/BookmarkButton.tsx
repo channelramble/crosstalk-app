@@ -26,7 +26,8 @@ export function BookmarkButton({ messageId }: { messageId: string }) {
     }
   };
   return (
-    <button className={`link-action ${on ? "on" : ""}`} disabled={saving} onClick={toggle} aria-pressed={on} title={on ? "Take it out of Bookmarks" : "Keep it in Bookmarks"}>
+    // aria-disabled while it saves, so the keyboard keeps its place.
+    <button className={`link-action ${on ? "on" : ""}`} aria-disabled={saving || undefined} onClick={toggle} aria-pressed={on} title={on ? "Take it out of Bookmarks" : "Keep it in Bookmarks"}>
       {on ? <BookmarkCheck size={12} /> : <Bookmark size={12} />} {on ? "Bookmarked" : "Bookmark"}
     </button>
   );

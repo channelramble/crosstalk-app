@@ -1,7 +1,7 @@
 // Ask others, the phone side (docs/SPEC-0.4.md, track T2): the logic behind the sheet, the cards and the @ popup.
 // Pure on purpose (no React, no network, no store): web unit tests have no DOM (asks.test.ts).
 
-import { EFFORT_LABELS, type Ask, type AskChoice, type AskMachineNote, type AskMemo, type AskModel, type AskStatus, type AskTarget, type Message } from "@crosstalk/shared";
+import { EFFORT_LABELS, askHandleOf, memberAccount, type AgentAccount, type Ask, type AskChoice, type AskMachineNote, type AskMemo, type AskModel, type AskStatus, type AskTarget, type Member, type Message, type Room } from "@crosstalk/shared";
 import { costLabel, usd } from "./money";
 
 const byCreated = (a: Ask, b: Ask) => a.createdAt - b.createdAt || a.id.localeCompare(b.id);
@@ -202,6 +202,9 @@ export interface OwnAgent {
   model: string | null;
 }
 
+/** A chat's agent as its machine names it among those who can be asked. */
+export const ownAgent = (m: Member): OwnAgent => ({ provider: m.provider, account: memberAccount(m), model: m.resolvedModel ?? m.model });
+
 /** Whether a choice is the agent the chat is already with (same agent and account, and the same model or none named; one on another machine never is). */
 export function isOwnAgent(target: AskTarget, own: OwnAgent | null | undefined): boolean {
   return !!own && !target.machine && target.provider === own.provider && target.account === own.account && (target.model === null || target.model === own.model);
@@ -220,9 +223,16 @@ function plainText(text: string): string {
   return text.replace(/```[\s\S]*?(?:```|$)/g, blank).replace(/`[^`\n]*`/g, blank).replace(/^[ \t]*>.*$/gm, blank);
 }
 
-/** Whether a draft has an `@name` in it (not in code or a quote): all that can be told before the list of who can be asked is here. */
-export function hasMention(draft: string): boolean {
-  return /(^|\s)@\w/.test(plainText(draft));
+/**
+ * Whether an `@name` in a draft could be somebody who can be asked: one of the machine's accounts, or an agent on another machine
+ * ("qwen-on-pc"). That much is known before the list of who can be asked is here; "@types/react" or a name nobody has is text.
+ */
+export function mayName(draft: string, accounts: Record<string, Pick<AgentAccount, "provider" | "id" | "label">>): boolean {
+  const handles = new Set(Object.values(accounts).map((a) => askHandleOf(a.provider, a.id, a.label)));
+  return [...plainText(draft).matchAll(/(?:^|\s)@([\w.-]+)/g)].some((m) => {
+    const name = m[1].toLowerCase().replace(/[.-]+$/, "");
+    return name.includes("-on-") || handles.has(name) || handles.has(name.replace(/-\d+$/, ""));
+  });
 }
 
 export interface Mention {
@@ -310,7 +320,7 @@ export interface SendInput {
   text: string;
   /** Who the draft names that the list of who can be asked knows (`mentionedChoices`), the ones that can't be asked too. */
   chips: readonly AskChoice[];
-  /** The draft has an @name in it (`hasMention`): all that can be told before the list is here. */
+  /** The draft has an @name in it that could be somebody's (`mayName`): all that can be told before the list is here. */
   typed: boolean;
   /** The list of who can be asked: here, on its way, or couldn't be had. */
   choices: "ready" | "loading" | "failed";
@@ -398,6 +408,11 @@ export function sendPlan(i: SendInput): SendPlan {
   return { kind: "ask", messageId: about.id, targets: who.map((c) => c.target), note: /[\p{L}\p{N}]/u.test(note) ? note : null };
 }
 
+/** `sendPlan` with what's known of the chat: its messages, once they have loaded. */
+export function planFor(i: Omit<SendInput, "messages" | "copiedBefore">, room: Pick<Room, "createdAt">, chat: { loaded: boolean; messages: Message[]; hasMore: boolean } | undefined): SendPlan {
+  return sendPlan({ ...i, messages: chat?.loaded ? chat.messages : null, copiedBefore: chat?.loaded ? copiedUntil(chat.messages, room.createdAt, chat.hasMore) : 0 });
+}
+
 /** What the chip row says about where a draft that names someone goes ("Only Codex will answer. Claude Code won't see this."); null when nobody can be asked. */
 export function askOnlyLine(chips: readonly AskChoice[], ownName: string | null): string | null {
   const who = chips.filter((c) => c.available);
@@ -432,34 +447,45 @@ export function askButtonName(chips: readonly AskChoice[], ownName: string | nul
 }
 
 /**
- * What the message box holds once its draft was asked: what was typed or dictated after the draft meanwhile stays, the
- * draft goes. A browser that committed an autocorrection to the draft's last word meanwhile still counts as that draft
- * (it must not stay behind to be asked twice); a box edited in any other way is the person's and is never cut.
+ * Whether the browser just put the words sent from a message box back in it: they left it at the tap, but committing a correction to
+ * the last one (autocorrect, predictive text) can fill the empty box with them all again, corrected. (A single letter is someone typing.)
  */
-export function afterAsked(now: string, draft: string): string {
-  if (now.startsWith(draft)) return now.slice(draft.length).trimStart();
-  const stable = draft.trimEnd().replace(/\S+$/, "");
-  if (!stable.trim() || !now.startsWith(stable)) return now;
-  const rest = now.slice(stable.length);
-  const word = /^\S+/.exec(rest)?.[0];
-  return word && smallCorrection(draft.trimEnd().slice(stable.length), word) ? rest.slice(word.length).trimStart() : now;
+export function putBack(now: string, sent: string): boolean {
+  const [a, b] = [now.trim(), sent.trim()];
+  const start = b.replace(/\S+$/, "");
+  return a.length > 1 && a.startsWith(start) && smallCorrection(b.slice(start.length), a.slice(start.length));
 }
 
-/** Only treat a single typo as autocorrect. A different question with the same opening must survive. */
+/**
+ * Whether a keyboard could have made `b` of the word `a`: other capitals or apostrophes ("i" to "I", "im" to "I'm", "github" to "GitHub")
+ * or a typo put right, never in a number. A different question with the same opening must survive.
+ */
 function smallCorrection(a: string, b: string): boolean {
-  if (a === b) return true;
-  if (Math.min(a.length, b.length) < 3 || Math.abs(a.length - b.length) > 1) return false;
+  const [x, y] = [a, b].map((w) => w.toLowerCase().replace(/['’]/g, ""));
+  const length = Math.min(x.length, y.length);
+  return x === y || (length > 1 && !/\d/.test(x + y) && nearly(x, y, length < 7 ? 1 : 2));
+}
+
+/** Whether `b` is `a` with at most `n` letters changed, added, left out or swapped with the next one. */
+function nearly(a: string, b: string, n: number): boolean {
   let i = 0;
   while (i < a.length && a[i] === b[i]) i++;
-  if (a.length !== b.length) return a.length > b.length ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
-  // One changed letter, or two neighbouring letters swapped.
-  return a.slice(i + 1) === b.slice(i + 1) || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+  const [x, y] = [a.slice(i), b.slice(i)];
+  if (!x && !y) return true;
+  if (!n) return false;
+  return nearly(x.slice(1), y.slice(1), n - 1) || nearly(x.slice(1), y, n - 1) || nearly(x, y.slice(1), n - 1) || (x[0] === y[1] && x[1] === y[0] && nearly(x.slice(2), y.slice(2), n - 1));
 }
 
 // ---- when asking fails -------------------------------------------------------------------------------------------
 
-/** A failed request in plain words, and which Settings button helps (the hub's own words win when it has some). */
-export function askProblem(e: unknown): { text: string; fix: "limit" | "signin" | null } {
+export interface AskProblem {
+  text: string;
+  /** Which Settings button helps. */
+  fix: "limit" | "signin" | null;
+}
+
+/** A failed request in plain words (the hub's own win when it has some). */
+export function askProblem(e: unknown): AskProblem {
   const err = (e ?? {}) as { status?: number; code?: string; message?: string };
   const message = typeof err.message === "string" ? err.message.trim() : String(e);
   const generic = !message || /^request failed \(\d+\)$/i.test(message);

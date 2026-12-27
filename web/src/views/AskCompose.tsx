@@ -1,25 +1,12 @@
 // Ask others in the message box: the @ popup, the chips and notices above the box, and "Send to the chat" putting a quote in it.
-// What Send does with a draft that names someone is decided by `sendPlan` (asks.ts) and done by Composer.
+// What Send does with a draft that names someone is decided by `sendPlan` (asks.ts) and done by `deliver` (send.ts).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { X } from "lucide-react";
-import type { AskChoice, Member } from "@crosstalk/shared";
-import { memberAccount } from "../accounts";
-import { api } from "../api";
-import { askBadges, askChipNote, askOnlyLine, askProblem, askTargetKey, chipText, hasMention, isOwnAgent, keepSilentMachines, mentionCandidates, mentionedChoices, readTargets, type OwnAgent } from "../asks";
+import type { AgentAccount, AskChoice, Member } from "@crosstalk/shared";
+import { fetchAskList, loadAskList, useAskList } from "../askApi";
+import { askBadges, askChipNote, askOnlyLine, askTargetKey, chipText, isOwnAgent, mayName, mentionCandidates, mentionedChoices, ownAgent } from "../asks";
 import { ProviderAvatar } from "../ui";
-
-/** The list of who can be asked is read again when an @ is typed and it's older than this (after a failure, after RETRY_MS). */
-const FRESH_MS = 30_000;
-const PICKS_CHANGED = "crosstalk:ask-picks";
-
-/** The sheet asked with the models picked in it: a chat's message box reads its list of who can be asked again (`useAskCompose`). */
-export function askPicksChanged(roomId: string) {
-  window.dispatchEvent(new CustomEvent(PICKS_CHANGED, { detail: { roomId } }));
-}
-const RETRY_MS = 10_000;
-/** Send waits this long for the list of who can be asked before it says it couldn't check. */
-const CHECK_MS = 8_000;
 
 /** What the message box says while the draft names someone (or an @ is being typed) and who can be asked couldn't be looked up. */
 export interface AskListHint {
@@ -30,97 +17,27 @@ export interface AskListHint {
 }
 
 /**
- * The message box's side of Ask others, for a chat: who can be asked (loaded when an @ is typed, not before), the
+ * The message box's side of Ask others, for a chat (`id`: its draftId): who can be asked (loaded when an @ is typed, not before), the
  * popup's rows for what's typed after the @ (`query`, null when no @ is being typed), and the chips: who the draft
  * names. The chat's own agent is never offered or taken for a mention. `state` is where the list is: here, on its way,
- * or couldn't be had (then `hint` says why, `retry` looks again, and `check` waits for it, at most CHECK_MS).
+ * or couldn't be had (then `hint` says why, and `retry` looks again).
  */
-export function useAskCompose(roomId: string, enabled: boolean, member: Member | undefined, text: string, query: string | null) {
-  const [choices, setChoices] = useState<AskChoice[] | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [checking, setChecking] = useState(false);
-  const loadedAt = useRef(0);
-  const inflight = useRef<Promise<AskChoice[] | null> | null>(null);
-  // The list as it was last kept (what `choices` holds), for the next answer to start from.
-  const latest = useRef<AskChoice[] | null>(null);
-  // One request at a time, shared by whoever asks meanwhile: the list, or null when it can't be had (`failure` says why).
-  const fetchList = useCallback((): Promise<AskChoice[] | null> => {
-    if (!inflight.current) {
-      setChecking(true);
-      // machines=1: the rows of the person's other machines too (a hub from before 0.5 sends its own, as a plain list).
-      inflight.current = api<unknown>("GET", `/api/asks/targets?room=${encodeURIComponent(roomId)}&machines=1`)
-        .then((data) => {
-          const found = readTargets(data);
-          // A machine that doesn't answer this time keeps its rows from before, greyed: a draft that names one stays blocked,
-          // and isn't sent to the chat's own agent as if the name were text.
-          const list = keepSilentMachines(latest.current, found.choices, found.machines);
-          latest.current = list;
-          loadedAt.current = Date.now();
-          setChoices(list);
-          setFailure(null);
-          return list;
-        })
-        .catch((e) => {
-          // An older hub has no list: not asked again on every key, only after a while.
-          loadedAt.current = Date.now() - FRESH_MS + RETRY_MS;
-          setFailure(askProblem(e).text);
-          return null;
-        })
-        .finally(() => {
-          inflight.current = null;
-          setChecking(false);
-        });
-    }
-    return inflight.current;
-  }, [roomId]);
-  const load = useCallback(() => {
-    if (enabled && Date.now() - loadedAt.current >= FRESH_MS) void fetchList();
-  }, [enabled, fetchList]);
-  const retry = useCallback(() => void fetchList(), [fetchList]);
+export function useAskCompose(id: string, enabled: boolean, member: Member | undefined, accounts: Record<string, AgentAccount>, text: string, query: string | null) {
+  const { choices, failure, busy, at } = useAskList(id);
   // A draft that already names someone (kept from before) needs the list too, before an @ is typed again.
-  const hasAt = text.includes("@");
+  const hasAt = enabled && text.includes("@");
+  const stale = at === 0;
   useEffect(() => {
-    if (hasAt) load();
-  }, [hasAt, load]);
-  // The sheet just asked with a model picked for someone: the hub keeps that pick, so the next @name asks with it. The list
-  // here is read again then (at once while the draft names someone), not up to FRESH_MS later.
-  const hasAtNow = useRef(hasAt);
-  hasAtNow.current = hasAt;
-  useEffect(() => {
-    const changed = (e: Event) => {
-      if ((e as CustomEvent<{ roomId: string }>).detail?.roomId !== roomId) return;
-      loadedAt.current = 0;
-      if (hasAtNow.current) load();
-    };
-    window.addEventListener(PICKS_CHANGED, changed);
-    return () => window.removeEventListener(PICKS_CHANGED, changed);
-  }, [roomId, load]);
-  const provider = member?.provider;
-  const model = member ? (member.resolvedModel ?? member.model) : null;
-  const account = member ? memberAccount(member) : null;
-  const own = useMemo<OwnAgent | null>(() => (provider && account ? { provider, account, model } : null), [provider, account, model]);
+    if (hasAt) loadAskList(id);
+  }, [hasAt, stale, id]);
+  const own = useMemo(() => (member ? ownAgent(member) : null), [member]);
   const usable = useMemo(() => (choices ?? []).filter((c) => !isOwnAgent(c.target, own)), [choices, own]);
   const rows = useMemo(() => (query === null ? [] : mentionCandidates(usable, query, own)), [usable, query, own]);
   const chips = useMemo(() => (usable.length ? mentionedChoices(text, usable) : []), [text, usable]);
-  // Who can be asked, for a draft sent before the list was here: waits for the one on its way (or asks again), and gives
-  // up after CHECK_MS with a reason (an answer that comes later still takes it away again).
-  const check = useCallback(async () => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const slow = new Promise<null>((done) => {
-      timer = setTimeout(() => done(null), CHECK_MS);
-    });
-    const list = await Promise.race([fetchList(), slow]);
-    clearTimeout(timer);
-    if (!list) {
-      setFailure((was) => was ?? "The machine is taking too long to answer.");
-      return null;
-    }
-    return list.filter((c) => !isOwnAgent(c.target, own));
-  }, [fetchList, own]);
-  const names = enabled && hasMention(text);
+  const typed = useMemo(() => hasAt && mayName(text, accounts), [hasAt, text, accounts]);
   const state: "ready" | "loading" | "failed" = choices !== null ? "ready" : failure !== null ? "failed" : "loading";
-  const hint: AskListHint | null = enabled && choices === null && failure !== null && (names || query !== null) ? { why: failure, busy: checking } : null;
-  return { load, retry, check, rows, chips, usable, state, hint };
+  const hint: AskListHint | null = enabled && choices === null && failure !== null && (typed || query !== null) ? { why: failure, busy } : null;
+  return { load: () => loadAskList(id), retry: () => void fetchAskList(id), rows, chips, usable, typed, state, hint };
 }
 
 /**

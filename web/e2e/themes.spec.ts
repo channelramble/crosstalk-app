@@ -140,12 +140,26 @@ async function readings(page: Page): Promise<Reading[]> {
       const range = document.createRange();
       range.selectNodeContents(node);
       const boxes: number[][] = [];
+      // What everything around it that scrolls or clips lets through: a row half under a sheet's edge is only as big
+      // as what shows of it, or its words would be measured against the page behind the sheet.
+      const view = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+      for (let up: Element | null = el; up; up = up.parentElement) {
+        const css = getComputedStyle(up);
+        if (css.display !== "inline" && css.display !== "contents" && (css.overflowX !== "visible" || css.overflowY !== "visible")) {
+          const b = up.getBoundingClientRect();
+          view.left = Math.max(view.left, b.left);
+          view.top = Math.max(view.top, b.top);
+          view.right = Math.min(view.right, b.right);
+          view.bottom = Math.min(view.bottom, b.bottom);
+        }
+        if (css.position === "fixed") break;
+      }
       for (const r of range.getClientRects()) {
         // Only what's on screen and really this element's (not scrolled under a bar or clipped away).
-        const x0 = Math.max(0, Math.ceil(r.left) + 1);
-        const x1 = Math.min(window.innerWidth - 1, Math.floor(r.right) - 1);
-        const y0 = Math.max(0, Math.ceil(r.top) + 1);
-        const y1 = Math.min(window.innerHeight - 1, Math.floor(r.bottom) - 1);
+        const x0 = Math.ceil(Math.max(view.left, r.left)) + 1;
+        const x1 = Math.floor(Math.min(view.right, r.right)) - 1;
+        const y0 = Math.ceil(Math.max(view.top, r.top)) + 1;
+        const y1 = Math.floor(Math.min(view.bottom, r.bottom)) - 1;
         if (x1 <= x0 || y1 <= y0) continue;
         const at = document.elementFromPoint((x0 + x1) / 2, (y0 + y1) / 2);
         if (!at || !(at === el || el.contains(at) || at.contains(el))) continue;
@@ -714,6 +728,16 @@ test("a preset can be the start of your own theme", async ({ page }) => {
   await expect(page.getByText("This replaces your own theme's colours.", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(tile(page, "Paper")).toHaveAttribute("aria-checked", "true");
+  // A system theme gives its colours and corners, not the way it draws things, and says so before the tap.
+  await tile(page, "iOS 6").click();
+  await expect(page.getByText("Want to change iOS 6? Your own theme starts with its colours and corners. Its bars, buttons and background stay with iOS 6.", { exact: true })).toBeVisible();
+  const given = () => page.evaluate(() => ["--accent", "--bg", "--r-ctl"].map((name) => getComputedStyle(document.documentElement).getPropertyValue(name)));
+  const its = await given();
+  await page.getByRole("button", { name: "Change this theme", exact: true }).click();
+  await pastDoubleTap(page);
+  await page.getByRole("button", { name: "Replace", exact: true }).click();
+  await expect(tile(page, "Your own")).toHaveAttribute("aria-checked", "true");
+  expect(await given()).toEqual(its);
 });
 
 test("the Theme section fits a narrow phone and is found by search", async ({ page }) => {

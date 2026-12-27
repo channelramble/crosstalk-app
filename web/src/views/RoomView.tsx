@@ -15,7 +15,7 @@ import { SidebarButton } from "./ChatSidebar";
 import { JumpToLatest, useLatest } from "./JumpToLatest";
 import { NoteText } from "./NoteText";
 import { placeOf, restorePlace, sizeKey, type Place } from "../scrollPlace";
-import { answerText } from "../answers";
+import { answerText, cardsBelow } from "../answers";
 import { EntranceScope, useEntrance, useQuietSince } from "../motion";
 import { chatPromptLine, isStaleSignInNote } from "../signIn";
 import { ReplyNote, SignInPrompt, chatRetryOrBox } from "./SignIn";
@@ -194,13 +194,11 @@ export function RoomView({ room }: { room: Room }) {
               {!!data?.activities[turn.id]?.length && <ActivityBlock activities={data.activities[turn.id]} live={false} />}
             </div>
           </div>)}
-          {approvals
-            .filter((a) => !a.turnId || !messages.some((m) => m.turnId === a.turnId))
-            .map((a) => (
-              <CardArrival key={a.id}>
-                <ApprovalCard approval={a} member={memberById[a.memberId]} />
-              </CardArrival>
-            ))}
+          {cardsBelow(approvals, messages).map((a) => (
+            <CardArrival key={a.id}>
+              <ApprovalCard approval={a} member={memberById[a.memberId]} />
+            </CardArrival>
+          ))}
         </div>
         </EntranceScope>
         </LeaveLatestContext.Provider>

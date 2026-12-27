@@ -1,5 +1,5 @@
 import { test as base, expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
-import { settingsSection } from "@crosstalk/shared";
+import { settingsSection, type AgentAccount } from "@crosstalk/shared";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -52,6 +52,13 @@ async function restoreTemplates(api: APIRequestContext, before: string[]) {
   }
 }
 
+/**
+ * WebKit reports a request that a reload or a closed page cancelled as "<url> due to access control checks" (every
+ * request here is same-origin, and the page catches its failed fetches): that is the browser's word for "cancelled",
+ * not a page crashing. Anything else counts.
+ */
+export const cancelledByNavigation = /^(Fetch API cannot load )?\S+ due to access control checks\.?$/;
+
 export const test = base.extend<{ token: string; cleanHub: void }>({
   token: async ({}, use) => {
     await use(JSON.parse(readFileSync(join(tmpdir(), "crosstalk-browser-state-8451.json"), "utf8")).token);
@@ -97,7 +104,7 @@ export const test = base.extend<{ token: string; cleanHub: void }>({
       if (!sessionStorage.getItem("ct-test-more-closed")) localStorage.setItem("crosstalk.newchat.more.v1", "1");
     }, token);
     const errors: string[] = [];
-    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("pageerror", (e) => cancelledByNavigation.test(e.message) || errors.push(e.message));
     await use(page);
     expect(errors, "The page must not crash").toEqual([]);
   },
@@ -271,4 +278,38 @@ export async function reachable(page: Page, address = "https://mini.example.ts.n
     keep();
     useStore.subscribe(keep);
   }, address);
+}
+
+/** An account with a plan, signed in, as the hub lists it; `over`: a key instead, signed out, and so on. */
+export const plan = (provider: "claude" | "codex", id: string, label: string, over: Partial<AgentAccount> = {}): AgentAccount => ({ provider, id, label, kind: "signin", signedIn: true, account: `${id}@example.com`, plan: "Test plan", authMethod: null, error: null, checkedAt: Date.now(), ...over });
+export const SIGNED_OUT = { signedIn: false, account: null, plan: null } as const;
+export const API_KEY = { kind: "apikey", account: null, plan: null } as const;
+
+/**
+ * Plays the hub's accounts, and how full the week of their plans is (`used`, by "agent:account", in percent; it starts over
+ * in three days). `usual`: your saved defaults for new chats with Claude Code. Returns what POST /api/chats was asked for:
+ * no chat is made.
+ */
+export async function playAccounts(page: Page, accounts: AgentAccount[], used: Record<string, number> = {}, usual: Record<string, unknown> = {}) {
+  const usage = Object.entries(used).map(([key, usedPercent]) => {
+    const [provider, accountId] = key.split(":");
+    return { provider, accountId, account: `${accountId}@example.com`, plan: "Test plan", windows: [{ label: "Weekly", usedPercent, resetsAt: Date.now() + 3 * 24 * 3600_000 }], credits: null, note: null, updatedAt: Date.now() };
+  });
+  await page.route("**/api/accounts", (route) => (route.request().method() === "GET" ? route.fulfill({ json: accounts }) : route.fallback()));
+  await page.route("**/api/state", async (route) => {
+    const state = await (await route.fetch()).json();
+    for (const p of state.providers) {
+      const main = accounts.find((a) => a.provider === p.provider && a.id === "default");
+      if (main) Object.assign(p, { installed: true, signedIn: main.signedIn, account: main.account, plan: main.plan, error: main.error });
+    }
+    await route.fulfill({ json: { ...state, accounts, usage } });
+  });
+  await page.route("**/api/settings/defaults", (route) => route.fulfill({ json: { mode: "direct", agents: ["claude"], maxHops: 5, rounds: 1, parallel: false, agent: { claude: { permissionMode: "ask", model: null, effort: null, ...usual } } } }));
+  const asked: Record<string, unknown>[] = [];
+  await page.route("**/api/chats", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    asked.push(route.request().postDataJSON());
+    return route.fulfill({ status: 500, json: { error: "No chat is made in this test." } });
+  });
+  return asked;
 }

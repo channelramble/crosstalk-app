@@ -3,7 +3,7 @@
 // code (`…` and ``` blocks) is left as it is, and so is anything code-like in braces ({"a": 1}, ${name}). The pure parts are
 // here (no store: unit-tested); templateApi.ts talks to the hubs.
 
-import { settingsPath, EFFORT_LABELS, PROVIDER_INFO, type PromptTemplate, type Room, type TemplateInput } from "@crosstalk/shared";
+import { settingsPath, EFFORT_LABELS, PROVIDER_INFO, type AgentAccount, type PromptTemplate, type Room, type TemplateInput } from "@crosstalk/shared";
 import { folderName } from "./chatList";
 
 /** The longest blank name: longer, it's text in braces, not a blank. */
@@ -89,10 +89,10 @@ export function blankLabel(name: string): string {
   return name.charAt(0).toLocaleUpperCase() + name.slice(1);
 }
 
-/** What a template sets, on one line, for its row: "Codex · gpt-5.5 · High · in site", or "Any agent" when it sets nothing else. */
-export function templateLine(t: Pick<PromptTemplate, "agent" | "model" | "effort" | "folder">): string {
+/** What a template sets, on one line, for its row: "Codex (Work) · gpt-5.5 · High · in site", or "Any agent" when it sets nothing else. `account`: its account's name. */
+export function templateLine(t: Pick<PromptTemplate, "agent" | "model" | "effort" | "folder">, account?: string | null): string {
   return [
-    t.agent ? PROVIDER_INFO[t.agent]?.name ?? t.agent : "Any agent",
+    t.agent ? `${PROVIDER_INFO[t.agent]?.name ?? t.agent}${account ? ` (${account})` : ""}` : "Any agent",
     t.agent && t.model,
     t.agent && t.effort && (EFFORT_LABELS[t.effort] ?? t.effort),
     t.folder && `in ${folderName(t.folder)}`,
@@ -121,49 +121,42 @@ export interface Choice {
   helperModel?: string;
 }
 
-/** Where New chat is, for the template picked in it: on the template's own machine or not, and that machine's sign-ins. */
+/** Where New chat is, for the template picked in it: on the template's own machine or not, and that machine's accounts for its agent. */
 export interface TemplateHere {
   ownMachine: boolean;
-  /** The machine has this account for the template's agent. */
-  hasAccount(id: string): boolean;
-  /** The agent's main sign-in is signed in there. */
-  mainReady: boolean;
+  account(id: string): Pick<AgentAccount, "label" | "kind"> | undefined;
 }
 
 /**
- * The account a template's model runs on: its own account (on its own machine, while it's still there), else the main
- * sign-in, whose list the model came from, while that's signed in. Null: its model isn't used (another machine's, or one
- * only a signed-out sign-in has); undefined: it gives neither.
+ * Why a template's model isn't used with the account New chat has ticked (`on`): it's another machine's, it was for an
+ * account that's gone, or that account is a model server, which has models of its own. Null: it is used, or there's none.
  */
-function modelAccount(t: Pick<PromptTemplate, "account" | "model">, here: TemplateHere): string | null | undefined {
-  if (t.account && here.ownMachine && here.hasAccount(t.account)) return t.account;
-  if (!t.model) return undefined;
-  return here.ownMachine && here.mainReady ? "default" : null;
+function modelLeftOut(t: Pick<PromptTemplate, "account" | "model">, on: string, here: TemplateHere, from: string): string | null {
+  if (!t.model) return null;
+  if (!here.ownMachine) return `Its model is for ${from}, so yours is used here.`;
+  if (t.account) return here.account(t.account) ? null : "Its model was for an account that isn't on this machine anymore, so yours is used.";
+  const ticked = here.account(on);
+  return ticked?.kind === "endpoint" ? `Its model isn't one of ${ticked.label}'s, so yours is used.` : null;
 }
 
 /**
- * New chat's choice with a template's account, model and effort on it (`base`: what New chat had, from your defaults). A
- * template without an agent sets none of them. A model goes only with an account that can run it (modelAccount): without
- * one, your account and model stay, and its effort goes on them (AgentOptions drops a level the model doesn't have).
- * Another account means the base's model, effort and helper model (for the other account) aren't kept.
+ * New chat's choice with a template's account, model and effort on it (`base`: what New chat had, on the account ticked).
+ * A template without an agent sets none of them. Only one that names an account (on its own machine, still there) changes
+ * who answers; then the base's model, effort and helper model, for the other account, aren't kept. A model that can't be
+ * used (modelLeftOut) leaves yours, and the effort goes on that (AgentOptions drops a level the model doesn't have).
  */
 export function withTemplate<C extends Choice>(t: Pick<PromptTemplate, "agent" | "account" | "model" | "effort">, base: C, here: TemplateHere): C {
   if (!t.agent) return base;
-  const account = modelAccount(t, here);
-  if (!account) return { ...base, effort: t.effort ?? base.effort };
-  if (account !== base.account) return { ...base, account, model: t.model ?? "", effort: t.effort ?? "", ...(base.helperModel !== undefined ? { helperModel: "" } : {}) };
-  return { ...base, model: t.model ?? base.model, effort: t.effort ?? base.effort };
+  if (t.account && t.account !== base.account && here.ownMachine && here.account(t.account)) return { ...base, account: t.account, model: t.model ?? "", effort: t.effort ?? "", ...(base.helperModel !== undefined ? { helperModel: "" } : {}) };
+  const model = modelLeftOut(t, base.account, here, "") ? null : t.model;
+  return { ...base, model: model ?? base.model, effort: t.effort ?? base.effort };
 }
 
-/** What New chat says when it doesn't use what a picked template sets (null when it uses it all), `from`: its machine's name. */
-export function templateNote(t: Pick<PromptTemplate, "agent" | "account" | "model" | "folder">, here: TemplateHere, from: string): string | null {
-  if (!here.ownMachine) {
-    const parts = [t.agent && t.model && "model", t.folder && "folder"].filter(Boolean);
-    if (!parts.length) return null;
-    return parts.length > 1 ? `Its model and folder are for ${from}, so yours are used here.` : `Its ${parts[0]} is for ${from}, so yours is used here.`;
-  }
-  if (t.agent && t.model && modelAccount(t, here) === null) return `Its model is for ${PROVIDER_INFO[t.agent].name}'s main account, which isn't signed in here, so yours is used.`;
-  return null;
+/** What New chat says when it doesn't use what a picked template sets (null when it uses it all). `on`: the account ticked; `from`: the template's machine. */
+export function templateNote(t: Pick<PromptTemplate, "agent" | "account" | "model" | "folder">, on: string, here: TemplateHere, from: string): string | null {
+  const model = t.agent ? modelLeftOut(t, on, here, from) : null;
+  if (here.ownMachine || !t.folder) return model;
+  return model ? `Its model and folder are for ${from}, so yours are used here.` : `Its folder is for ${from}, so yours is used here.`;
 }
 
 /** What runs a template's chats: changed together, or not at all. */

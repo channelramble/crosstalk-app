@@ -82,6 +82,9 @@ async function resize(page: Page, size: Size) {
 async function fresh(page: Page) {
   await page.goto("/#/");
   await page.waitForLoadState("networkidle");
+  // A sheet that was open takes its entry out of the history as it goes (back.ts), and the browser drops a reload asked
+  // for while that step back is on its way.
+  await expect.poll(() => page.evaluate(() => ((history.state?.ct ?? []) as string[]).filter((place) => place.startsWith("+")))).toEqual([]);
   await page.reload();
 }
 

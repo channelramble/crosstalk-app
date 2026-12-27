@@ -107,6 +107,10 @@ test("search finds pages and sections by title and keyword, titles first", () =>
   expect(found("accounts")[0]).toBe("accounts");
   expect(found("api key")).toContain("accounts");
   expect(found("sign in")[0]).toBe("accounts");
+  // An account by its agent, and by what the button that adds one says.
+  expect(found("account").slice(0, 3)).toEqual(["accounts", "agent-claude", "agent-codex"]);
+  for (const words of ["Claude account", "Add Claude account"]) expect(found(words), words).toEqual(["agent-claude"]);
+  expect(found("Codex account")).toEqual(["agent-codex"]);
   // A section by the start of a word of its title.
   expect(found("stor")).toEqual(["storage"]);
   expect(found("noti")[0]).toBe("notifications");

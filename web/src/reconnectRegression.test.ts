@@ -223,12 +223,12 @@ test("a late Send fills in a lost event but never restores an unsent message", a
   const { socket, control, read } = await chat();
   const hold = gate();
   try {
-    await read().postMessage("chat", { text: "Draft" });
+    await read().postMessage("chat", { id: "send-0001", text: "Draft" });
     const messages = () => read().roomData.chat.messages;
     expect(messages().map((m) => m.id)).toEqual(["sent"]);
     socket.message({ t: "messages.removed", roomId: "chat", ids: ["sent"] });
     control.sendReply = hold.wait;
-    const sent = read().postMessage("chat", { text: "Draft" });
+    const sent = read().postMessage("chat", { id: "send-0002", text: "Draft" });
     socket.message({ t: "message", message: { id: "sent", roomId: "chat", text: "Draft" } });
     expect(messages()).toHaveLength(1);
     socket.message({ t: "messages.removed", roomId: "chat", ids: ["sent"] });

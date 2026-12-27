@@ -1,60 +1,23 @@
 import { expect, test } from "bun:test";
 import { deskFor, dropEmptyDesk } from "./jobs";
-import { canClaimDraft, deliveredDraft, draftId, readDraft, remainingDraft, writeDraft } from "./drafts";
+import { canClaimDraft, draftId, keepOutgoing, outgoing, outgoingChats, readDraft, savedOutgoing, writeDraft, type Outgoing } from "./drafts";
 
-test("Ask others shares the send lock after leaving and returning, including on failure", async () => {
-  const id = "draft-ask";
-  const desk = deskFor(id);
-  try {
-    const finish = desk.beginSend("@review check", true)!;
-    dropEmptyDesk(id);
-    const returned = deskFor(id);
-    expect(returned).toBe(desk);
-    const pending = returned.sending!;
-    expect(pending.ask).toBe(true);
-    expect(returned.beginSend("@review check", true)).toBeNull();
-    expect(returned.beginSend("New text", false)).toBeNull();
-    finish(false);
-    expect(await pending.done).toBe(false);
-    const retry = returned.beginSend("@review check", true)!;
-    const active = returned.sending!;
-    finish(true);
-    expect(returned.sending).toBe(active);
-    retry(true);
-    expect(await active.done).toBe(true);
-    expect(returned.sending).toBeNull();
-  } finally {
-    dropEmptyDesk(id);
-  }
-});
-
-test("an edit after reopening the chat is a new draft, even if only the final word changed", () => {
-  const sent = { text: "@review first", ask: true };
-  expect(remainingDraft("@review second", sent)).toBe("@review second");
-  expect(remainingDraft("@review second", sent, true)).toBe("@review second");
-  expect(remainingDraft("@review ", sent, true)).toBe("@review ");
-  expect(remainingDraft("@review right", { text: "@review righ", ask: true }, true)).toBe("t");
-  expect(remainingDraft("@review right", { text: "@review riht", ask: true }, true)).toBe("");
-  expect(remainingDraft("@review right", { text: "@review rigght", ask: true }, true)).toBe("");
-  expect(remainingDraft("@review right", { text: "@review rught", ask: true }, true)).toBe("");
-  expect(remainingDraft("@review first and another", sent)).toBe("and another");
-  expect(remainingDraft("@review first", sent)).toBe("");
-  expect(remainingDraft("@review right and another", { text: "@review rigth", ask: true }, true)).toBe("and another");
-  expect(remainingDraft("new message", { text: "sent" })).toBe("new message");
-  expect(remainingDraft(" sent ", { text: "sent" })).toBe("");
-});
-
-function withStorage(check: (data: Map<string, string>) => void) {
+/** `room`: how many characters fit. */
+function withStorage(check: (data: Map<string, string>) => void, room = Infinity) {
   const was = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   const data = new Map<string, string>();
-  Object.defineProperty(globalThis, "localStorage", {
-    configurable: true,
-    value: {
-      getItem: (k: string) => data.get(k) ?? null,
-      setItem: (k: string, v: string) => data.set(k, v),
-      removeItem: (k: string) => data.delete(k),
+  const storage = {
+    getItem: (k: string) => data.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      let used = k.length + v.length;
+      for (const [key, value] of data) if (key !== k) used += key.length + value.length;
+      if (used > room) throw new DOMException("full", "QuotaExceededError");
+      data.set(k, v);
     },
-  });
+    removeItem: (k: string) => data.delete(k),
+  };
+  // Its keys are what it holds, as a browser's are.
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: new Proxy(storage, { ownKeys: () => [...data.keys()], getOwnPropertyDescriptor: () => ({ configurable: true, enumerable: true }) }) });
   try {
     check(data);
   } finally {
@@ -62,22 +25,6 @@ function withStorage(check: (data: Map<string, string>) => void) {
     else Reflect.deleteProperty(globalThis, "localStorage");
   }
 }
-
-test("a late ask resolution rereads saved text after the replacement box has also closed", () => {
-  withStorage(() => {
-    const id = draftId("", "chat");
-    const sent = { text: "@review first", ask: true };
-    writeDraft(id, "@review second");
-    deliveredDraft(id, sent);
-    expect(readDraft(id)).toBe("@review second");
-    writeDraft(id, "@review first updated text");
-    deliveredDraft(id, sent);
-    expect(readDraft(id)).toBe("updated text");
-    writeDraft(id, "@review first");
-    deliveredDraft(id, sent);
-    expect(readDraft(id)).toBe("");
-  });
-});
 
 test("two machines with a shared room ID keep independent drafts and uploads", () => {
   withStorage(() => {
@@ -90,7 +37,7 @@ test("two machines with a shared room ID keep independent drafts and uploads", (
       writeDraft(second, "in the other");
       a.files = [{ id: "a", file: new File(["a"], "a.txt") }];
       expect(b.files).toHaveLength(0);
-      deliveredDraft(second, { text: "in the other" });
+      writeDraft(second, "");
       expect(readDraft(first)).toBe("in one");
       expect(readDraft(second)).toBe("");
     } finally {
@@ -101,13 +48,13 @@ test("two machines with a shared room ID keep independent drafts and uploads", (
   });
 });
 
-test("an offline machine may have another copy, so its old draft stays unclaimed", () => {
-  const here = { key: "", loadedAt: 1, rooms: { r: {} } };
-  const other = { key: "second", loadedAt: null, rooms: {} };
-  expect(canClaimDraft([here, other], "", "r")).toBe(false);
-  expect(canClaimDraft([here, { ...other, loadedAt: 2, rooms: { r: {} } }], "", "r")).toBe(false);
-  expect(canClaimDraft([here, { ...other, loadedAt: 2 }], "", "r")).toBe(true);
+test("an older draft shows wherever one machine alone has its chat among those that answered: one that's off doesn't hide it", () => {
+  const here = { key: "", rooms: { r: {} } };
+  const other = { key: "second", rooms: {} };
+  expect(canClaimDraft([here, other], "", "r")).toBe(true);
+  expect(canClaimDraft([here, { ...other, rooms: { r: {} } }], "", "r")).toBe(false);
   expect(canClaimDraft([here], "", "r")).toBe(true);
+  expect(canClaimDraft([other], "", "r")).toBe(false);
   expect(canClaimDraft([], "", "r")).toBe(false);
 });
 
@@ -120,7 +67,43 @@ test("a legacy draft migrates once, and only to an unambiguous chat", () => {
     expect(readDraft(id, "r")).toBe("first message");
     expect(readDraft(id)).toBe("first message");
     expect(data.has("crosstalk.draft.r")).toBe(false);
-    deliveredDraft(id, { text: "first message" });
+    writeDraft(id, "");
     expect(readDraft(id, "r")).toBe("");
+  });
+});
+
+test("with the storage full an older draft still shows, and never comes back once it was sent or deleted", () => {
+  // Room for what's there, and not a character more.
+  const room = "crosstalk.draft.r".length + "deploy it".length;
+  withStorage((data) => {
+    const id = draftId("other", "r");
+    data.set("crosstalk.draft.r", "deploy it");
+    expect(readDraft(id, "r")).toBe("deploy it");
+    // Left and opened again, it's still there.
+    expect(readDraft(id)).toBe("deploy it");
+    writeDraft(id, "");
+    expect(readDraft(id, "r")).toBe("");
+    expect(data.size).toBe(0);
+  }, room);
+});
+
+test("a message on its way is kept apart from the chat's draft, also for a page opened again", () => {
+  withStorage((data) => {
+    const id = draftId("", "chat");
+    const out: Outgoing = { id: "send-0001", text: "first", at: 1, chat: "Chat", step: "send", attachments: [] };
+    keepOutgoing(id, out);
+    writeDraft(id, "typed since");
+    expect(readDraft(id)).toBe("typed since");
+    expect(outgoing(id)).toEqual(out);
+    // What another page kept, and that it's done with it.
+    const other = draftId("", "other");
+    data.set(`crosstalk.sending.${other}`, JSON.stringify(out));
+    expect(outgoingChats().sort()).toEqual([id, other].sort());
+    expect(savedOutgoing(other)).toEqual(out);
+    data.delete(`crosstalk.sending.${other}`);
+    expect(savedOutgoing(other)).toBeUndefined();
+    keepOutgoing(id, null);
+    expect(outgoing(id)).toBeUndefined();
+    expect([...data.keys()]).toEqual([`crosstalk.draft.${id}`]);
   });
 });

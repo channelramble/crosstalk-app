@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
-import { test, expect, noHorizontalOverflow } from "./fixtures";
+import { test, expect, cancelledByNavigation, noHorizontalOverflow } from "./fixtures";
 
 // The image editor's phone page as one shared edit (editor/phone_editor/editor.html), driven against
 // hub/test/fixtures/fake-comfy-editor.ts — a stand-in that answers the ComfyUI routes the page uses with the
@@ -195,12 +195,6 @@ test.afterEach(async () => {
   expect(crashes.splice(0), "no page may crash").toEqual([]);
 });
 
-/**
- * WebKit reports a request that a reload or a closed page cancelled as "<url> due to access control checks" (every
- * request here is same-origin, and the page catches its failed fetches): that is the browser's word for "cancelled",
- * not a page crashing. Anything else counts.
- */
-const cancelledByNavigation = /^(Fetch API cannot load )?\S+ due to access control checks\.?$/;
 async function open(page: Page, name: string) {
   page.on("pageerror", (e) => {
     if (!cancelledByNavigation.test(e.message)) crashes.push(`${name}: ${e.message}`);
@@ -1179,13 +1173,22 @@ test("an edit that finishes while ComfyUI won't save is still shown, ready to sa
   await expect(phone.locator("#saveview")).toBeVisible();
   const saved = await phone.locator("#saveimg").evaluate(async (i: HTMLImageElement, [x, y]) => {
     await i.decode();
-    const c = document.createElement("canvas");
-    c.width = i.naturalWidth;
-    c.height = i.naturalHeight;
-    c.getContext("2d")!.drawImage(i, 0, 0);
-    return [...c.getContext("2d")!.getImageData(x, y, 1, 1).data];
+    const pixel = () => {
+      const c = document.createElement("canvas");
+      c.width = i.naturalWidth;
+      c.height = i.naturalHeight;
+      c.getContext("2d")!.drawImage(i, 0, 0);
+      return [...c.getContext("2d")!.getImageData(x, y, 1, 1).data];
+    };
+    // WebKit says a picture on screen is decoded a few milliseconds before a canvas can draw it: nothing until then.
+    let seen = pixel();
+    for (let n = 0; n < 60 && !seen[3]; n++) {
+      await new Promise((done) => requestAnimationFrame(done));
+      seen = pixel();
+    }
+    return seen;
   }, DOT);
-  expect(close(saved, edited(...DOT), 8)).toBe(true);
+  expect(close(saved, edited(...DOT), 8), `the saved picture's pixel: ${saved}`).toBe(true);
   await phone.getByRole("button", { name: "Close" }).click();
   await laptop.getByRole("button", { name: "See what the model made" }).click();
   await expect(laptop.locator("#saveimg")).toHaveAttribute("src", /phone_edit/);

@@ -228,8 +228,10 @@ describe("Codex's questions, in the driver", () => {
  * (serverRequest/resolved). A thread/resume of a thread that has requests open sends them again to the client that
  * resumed it, after its answer, and a turn/start on a thread whose turn is running adds to that turn (it answers with
  * that turn's id, and nothing new starts). Turns: "ASK_RUN" asks to run a command and says what the first answer was
- * (with "SLOW", 300 ms after it); "ASK_ASYNC" asks a question without waiting (request_user_input_async). `startTurn` runs
- * a turn as another client (the Codex app) would, and `say` is a message of another client's in a turn of its own.
+ * (with "SLOW", 300 ms after it); "ASK_ASYNC" asks a question without waiting (request_user_input_async); "HELPER_MORE"
+ * gives a helper it has had loaded since before this chat connected more work: what such a thread does and asks goes only
+ * to clients that resumed it, and here it asks to run a command. `startTurn` runs a turn as another client (the Codex app)
+ * would, and `say` is a message of another client's in a turn of its own.
  */
 function codexApp(home: string, opts: { foreignAtStart?: boolean } = {}) {
   mkdirSync(join(home, "app-server-control"), { recursive: true });
@@ -274,6 +276,13 @@ function codexApp(home: string, opts: { foreignAtStart?: boolean } = {}) {
       all({ method: "item/started", params: { threadId, turnId: turn.id, item } });
       all({ method: "item/completed", params: { threadId, turnId: turn.id, item } });
       return end("I'll keep checking.");
+    }
+    if (text.includes("HELPER_MORE")) {
+      const item = { type: "subAgentActivity", id: `more${n}`, kind: "interacted", agentThreadId: "th-helper", agentPath: "/root/tests", model: null, reasoningEffort: null };
+      for (const method of ["item/started", "item/completed"]) all({ method, params: { threadId, turnId: turn.id, item } });
+      const request = { id: ++requestId, method: "item/commandExecution/requestApproval", params: { threadId: "th-helper", turnId: "tu-helper", itemId: "cmd-2", kind: "command", environmentId: null, command: "npm test", cwd: "/tmp" } };
+      waiting.set(requestId, { threadId: "th-helper", request, then: (r) => end(`Decision: ${r.decision}`) });
+      return;
     }
     end("Done.");
   };
@@ -388,6 +397,23 @@ describe("on the Codex app's server, which opens every thread to every client", 
     } finally {
       await idle.d.dispose();
       await asking.d.dispose();
+      app.stop();
+    }
+  });
+
+  test("a helper from an earlier reply, given more work, asks in this chat too, and the reply ends", async () => {
+    const h = home();
+    const app = codexApp(h);
+    const { d } = driver({ CODEX_HOME: h });
+    const s = sink();
+    const asked: string[] = [];
+    s.sink.approval = async (r) => (asked.push(r.title), "approve");
+    try {
+      expect(await ended(turn(d, "HELPER_MORE", s.sink))).toEqual({ ok: true });
+      expect(asked).toEqual(["npm test"]);
+      expect(s.rec.text).toBe("Decision: accept");
+    } finally {
+      await d.dispose();
       app.stop();
     }
   });

@@ -187,10 +187,15 @@ function holdsProject(dir: string): boolean {
   }
 }
 
-/** Total and free bytes (free to this user) on the disk that holds `path`. */
+/**
+ * Total and free bytes (free to this user) on the disk that holds `path`. CROSSTALK_DISK_FREE (bytes) stands in for what's
+ * free, for tests: on a machine that's nearly full, every prompt and page they check would say so.
+ */
 export function diskSpace(path: string): { total: number; free: number } {
   const s = statfsSync(path);
-  return { total: Number(s.blocks) * Number(s.bsize), free: Number(s.bavail) * Number(s.bsize) };
+  const total = Number(s.blocks) * Number(s.bsize);
+  const free = Number(process.env.CROSSTALK_DISK_FREE) || Number(s.bavail) * Number(s.bsize);
+  return { total: Math.max(total, free), free };
 }
 
 const idFor = (path: string) => createHash("sha1").update(path).digest("hex").slice(0, 16);

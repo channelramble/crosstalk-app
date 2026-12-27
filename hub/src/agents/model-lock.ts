@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { homedir } from "node:os";
 import { baseModelId } from "@crosstalk/shared";
+import { claudeHome } from "../local-sessions";
 
 /**
  * Agents keep the model and effort the user picked: they never switch on their own, and the helper agents they start
@@ -129,10 +129,11 @@ function definitionRoots(cwd: string): string[] {
     if (parent === dir) break;
     dir = parent;
   }
-  const config = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+  const config = claudeHome();
   roots.push(config);
   try {
-    const installed = JSON.parse(readFileSync(join(config, "plugins", "installed_plugins.json"), "utf8"));
+    // An extra sign-in uses the main one's plugins (providers/claudeSetup.ts).
+    const installed = JSON.parse(readFileSync(join(process.env.CLAUDE_CODE_PLUGIN_CACHE_DIR || join(config, "plugins"), "installed_plugins.json"), "utf8"));
     for (const entries of Object.values(installed.plugins ?? {})) for (const entry of Array.isArray(entries) ? entries : []) {
       if (typeof entry.installPath === "string") roots.push(entry.installPath);
     }

@@ -131,6 +131,88 @@ test("Back closes a dialog and stays on the screen; closed by its own button, it
   await atHome(page);
 });
 
+test("links opened in the moment a dialog closes: their screens open, and Back goes through them to the screen the dialog was on", async ({ page, request, token }) => {
+  const [one, two] = await chats(request, token);
+  await page.goto("/");
+  await page.locator(".agent-card").filter({ hasText: "Codex" }).click();
+  await page.locator(".agent-hero").getByRole("button", { name: "New chat", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New chat with Codex", exact: true });
+  await expect(dialog).toBeVisible();
+  // Closing takes the dialog's entry out of the history, which the browser does a little later: the links come before.
+  await page.evaluate(
+    (links) => {
+      const go = history.go.bind(history);
+      history.go = (by) => {
+        history.go = go;
+        go(by);
+        for (const to of links) location.hash = to;
+      };
+    },
+    [`#/room/${one.id}`, `#/room/${two.id}`],
+  );
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(title(page)).toContainText(two.name);
+  await expect(dialog).toHaveCount(0);
+  // It stays there once the browser has taken its step.
+  await expect.poll(() => page.evaluate(() => history.state?.ct)).toEqual(["#/", "#/agent/codex", `#/room/${one.id}`, `#/room/${two.id}`]);
+  expect(await hash(page)).toBe(`#/room/${two.id}`);
+  await expect(title(page)).toContainText(two.name);
+  await page.goBack();
+  await expect(title(page)).toContainText(one.name);
+  expect(await hash(page)).toBe(`#/room/${one.id}`);
+  await page.goBack();
+  await expect(page.getByRole("region", { name: "Your chats", exact: true })).toBeVisible();
+  expect(await hash(page)).toBe("#/agent/codex");
+  await page.goBack();
+  await expect(home(page)).toBeVisible();
+  await atHome(page);
+});
+
+test("a notification opened with the chat list or a new chat's dialog over the screen: its chat is on screen with nothing over it, and Back is the screen before", async ({ page, request, token }) => {
+  const [one, two] = await chats(request, token);
+  const list = page.getByRole("complementary", { name: "Chats", exact: true });
+  const dialog = page.getByRole("dialog", { name: "New chat with Codex", exact: true });
+  // What a tapped notification does (sw.js): the window goes to its chat's address.
+  const notified = (room: Room) => page.evaluate((to) => void (location.hash = to), `#/room/${room.id}`);
+  await page.goto(`/#/room/${one.id}`);
+  await expect(title(page)).toContainText(one.name);
+  await chatList(page);
+  await notified(two);
+  await expect(title(page)).toContainText(two.name);
+  // The chat list is a drawer over the screen on a phone, and stays beside it on a wide one.
+  await expect(list).toHaveCount(phone() ? 0 : 1);
+  await page.goBack();
+  await expect(title(page)).toContainText(one.name);
+  await expect(list).toHaveCount(phone() ? 0 : 1);
+
+  // A new chat's dialog, opened from the list: nothing typed, so it goes with the screen it was opened on.
+  const newChat = async () => {
+    await (await chatList(page)).getByRole("button", { name: "New chat", exact: true }).click();
+    await page.getByRole("menuitem", { name: /^Codex/ }).click();
+    await expect(dialog).toBeVisible();
+  };
+  await newChat();
+  await notified(two);
+  await expect(dialog).toHaveCount(0);
+  await expect(title(page)).toContainText(two.name);
+  await expect(list).toHaveCount(phone() ? 0 : 1);
+  await page.goBack();
+  await expect(title(page)).toContainText(one.name);
+  await expect(dialog).toHaveCount(0);
+
+  // With a first message typed it asks first, over the new screen; once it's gone, Back is the screen before.
+  await newChat();
+  await dialog.getByRole("combobox", { name: "From a template", exact: true }).selectOption({ label: "Review my changes" });
+  await dialog.getByRole("textbox", { name: "First message", exact: true }).fill("Review the changes, and the tests too");
+  await notified(two);
+  await expect(title(page)).toContainText(two.name);
+  await dialog.getByRole("button", { name: "Discard changes", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(list).toHaveCount(phone() ? 0 : 1);
+  await page.goBack();
+  await expect(title(page)).toContainText(one.name);
+});
+
 test("a dialog with unsaved changes asks before Back closes it, and Back works as before once it has closed", async ({ page }) => {
   await page.goto("/");
   await page.locator(".agent-card").filter({ hasText: "Codex" }).click();

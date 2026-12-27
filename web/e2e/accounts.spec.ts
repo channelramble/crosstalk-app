@@ -1,5 +1,5 @@
 import type { Page, WebSocketRoute } from "@playwright/test";
-import { test, expect, noHorizontalOverflow, openGroupSettings, addAccount } from "./fixtures";
+import { test, expect, noHorizontalOverflow, openGroupSettings, addAccount, chatSettings, chatSettingsAll, plan, playAccounts, API_KEY, SIGNED_OUT } from "./fixtures";
 
 const HUB = "http://127.0.0.1:8451";
 // CT_SHOTS: a folder to save the phone screens in, to look at them.
@@ -98,7 +98,7 @@ test("accounts can be named, signed in independently, renamed and removed", asyn
     // Asked in the app's own sheet, which says what goes with it.
     await renamed.getByRole("button", { name: "Remove", exact: true }).click();
     const sure = page.getByRole("dialog", { name: /^Remove Browser Personal/ });
-    await expect(sure).toContainText("Its saved sign-in is deleted from this machine.");
+    await expect(sure).toContainText("It isn't signed in. Chats that used it keep their messages.");
     await sure.getByRole("button", { name: "Remove", exact: true }).click();
     await expect(card.getByText("Browser Personal", { exact: true })).toHaveCount(0);
   } finally { await request.delete(`http://127.0.0.1:8451/api/accounts/codex/${accountId}`, { headers: auth }); }
@@ -161,6 +161,13 @@ test("new chat selects an account before creating its agent", async ({ page, req
   const account = await (await request.post("http://127.0.0.1:8451/api/accounts", { headers: auth, data: { provider: "codex", label: "New room Work" } })).json();
   let roomId = "";
   await page.route("**/api/settings/defaults", (route) => route.fulfill({ json: { mode: "direct", agents: ["codex"], maxHops: 5, rounds: 1, parallel: false, agent: {} } }));
+  // Signed in: New chat offers the sign-in instead of Start for one that isn't.
+  const signedIn = (a: { id: string }) => (a.id === account.id ? { ...a, signedIn: true } : a);
+  await page.route("**/api/accounts", async (route) => route.fulfill({ json: (await (await route.fetch()).json()).map(signedIn) }));
+  await page.route("**/api/state", async (route) => {
+    const state = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...state, accounts: state.accounts.map(signedIn) } });
+  });
   try {
     await page.goto("/#/agent/codex");
     await page.getByRole("button", { name: "New chat", exact: true }).last().click();
@@ -178,6 +185,77 @@ test("new chat selects an account before creating its agent", async ({ page, req
     if (roomId) await request.delete(`http://127.0.0.1:8451/api/rooms/${roomId}`, { headers: auth });
     await request.delete(`http://127.0.0.1:8451/api/accounts/codex/${account.id}`, { headers: auth });
   }
+});
+
+/** New chat with Claude Code, opened from its page, its account cards, and the one ticked. */
+async function newClaudeChat(page: Page) {
+  await page.goto("/#/agent/claude");
+  await page.getByRole("button", { name: "New chat", exact: true }).last().click();
+  const dialog = page.getByRole("dialog", { name: "New chat with Claude Code", exact: true });
+  const cards = dialog.getByRole("radiogroup", { name: "Account", exact: true });
+  return { dialog, card: (id: string) => cards.locator(`[role="radio"][data-value="${id}"]`), start: dialog.getByRole("button", { name: "Start chat", exact: true }) };
+}
+
+test("New chat goes to the plan that has messages left, and says until when the other one is out", async ({ page }) => {
+  const asked = await playAccounts(page, [plan("claude", "default", "Main"), plan("claude", "work", "Work")], { "claude:default": 100, "claude:work": 18 });
+  const { dialog, card, start } = await newClaudeChat(page);
+  await expect(card("work")).toHaveAttribute("aria-checked", "true");
+  await expect(card("default")).toContainText(/Out of messages until \w+ \d+:\d\d [AP]M/);
+  await expect(card("work")).not.toContainText("Out of messages");
+  await noHorizontalOverflow(page);
+  await page.screenshot({ ...shot("new-chat-main-out.png"), animations: "disabled" });
+  // Main can still be picked: it says what comes of that.
+  await card("default").click();
+  const why = dialog.getByRole("status").filter({ hasText: "out of messages" });
+  await expect(why).toHaveText(/^Claude Code \(Main\) is out of messages until \w+ \d+:\d\d [AP]M, so it can't answer before then\.$/);
+  await expect(start).toBeEnabled();
+  await page.screenshot({ ...shot("new-chat-main-out-picked.png"), animations: "disabled" });
+  await card("work").click();
+  await expect(why).toHaveCount(0);
+  await start.click();
+  await expect.poll(() => asked).toMatchObject([{ provider: "claude", account: "work" }]);
+});
+
+test("New chat with the only plan out of messages says until when, before it's started", async ({ page }) => {
+  await playAccounts(page, [plan("claude", "default", "Main")], { "claude:default": 100 });
+  const { dialog, start } = await newClaudeChat(page);
+  await expect(dialog.getByRole("radiogroup", { name: "Account", exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole("status").filter({ hasText: "out of messages" })).toHaveText(/^Claude Code is out of messages until \w+ \d+:\d\d [AP]M, so it can't answer before then\.$/);
+  await expect(start).toBeEnabled();
+  await noHorizontalOverflow(page);
+  await page.screenshot({ ...shot("new-chat-only-plan-out.png"), animations: "disabled" });
+});
+
+test("a chat on a key that costs money is never a surprise: a plan goes first, and without one New chat shows what it's on", async ({ page }) => {
+  // The key was added first, and Main, the default, is signed out: another plan answers.
+  const accounts = [plan("claude", "default", "Main", SIGNED_OUT), plan("claude", "key", "API key", API_KEY), plan("claude", "work", "Work")];
+  await playAccounts(page, accounts);
+  const first = await newClaudeChat(page);
+  await expect(first.card("work")).toHaveAttribute("aria-checked", "true");
+  await first.dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  // No other plan: the key is ticked in plain sight, and Main is a tap away from its sign-in.
+  accounts.pop();
+  await page.reload();
+  const { dialog, card, start } = await newClaudeChat(page);
+  await expect(card("key")).toHaveAttribute("aria-checked", "true");
+  await expect(card("key")).toContainText("API key, billed per use");
+  await expect(card("default")).toContainText("Not signed in");
+  await page.screenshot({ ...shot("new-chat-only-a-key.png"), animations: "disabled" });
+  await card("default").click();
+  await expect(start).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Sign in to Claude Code", exact: true })).toBeEnabled();
+});
+
+test("New chat keeps your saved model and effort when you tap another account and come back", async ({ page }) => {
+  const asked = await playAccounts(page, [plan("claude", "default", "Main"), plan("claude", "work", "Work")], {}, { account: "work", model: "claude-fixture", effort: "high" });
+  const { card, start } = await newClaudeChat(page);
+  await expect(card("work")).toHaveAttribute("aria-checked", "true");
+  await card("work").click();
+  await card("default").click();
+  await expect(card("default")).toHaveAttribute("aria-checked", "true");
+  await card("work").click();
+  await start.click();
+  await expect.poll(() => asked).toMatchObject([{ account: "work", model: "claude-fixture", effort: "high" }]);
 });
 
 test("an expired Codex sign-in says so, and Start again shows a fresh code", async ({ page, request, token }) => {
@@ -249,9 +327,10 @@ test("Claude Code's Sign in in Settings opens the sign-in sheet: a link and a bo
     expect(played.older).toEqual([]);
     expect(played.sessions.map((s) => [s.provider, s.account])).toEqual([["claude", accountId]]);
     await noHorizontalOverflow(page);
+    // Cancelled: the account that was added for it goes, and its sign-in with it.
     await sheet.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(sheet).toHaveCount(0);
-    await expect.poll(() => played.sessions[0].state).toBe("cancelled");
+    await expect(card.getByRole("group", { name: "Claude Code · Browser Sheet", exact: true })).toHaveCount(0);
   } finally {
     if (accountId) await request.delete(`${HUB}/api/accounts/claude/${accountId}`, { headers: { authorization: `Bearer ${token}` } });
   }
@@ -427,6 +506,52 @@ test("an agent's Sign out says how many chats use the account", async ({ page, r
   }
 });
 
+test("an account that chats use can't be removed: they're named, a tap away, before anything is asked", async ({ page, request, token }) => {
+  const headers = { authorization: `Bearer ${token}` };
+  const studio = await (await request.post(`${HUB}/api/accounts`, { headers, data: { provider: "claude", label: "Studio" } })).json();
+  const chat = async (data: Record<string, unknown>): Promise<string> => (await (await request.post(`${HUB}/api/chats`, { headers, data: { provider: "claude", ...data } })).json()).id;
+  const using = [await chat({ name: "Garden plan", account: studio.id }), await chat({ name: "Trip list", account: studio.id })];
+  const helped = await chat({ name: "Budget", account: "default", helpers: { provider: "claude", account: studio.id } });
+  try {
+    await page.goto("/#/settings/accounts");
+    const remove = page.getByRole("region", { name: "Claude Code accounts" }).getByRole("group", { name: "Claude Code · Studio" }).getByRole("button", { name: "Remove", exact: true });
+    await remove.click();
+    const used = page.getByRole("dialog", { name: "Studio can't be removed yet", exact: true });
+    await expect(used).toContainText("These 2 chats use it. Open each one, pick another account in Chat settings, then remove Studio here.");
+    await expect(used.getByRole("button", { name: "Remove", exact: true })).toHaveCount(0);
+    await expect(used.getByText("Budget")).toHaveCount(0);
+    await noHorizontalOverflow(page);
+    await page.waitForTimeout(400);
+    await page.screenshot({ ...shot("remove-still-used.png"), animations: "disabled" });
+    await used.getByRole("button", { name: "Trip list", exact: true }).click();
+    await expect(page.locator(".topbar h1")).toHaveText("Trip list");
+
+    for (const id of using) await request.delete(`${HUB}/api/rooms/${id}`, { headers });
+    await page.goto("/#/settings/accounts");
+    await remove.click();
+    const sure = page.getByRole("dialog", { name: "Remove Studio?", exact: true });
+    await expect(sure).toContainText("1 chat runs its helpers on it: pick another account for helpers in its Chat settings.");
+    await page.waitForTimeout(400);
+    await page.screenshot({ ...shot("remove-asks.png"), animations: "disabled" });
+    await sure.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(sure).toHaveCount(0);
+    await expect(remove).toHaveCount(0);
+  } finally {
+    for (const id of [...using, helped]) await request.delete(`${HUB}/api/rooms/${id}`, { headers });
+    await request.delete(`${HUB}/api/accounts/claude/${studio.id}`, { headers });
+  }
+});
+
+test("a sign-in that couldn't be checked keeps what was known, and that's said once, on its own row", async ({ page }) => {
+  const error = "Couldn't check this sign-in: Claude Code gave no answer. Crosstalk tries again soon.";
+  await playAccounts(page, [plan("claude", "default", "Main", { error }), plan("claude", "work", "Work")]);
+  await page.goto("/#/settings/accounts");
+  await expect(page.locator('[data-account="claude"]')).toContainText("Signed in");
+  await expect(page.locator('[data-account="claude"]')).toContainText(error);
+  await expect(page.getByText(error)).toHaveCount(1);
+  await page.screenshot({ ...shot("check-unanswered.png"), animations: "disabled" });
+});
+
 test("a stray tap outside the add-by-address sheet asks before discarding", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/#/settings/accounts");
@@ -451,7 +576,7 @@ for (const width of [390, 320]) {
     await page.goto("/#/settings/accounts");
     const add = page.getByRole("button", { name: "Add an account", exact: true });
     // One add button on the whole page, a finger high; each account is listed once, under its heading.
-    await expect(add).toHaveCount(1);
+    await expect(page.getByRole("button", { name: /^Add (an|another|claude|codex)/i })).toHaveText(["Add an account"]);
     expect((await add.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await expect(page.locator(".acct-group .settings-heading")).toHaveText(["Claude Code", "Codex", "Other services", "Your own models"]);
     await expect(page.getByRole("group", { name: "Claude Code · Main", exact: true })).toHaveCount(1);
@@ -488,8 +613,10 @@ for (const width of [390, 320]) {
   });
 }
 
-test("a separate Claude login is available when Main has expired and cancelling never replaces Main", async ({ page }) => {
+test("another Claude account can be added while Main is signed out, and cancelling its sign-in leaves nothing behind", async ({ page, request, token }) => {
+  const headers = { authorization: `Bearer ${token}` };
   const played = await signInPlayed(page, () => ({ method: "paste", accountLabel: "Writing", wantsCode: true, words: "Use the other Claude account." }));
+  await request.post(`${HUB}/api/chats`, { headers, data: { provider: "claude", name: "Garden plan" } });
   for (const path of ["state", "accounts"]) {
     await page.route(`**/api/${path}`, async (route) => {
       if (route.request().method() !== "GET") return route.continue();
@@ -501,24 +628,151 @@ test("a separate Claude login is available when Main has expired and cancelling 
   await page.goto("/#/settings/accounts");
   const region = page.getByRole("region", { name: "Claude Code accounts" });
   await expect(region.getByRole("group", { name: "Claude Code · Main" }).getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
-  await region.getByRole("button", { name: "Add Claude account" }).click();
+  const add = page.getByRole("button", { name: "Add an account", exact: true });
+  await add.click();
+  // Main has a chat: signing it in again and a plan beside it are two different things.
+  const what = page.getByRole("dialog", { name: "Add an account", exact: true });
+  await expect(what.getByRole("button", { name: /^Sign in to Claude Code with your plan/ })).toContainText("Signs Main in again, for the chats that are on it.");
+  await page.screenshot({ ...shot("add-beside-main.png"), animations: "disabled" });
+  await what.getByRole("button", { name: /^Another Claude Code account/ }).click();
   const name = page.getByRole("textbox", { name: "Account name", exact: true });
-  await name.fill("Main");
+  // It can be typed right away.
+  await expect(name).toBeFocused();
+  await page.keyboard.type("Main");
+  await page.screenshot({ ...shot("add-claude-name.png"), animations: "disabled" });
   await page.getByRole("button", { name: "Save and sign in" }).click();
   await expect(page.getByText(/Couldn't save/)).toBeVisible();
   await name.fill("Writing");
   await page.getByRole("button", { name: "Save and sign in" }).click();
   const sheet = page.getByRole("dialog", { name: /^Sign in to Claude Code \(Writing\)/ });
-  await sheet.getByRole("button", { name: "Cancel", exact: true }).click();
   const work = region.getByRole("group", { name: "Claude Code · Writing" });
+  await expect(work).toHaveCount(1);
+  await sheet.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(work).toHaveCount(0);
+  await expect(add).toBeFocused();
+  const saved = async () => ((await (await request.get(`${HUB}/api/accounts`, { headers })).json()) as { label: string }[]).filter((a) => a.label === "Writing").length;
+  await expect.poll(saved).toBe(0);
+  // The same name again. Put away with the X, the sign-in goes on: its row comes back to it.
+  await add.click();
+  await what.getByRole("button", { name: /^Another Claude Code account/ }).click();
+  await name.fill("Writing");
+  await page.keyboard.press("Enter");
+  await sheet.getByRole("button", { name: "Close", exact: true }).click();
   await expect(work).toBeVisible();
   await work.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect.poll(() => played.sessions.length).toBe(2);
-  const id = played.sessions[0].account;
-  expect(id).not.toBe("default");
-  expect(played.sessions.map((s) => [s.provider, s.account])).toEqual([["claude", id], ["claude", id]]);
+  await expect(sheet).toBeVisible();
+  // One that's in the list already stays there when its sign-in is cancelled.
   await sheet.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(work).toBeVisible();
+  expect(await saved()).toBe(1);
+  expect(played.sessions.every((s) => s.provider === "claude" && s.account !== "default")).toBe(true);
   await noHorizontalOverflow(page);
+});
+
+for (const [provider, plan, agent, played] of [
+  ["claude", "Claude", "Claude Code", { method: "paste", wantsCode: true, words: "Use the other Claude account." }],
+  ["codex", "ChatGPT", "Codex", { userCode: "WORK123", words: "Use the other ChatGPT account." }],
+] as const) test(`adding a ${plan} account from a chat's settings and cancelling: the keyboard is back on the button, and nothing was added`, async ({ page, request, token }) => {
+  const headers = { authorization: `Bearer ${token}` };
+  await signInPlayed(page, () => ({ accountLabel: "Work", ...played }));
+  const room = await (await request.post(`${HUB}/api/chats`, { headers, data: { provider, name: "Garden plan" } })).json();
+  await page.goto(`/#/room/${room.id}`);
+  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
+  await chatSettingsAll(page);
+  const add = page.getByRole("dialog", { name: "Chat settings", exact: true }).getByRole("button", { name: `Add ${plan} account`, exact: true });
+  await add.click();
+  await expect(page.getByRole("textbox", { name: "Account name", exact: true })).toBeFocused();
+  await page.screenshot({ ...shot(`add-${provider}-from-chat.png`), animations: "disabled" });
+  await noHorizontalOverflow(page);
+  await page.keyboard.type("Work");
+  await page.keyboard.press("Enter");
+  const sheet = page.getByRole("dialog", { name: new RegExp(`^Sign in to ${agent} \\(Work\\)`) });
+  await expect(sheet).toContainText(played.words);
+  // The keyboard went along to the sheet, not back to the button behind it.
+  await expect(sheet.locator(":focus")).toHaveCount(1);
+  await sheet.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(add).toBeFocused();
+  await expect.poll(async () => ((await (await request.get(`${HUB}/api/accounts`, { headers })).json()) as { label: string }[]).map((a) => a.label)).not.toContain("Work");
+  // Chat settings has no list of accounts to pick from because of it.
+  await expect(page.getByRole("dialog", { name: "Chat settings", exact: true }).getByRole("radiogroup", { name: "Account", exact: true })).toHaveCount(0);
+});
+
+test("Escape closes the sign-in sheet and leaves Chat settings under it open, also once that was drawn anew", async ({ page, request, token }) => {
+  const headers = { authorization: `Bearer ${token}` };
+  await signInPlayed(page, () => ({ method: "paste", accountLabel: "Work", wantsCode: true, words: "Use the other Claude account." }));
+  const room = await (await request.post(`${HUB}/api/chats`, { headers, data: { provider: "claude", name: "Garden plan" } })).json();
+  await page.goto(`/#/room/${room.id}`);
+  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
+  await (await chatSettings(page, "Answers with")).getByRole("button", { name: "Add Claude account", exact: true }).click();
+  await page.getByRole("textbox", { name: "Account name", exact: true }).fill("Work");
+  await page.keyboard.press("Enter");
+  const sheet = page.getByRole("dialog", { name: /^Sign in to Claude Code \(Work\)/ });
+  await expect(sheet.getByRole("link", { name: "Open the sign-in page" })).toBeVisible();
+  // Renamed on another device meanwhile: the chat's settings are drawn again, under the sign-in.
+  await request.patch(`${HUB}/api/rooms/${room.id}`, { headers, data: { name: "Garden plan for spring" } });
+  const settings = page.getByRole("dialog", { name: "Chat settings", exact: true });
+  await expect(page.locator(".topbar h1")).toHaveText("Garden plan for spring");
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await expect(settings).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
+});
+
+test("a signed-out account picked in a chat's settings is signed in right there, and the switch to it goes on", async ({ page, request, token }) => {
+  const headers = { authorization: `Bearer ${token}` };
+  const room = await (await request.post(`${HUB}/api/chats`, { headers, data: { provider: "codex", name: "Garden plan" } })).json();
+  const work = plan("codex", "work", "Work", SIGNED_OUT);
+  await playAccounts(page, [plan("claude", "default", "Main"), plan("codex", "default", "Main"), work]);
+  const played = await signInPlayed(page, () => ({ accountLabel: "Work", userCode: "ABCD-EFGH", words: "Waiting for you to approve in the browser…" }));
+  await page.route("**/api/members/*/switch?**", (r) => r.fulfill({ json: { same: false, back: false, messages: 0, whole: 0, steps: 0, hidden: 0, tokens: 0, window: null, record: true, unfinished: null, ran: null } }));
+  const live = await liveUpdates(page);
+  await page.goto(`/#/room/${room.id}`);
+  const card = (await chatSettings(page, "Answers with")).getByRole("radiogroup", { name: "Account", exact: true }).locator('[role="radio"][data-value="work"]');
+  await expect(card.getByText("Not signed in", { exact: true })).toBeVisible();
+  await card.click();
+  const dialog = page.getByRole("dialog", { name: "Switch to Codex (Work)?", exact: true });
+  await expect(dialog).toContainText("Codex (Work) isn't signed in. Sign in, and the switch goes on here.");
+  await noHorizontalOverflow(page);
+  await page.screenshot({ ...shot("switch-signed-out.png"), animations: "disabled" });
+  await dialog.getByRole("button", { name: "Sign in to Codex", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: /^Sign in to Codex \(Work\)/ });
+  await expect(sheet.locator(".code-big")).toHaveText("ABCD-EFGH");
+  // Approved in the browser.
+  Object.assign(work, { signedIn: true, account: "work@example.com" });
+  live.send({ t: "account", account: work });
+  live.send({ t: "signin.session", session: { ...played.sessions[0], state: "done", endedAt: Date.now(), words: "Codex (Work) is signed in on Test hub." } });
+  await sheet.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(sheet).toHaveCount(0);
+  // The same question, now with Switch; nothing was said here yet, so there's nothing to tell about.
+  await expect(dialog.getByRole("button", { name: "Switch", exact: true })).toBeEnabled();
+  await expect(dialog.getByText("What goes along")).toHaveCount(0);
+  await expect.poll(() => dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);
+  expect(played.older).toEqual([]);
+});
+
+test("a chat's header names its account once a second one is signed in", async ({ page, request, token }) => {
+  const headers = { authorization: `Bearer ${token}` };
+  const room = await (await request.post(`${HUB}/api/chats`, { headers, data: { provider: "claude", name: "Garden plan" } })).json();
+  const member = (await (await request.get(`${HUB}/api/state`, { headers })).json()).members.find((m: { roomId: string }) => m.roomId === room.id);
+  const main = plan("claude", "default", "Main");
+  const work = plan("claude", "work", "Work", SIGNED_OUT);
+  await playAccounts(page, [main, work, plan("codex", "default", "Main")]);
+  const live = await liveUpdates(page);
+  await page.goto(`/#/room/${room.id}`);
+  await expect(page.locator(".chat-sub")).not.toBeEmpty();
+  await expect(page.locator(".chat-sub")).not.toContainText("Main");
+  live.send({ t: "account", account: { ...work, signedIn: true, account: "work@example.com" } });
+  await expect(page.locator(".chat-sub")).toContainText("Main ·");
+  // One you added is named also while the main one is signed out.
+  live.send({ t: "member", member: { ...member, config: { ...member.config, account: "work" } } });
+  await expect(page.locator(".chat-sub")).toContainText("Work ·");
+  live.send({ t: "account", account: { ...main, ...SIGNED_OUT } });
+  await page.waitForTimeout(200);
+  await expect(page.locator(".chat-sub")).toContainText("Work ·");
 });
 
 test("add a Claude login at a usage limit, sign in, continue the same chat and pick it for a new chat", async ({ page, request, token }) => {
@@ -530,7 +784,10 @@ test("add a Claude login at a usage limit, sign in, continue the same chat and p
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await page.getByRole("button", { name: "Switch agent", exact: true }).click();
   const picker = page.getByRole("dialog", { name: "Switch agent", exact: true });
-  await picker.getByRole("button", { name: "Add Claude account" }).click();
+  // One way to add one, whichever kind it is, as in Settings → Accounts.
+  await expect(picker.getByRole("button", { name: /Add/ })).toHaveCount(1);
+  await picker.getByRole("button", { name: "Add an account", exact: true }).click();
+  await page.getByRole("dialog", { name: "Add an account", exact: true }).getByRole("button", { name: /^Sign in to Claude Code with your plan/ }).click();
   await page.getByRole("textbox", { name: "Account name", exact: true }).fill("Work");
   await page.getByRole("button", { name: "Save and sign in" }).click();
   const sheet = page.getByRole("dialog", { name: /^Sign in to Claude Code \(Work\)/ });
@@ -540,6 +797,8 @@ test("add a Claude login at a usage limit, sign in, continue the same chat and p
   const state = new URL((await link.getAttribute("href"))!).searchParams.get("state");
   await sheet.getByRole("textbox", { name: "Code from the sign-in page" }).fill(`fake-auth-code-123456#${state}`);
   await sheet.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(sheet).toContainText("Pick it in New chat, or tap Switch agent in a chat to go on with it there.");
+  await page.screenshot({ ...shot("signed-in-next.png"), animations: "disabled" });
   await sheet.getByRole("button", { name: "Done", exact: true }).click();
   await expect(picker).toBeVisible();
   expect(await current(room.id)).toBe("default");
@@ -547,6 +806,7 @@ test("add a Claude login at a usage limit, sign in, continue the same chat and p
   await expect(row).toContainText("person@example.com");
   await noHorizontalOverflow(page);
   await row.click();
+  await expect(page.getByRole("dialog", { name: "Switch to Claude Code (Work)?" })).toContainText("goes on in this same conversation");
   await page.getByRole("button", { name: "Switch and carry on" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(room.id));
@@ -569,6 +829,9 @@ test("add a Claude login at a usage limit, sign in, continue the same chat and p
   expect(await current(id)).toBe(account);
   await expect(page.locator(".chat-sub")).toContainText("Work");
   await noHorizontalOverflow(page);
+  // Main stays at its limit for a while: with Work still there, New chat would open on it in the tests after this one.
+  for (const r of [room.id, id]) await request.delete(`${HUB}/api/rooms/${r}`, { headers });
+  expect((await request.delete(`${HUB}/api/accounts/claude/${account}`, { headers })).ok()).toBe(true);
 });
 
 test("Claude usage meters follow their named plans across Settings and the agent page", async ({ page }) => {

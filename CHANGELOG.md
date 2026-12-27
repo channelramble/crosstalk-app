@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.16.0
+
+- **Several ChatGPT accounts.** Add another ChatGPT plan from **Settings → Accounts** or from an open Codex chat, as
+  with Claude. Every extra account has what you set up for Claude Code or Codex on that computer: instructions, skills,
+  plugins, MCP servers and settings.
+- **Another account, same conversation.** A chat that moves to another account of the same agent goes on in the same
+  conversation, so nothing has to be explained again. So does a copy of a chat on another account.
+- **New chats start where you have messages left.** With your usual plan out, a new chat starts on your other one, and
+  says so and until when. Nothing goes to a paid key unless you pick it. Templates keep their account.
+- **Accounts you can rely on.** A sign-in check that gets no answer no longer shows an account as signed out. Limits and
+  models stay with the sign-in they belong to. Removing an account signs it out first and names the chats that still use
+  it. Cancelling a new sign-in leaves nothing behind.
+- **The screen no longer bounces on iPhone and iPad.** Tapping into the message box, or coming back to the app with the
+  keyboard open, leaves the chat in its place and only the keyboard moves. Until now the whole page jumped down and slid
+  back each time. With bigger text, what an empty message box says there ends in "…" instead of half a letter.
+- **Switching agents.** The next agent also hears where the last one was heading, the helpers' reports nobody had acted
+  on and your answers to its questions. The chat says what the switch ended. You can pick a signed-out account and sign
+  it in on the way. If what goes along can't be looked up, the sheet says so and tries again.
+- **Helpers' reports don't get lost.** A report waits until a reply has really gone on from it. One that fails, is
+  stopped or runs into a limit leaves it for the next.
+- **Hidden messages.** Hiding a message takes along what came of it: helpers' reports, later answers, files, the name of
+  the chat and its copies, also on another computer. Shown again, it reaches the agent with your next message.
+- **Edit and Unsend** also work on a message whose reply a limit had stopped. A chat named after a message is renamed
+  when you edit or unsend it.
+- **Codex follows the chat's settings** on every reply, also after you wrote in the Codex app. **Can edit** no longer asks
+  about files in the chat's own folder. A helper's request stays open until you answer it, and what a helper ran shows
+  under the reply that started it.
+- **Sending.** Once you tap Send, a message goes once, or Crosstalk says it didn't and gives back every word and photo,
+  also when you close the app, have a second tab open or run out of storage on the device.
+- **Links and notifications** open their chat as soon as its computer answers, and never another computer's copy of it.
+  The chat list no longer stays over a chat you opened from a notification.
+- **System themes.** All 21 show their drop-down arrows, react to the mouse and the keyboard, and keep small words
+  readable. What waits for you is orange again. iOS 3 and iOS 6 each look like the real one, the Windows themes are
+  square throughout, and the console wallpapers are whole. Before a system theme becomes your own, Settings says what
+  your copy keeps.
+- **Code in your own messages** reads well in every theme and texture, and so do quotes.
+- **Keyboards and screen readers.** Escape closes one sheet at a time, and the focus goes along to the next step.
+- **Chats that read each other.** An agent can open a long reply of another chat in full while it's still being written.
+
 ## 0.15.3
 
 - **Multiple Claude accounts.** Add a named Claude sign-in from Settings or an open chat, even if Main has

@@ -65,7 +65,8 @@ describe("who is asked to sign in, and in which words", () => {
     expect(signInTitle({ provider: "claude", account: "default" }, "Mac mini")).toBe("Sign in to Claude Code on Mac mini");
     expect(signInTitle({ provider: "claude", account: "a_work", accountLabel: "Work" }, "Mac mini")).toBe("Sign in to Claude Code (Work) on Mac mini");
     // The agent's own sign-in never shows a label, whatever it's called.
-    expect(signInTitle({ provider: "codex", account: "default", accountLabel: "Main" }, "Linux box")).toBe("Sign in to Codex on Linux box");
+    // The agent's own goes by its name beside another plan (shared accountBeside).
+    expect(signInTitle({ provider: "codex", account: "default", accountLabel: "Main" }, "Linux box")).toBe("Sign in to Codex (Main) on Linux box");
   });
 
   test("a chat shows the needs of its own agents' accounts, every chat on them, once each", () => {
@@ -150,7 +151,7 @@ describe("which copy of a sign-in the sheet goes by", () => {
 });
 
 describe("the sign-in sheet, step by step", () => {
-  const view = (s: SignInSession | null, over: { stopped?: boolean; problem?: Parameters<typeof sheetView>[0]["problem"] } = {}) => sheetView({ session: s, problem: over.problem ?? null, agent: "Claude Code", machine: "Mac mini", stopped: over.stopped });
+  const view = (s: SignInSession | null, over: { stopped?: boolean; unused?: boolean; problem?: Parameters<typeof sheetView>[0]["problem"] } = {}) => sheetView({ session: s, problem: over.problem ?? null, agent: "Claude Code", machine: "Mac mini", stopped: over.stopped, unused: over.unused });
 
   test("starting: the hub's words (or Crosstalk's own before it answers), a spinner, and Cancel", () => {
     expect(view(null)).toMatchObject({ phase: "starting", words: "Starting Claude Code's sign-in on Mac mini…", busy: true, url: null, actions: ["cancel"] });
@@ -190,10 +191,12 @@ describe("the sign-in sheet, step by step", () => {
     const done = session({ state: "done", wantsCode: false, endedAt: NOW, words: "Claude Code is signed in on Mac mini (Claude Max, person@example.com)." });
     expect(view(done, { stopped: true })).toMatchObject({ phase: "done", tone: "status", busy: false, url: null, next: "Tap Try again in the chat to carry on.", actions: ["done"] });
     expect(view(done)).toMatchObject({ next: "Chats on Claude Code can answer again." });
+    // No chat is on it yet: how to put one on it.
+    expect(view(done, { unused: true })).toMatchObject({ next: "Pick it in New chat, or tap Switch agent in a chat to go on with it there." });
   });
 
   test("failed and expired: the hub's words, said at once, with Start again, and never a terminal", () => {
-    const failed = view(session({ state: "failed", wantsCode: false, endedAt: NOW, words: "Claude Code couldn't finish signing in: Request failed with status code 400. Start again when you're ready." }));
+    const failed = view(session({ state: "failed", wantsCode: false, endedAt: NOW, words: "Claude Code couldn't finish signing in: the code didn't work. It may be too old, or part of it is missing. Start again when you're ready." }));
     expect(failed).toMatchObject({ phase: "ended", tone: "alert", url: null, paste: null, actions: ["close", "again"] });
     const noLink = view(session({ state: "failed", url: null, endedAt: NOW, words: "Gemini CLI didn't show a sign-in link. Tap Start again. If it still shows none, it's waiting for something to be answered at Mac mini first." }));
     expect(noLink).toMatchObject({ phase: "ended", actions: ["close", "again"] });

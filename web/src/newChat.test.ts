@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { CODEX_LEAN_TOOLS_BELOW, leanToolsWords, smallWindowWords, type AgentAccount, type LocalServer, type ModelOption } from "@crosstalk/shared";
-import { isClaudePlan } from "./accounts";
+import { plansOf } from "./accounts";
 import { accountAnswers, agentStarters, answeringChoice, chatStarters, firstChatTarget, foldStarters, newChatAccount, noToolsWords, serverModelOptions, STARTERS_SHOWN, targetChoice } from "./newChat";
 
 const account = (over: Partial<AgentAccount> = {}): AgentAccount => ({ provider: "codex", id: "default", label: "Main", signedIn: true, account: null, plan: null, authMethod: null, error: null, checkedAt: 0, ...over });
@@ -232,22 +232,40 @@ test("New chat prefers a signed-in Claude plan to an earlier key or service when
   const work = account({ provider: "claude", id: "work", kind: "signin", label: "Work" });
   const mine = { account: "default", model: "opus", effort: "high", permissionMode: "ask", helperModel: "sonnet" };
   const accounts = [main, key, service, account(), { ...work, id: "pending", signedIn: null }, work];
-  expect(accounts.filter(isClaudePlan).map((a) => a.id)).toEqual(["default", "pending", "work"]);
+  expect(plansOf(accounts, "claude").map((a) => a.id)).toEqual(["default", "pending", "work"]);
   expect(answeringChoice(mine, "claude", accounts)).toEqual({ account: "work", model: "", effort: "", permissionMode: "ask", helperModel: "" });
   // A saved, working key remains an explicit choice. A key is still useful if no plan can answer.
   const billed = { ...mine, account: "key" };
   expect(answeringChoice(billed, "claude", accounts)).toBe(billed);
   expect(answeringChoice(mine, "claude", [main, key, { ...work, signedIn: false }]).account).toBe("key");
-  // Earlier machines omitted the kind for a plan. Order is unchanged for other providers.
+  // Earlier machines omitted the kind for a plan. The same goes for Codex.
   expect(answeringChoice(mine, "claude", [main, key, { ...work, kind: undefined }]).account).toBe("work");
-  expect(answeringChoice(mine, "codex", [main, key, work].map((a) => ({ ...a, provider: "codex" }))).account).toBe("key");
+  expect(answeringChoice(mine, "codex", [main, key, work].map((a) => ({ ...a, provider: "codex" }))).account).toBe("work");
+  // Your usual one is a plan you added: signed out, New chat offers to sign it in again, and doesn't spend on a key.
+  const onWork = { ...mine, account: "work" };
+  expect(answeringChoice(onWork, "claude", [main, key, { ...work, signedIn: false }])).toBe(onWork);
 });
 
-test("choosing a Claude account resets model selections without changing permissions or saved defaults", () => {
-  const defaults = { account: "work", model: "opus", effort: "high", permissionMode: "edits" };
-  expect(newChatAccount(defaults, "default")).toEqual({ account: "default", model: "", effort: "", permissionMode: "edits" });
-  expect(defaults.account).toBe("work");
-  expect(defaults.model).toBe("opus");
+test("New chat goes to another plan while yours is out of messages, never to a key by itself", () => {
+  const main = account({ provider: "claude" });
+  const key = account({ provider: "claude", id: "key", kind: "apikey" });
+  const work = account({ provider: "claude", id: "work", kind: "signin", label: "Work" });
+  const mine = { account: "default", model: "opus", effort: "high" };
+  const opens = (accounts: AgentAccount[], ...out: string[]) => answeringChoice(mine, "claude", accounts, true, (a) => out.includes(a.id)).account;
+  expect(opens([main, key, work], "work")).toBe("default");
+  expect(opens([main, key, work], "default")).toBe("work");
+  expect(opens([main, key, work], "default", "work")).toBe("default");
+  expect(opens([main, key], "default")).toBe("default");
+  // Signed out there is worse than waiting for a limit.
+  expect(opens([{ ...main, signedIn: false }, key, work], "work")).toBe("work");
+});
+
+test("choosing an account resets model selections without changing permissions, and yours come back with the account they're for", () => {
+  const defaults = { account: "work", model: "opus", effort: "high", permissionMode: "edits", helperModel: "sonnet" };
+  const onMain = newChatAccount(defaults, "default", defaults);
+  expect(onMain).toEqual({ account: "default", model: "", effort: "", permissionMode: "edits", helperModel: "" });
+  expect(newChatAccount({ ...onMain, permissionMode: "ask" }, "work", defaults)).toEqual({ ...defaults, permissionMode: "ask" });
+  expect(newChatAccount(defaults, "key")).toMatchObject({ account: "key", model: "" });
 });
 
 test("an account that can answer, or isn't known not to, is left as you saved it", () => {

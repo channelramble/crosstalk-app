@@ -8,7 +8,7 @@ import { PROVIDER_INFO, type Provider, type ProviderStatus, type PtyInfo } from 
 import { api, ApiError } from "../api";
 import { errorMessage, installFailure, installWords, noDot, type InstallPhase } from "../services";
 import { useStore } from "../store";
-import { useKeepFocus } from "./AgentSetupSection";
+import { useKeepFocus } from "../useKeepFocus";
 import { useMachineName } from "./MachinePicker";
 import { Terminal } from "./Terminal";
 

@@ -126,16 +126,19 @@ The app opens on a **Welcome** card with three steps.
 Don't have a Claude or ChatGPT plan? **Use another kind of account** adds one with an API key (OpenRouter, DeepSeek, Kimi,
 Gemini and more).
 
-### Use more than one Claude account
+### Use more than one Claude or ChatGPT account
 
-In **Settings → Accounts**, tap **Add Claude account** under Claude Code. Name it, open the sign-in page,
-and check the email before approving. If the browser uses the wrong login, copy the link into a private tab.
-Paste the code back into Crosstalk. Each sign-in has its own profile on that machine.
+In **Settings → Accounts**, tap **Add an account**, then **Sign in to Claude Code with your plan** or **Sign in to
+Codex with your plan** (**Another Claude Code account** or **Another Codex account** while your first one is signed
+out). Name it, open the sign-in page, and check the email before approving. If the browser uses the wrong login, copy
+the link into a private tab. Claude's page gives you a code to paste back into Crosstalk. ChatGPT's asks for the code
+that Crosstalk shows. Each sign-in has its own profile on that machine.
 
-Choose an account above **Folder** in a new Claude chat. To keep working in a chat you already have, open
-**Chat settings → Answers with → Switch agent** and select the other Claude account. You can also add an
-account there or switch directly from a usage-limit notice. Review what carries over before confirming.
-Other chats keep their accounts. Signing into the same plan twice doesn't give it a second allowance.
+Choose an account above **Folder** in a new chat. To keep working in a chat you already have, open
+**Chat settings → Answers with → Switch agent** and select the other account. You can also add an account there or
+switch directly from a usage-limit notice. Review what carries over before confirming. Another account of the same
+agent goes on in the same conversation, so you don't have to explain anything again. Other chats keep their
+accounts. Signing into the same plan twice doesn't give it a second allowance.
 
 ## 5. Make it yours (optional)
 

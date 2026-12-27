@@ -3,6 +3,7 @@ import type { Member, Message, Room } from "@crosstalk/shared";
 import { join } from "node:path";
 import { test, expect, noHorizontalOverflow, settingsTab, chatSettingsAll } from "./fixtures";
 import { otherMachine, pong } from "./otherMachine";
+import { given } from "./tourChats";
 
 const HUB = "http://127.0.0.1:8451";
 // CT_SHOTS: a folder to save the screens in, to look at them.
@@ -161,6 +162,80 @@ test("a link to a chat shows Opening chat… while its machine loads", async ({ 
     release();
     await c.cleanup();
   }
+});
+
+test("a link to a chat opens it as soon as its own machine has answered, though the machine used last doesn't", async ({ page, token }) => {
+  test.skip(!/-390$/.test(test.info().project.name), "Once per browser.");
+  await page.goto("/#/");
+  const { ids } = await given(page);
+  const other = await otherMachine(page, token, { port: 8882, held: true });
+  await page.addInitScript((base) => {
+    const saved = JSON.parse(localStorage.getItem("crosstalk.machines.v1")!);
+    localStorage.setItem("crosstalk.machines.v1", JSON.stringify({ ...saved, active: base }));
+  }, other.base);
+  try {
+    await page.goto(`/#/room/${ids.long}`);
+    await page.reload();
+    await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
+    await expect(page.locator(".topbar .chat-title-btn")).toHaveText("Rewrite the importer");
+  } finally {
+    other.release();
+  }
+});
+
+test("another machine's copy of a chat never takes its place: not on a reload, from a notification, or once signed out of its machine", async ({ page, token }) => {
+  test.skip(!/-390$/.test(test.info().project.name), "Once per browser.");
+  await page.goto("/#/");
+  const { rooms, members, ids } = await given(page);
+  const room = rooms.find((r) => r.id === ids.long)!;
+  const other = await otherMachine(page, token, { port: 8883, rooms: [{ ...room, name: "Restored copy" }], members: members.filter((m) => m.roomId === room.id) });
+  let release = () => {};
+  let gate = Promise.resolve();
+  await page.route((url) => url.origin === new URL(page.url()).origin && url.pathname === "/api/state", async (route) => {
+    await gate;
+    await route.fallback();
+  });
+  const title = page.locator(".topbar .chat-title-btn");
+  const store = (work: "open the copy" | "sign out" | "count") => page.evaluate(async ({ work, id, copy }) => {
+    const src = "/src/store.ts";
+    const { useStore, useMachines } = await import(src);
+    if (work === "open the copy") useStore.getState().openRoom(id, copy);
+    if (work === "sign out") useStore.getState().removeMachine("");
+    return useMachines.getState().list.filter((m: { rooms: Record<string, unknown> }) => m.rooms[id]).length;
+  }, { work, id: room.id, copy: other.key });
+  await page.goto(`/#/room/${room.id}`);
+  await page.reload();
+  await expect(title).toHaveText("Rewrite the importer");
+
+  // Reloaded, and the other machine answers first.
+  gate = new Promise((resolve) => (release = resolve));
+  await page.reload();
+  await expect.poll(() => store("count")).toBe(1);
+  await expect(page.getByRole("heading", { name: "Opening chat…", exact: true })).toBeVisible();
+  release();
+  await expect(title).toHaveText("Rewrite the importer");
+
+  // The copy is on screen, and a notification from this machine is tapped (public/sw.js opens its address), also with the app closed.
+  for (const closed of [false, true]) {
+    await store("open the copy");
+    await expect(title).toHaveText("Restored copy");
+    await page.evaluate(({ id, closed }) => (closed ? history.replaceState(null, "", `#/room/${id}/home`) : (location.hash = `#/room/${id}/home`)), { id: room.id, closed });
+    if (closed) await page.reload();
+    await expect(title).toHaveText("Rewrite the importer");
+    await expect.poll(() => new URL(page.url()).hash).toBe(`#/room/${room.id}`);
+  }
+
+  await expect.poll(() => store("count")).toBe(2);
+  await store("sign out");
+  await expect(page.getByRole("heading", { name: "Crosstalk", exact: true })).toBeVisible();
+  await expect(title).toHaveCount(0);
+  expect(new URL(page.url()).hash).toBe("#/");
+
+  // Deleted there since: then the copy is the one there is.
+  rooms.splice(rooms.indexOf(room), 1);
+  await page.evaluate((id) => history.replaceState(null, "", `#/room/${id}/home`), room.id);
+  await page.reload();
+  await expect(title).toHaveText("Restored copy");
 });
 
 test("a link to a missing chat explains instead of going Home", async ({ page }) => {

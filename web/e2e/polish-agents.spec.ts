@@ -215,6 +215,8 @@ test("a question too long to ask says so before it is sent, instead of being cut
     // Said here, as the message box says it, before anything is sent.
     await expect(sheet).toContainText("2,000 characters at most");
     await sheet.getByRole("button", { name: /^Ask 1$/ }).click();
+    // The tap only goes back to the question, to shorten it.
+    await expect(sheet.getByRole("textbox")).toBeFocused();
     expect(posted).toHaveLength(0);
   } finally {
     await request.delete(`${hub}/api/rooms/${room.id}`, { headers });

@@ -1,7 +1,9 @@
-import { test, expect, noHorizontalOverflow, chatSettingsAll } from "./fixtures";
+import { test, expect, noHorizontalOverflow, chatSettingsAll, plan, playAccounts, API_KEY, SIGNED_OUT } from "./fixtures";
 import type { Page, Route, WebSocketRoute } from "@playwright/test";
 
 const HUB = "http://127.0.0.1:8451";
+// CT_SHOTS: a folder to save the phone screens in, to look at them.
+const shot = (name: string) => (process.env.CT_SHOTS ? { path: `${process.env.CT_SHOTS}/${name}` } : {});
 
 /** A Claude Code chat on the test hub, opened, and its settings' Duplicate chat… popup. */
 async function openDuplicate(page: Page, roomId: string) {
@@ -97,7 +99,7 @@ test("agents and accounts that can't take the copy are listed, disabled, saying 
   const headers = { authorization: `Bearer ${token}` };
   const room = await (await request.post(`${HUB}/api/chats`, { headers, data: { provider: "claude", name: "Fix login" } })).json();
   const at = Date.now();
-  // A custom model, a sign-in that's signed out, and Codex not installed.
+  // A custom model, a sign-in that's signed out, a key that was refused, and Codex not installed.
   let accounts: unknown[] | null = null;
   await page.route("**/api/state", async (route) => {
     const state = await (await route.fetch()).json();
@@ -105,6 +107,7 @@ test("agents and accounts that can't take the copy are listed, disabled, saying 
     state.accounts.push(
       { provider: "claude", id: "qwen", label: "Qwen local", kind: "endpoint", endpoint: { baseUrl: "http://127.0.0.1:8080", models: ["qwen"], contextWindow: 32768, hasKey: false }, signedIn: true, account: null, plan: null, authMethod: "endpoint", error: null, checkedAt: at },
       { provider: "claude", id: "personal", label: "Personal", kind: "signin", signedIn: false, account: null, plan: null, authMethod: null, error: null, checkedAt: at },
+      { provider: "claude", id: "key", label: "Work key", kind: "apikey", signedIn: false, account: null, plan: null, authMethod: null, error: null, checkedAt: at },
     );
     accounts = state.accounts;
     await route.fulfill({ json: state });
@@ -114,6 +117,7 @@ test("agents and accounts that can't take the copy are listed, disabled, saying 
   const dialog = await openDuplicate(page, room.id);
   await expect(dialog.getByRole("radio", { name: "Codex: Not installed", exact: true })).toBeDisabled();
   await expect(dialog.getByRole("radio", { name: "Personal: Not signed in", exact: true })).toBeDisabled();
+  await expect(dialog.getByRole("radio", { name: "Work key: Key was refused", exact: true })).toBeDisabled();
   const qwen = dialog.getByRole("radio", { name: "Qwen local: Your own model · Claude Code", exact: true });
   await expect(qwen).toBeEnabled();
   // One machine: no machine headings.
@@ -122,6 +126,19 @@ test("agents and accounts that can't take the copy are listed, disabled, saying 
   await expect(dialog.getByText("Model, effort and helper agents: Qwen local's defaults.", { exact: true })).toBeVisible();
   await expect(dialog.getByText(/^Qwen local reads this chat/)).toBeVisible();
   await fits(page);
+});
+
+test("a copy of a chat whose plan can't answer is offered on another plan that can, never on a key by itself", async ({ page, request, token }) => {
+  const headers = { authorization: `Bearer ${token}` };
+  const room = await (await request.post(`${HUB}/api/chats`, { headers, data: { provider: "claude", name: "Garden plan" } })).json();
+  // The key was added first.
+  await playAccounts(page, [plan("claude", "default", "Main", SIGNED_OUT), plan("claude", "key", "API key", API_KEY), plan("claude", "weekend", "Weekend"), plan("claude", "work", "Work"), plan("codex", "default", "Main")], { "claude:weekend": 100 });
+  const dialog = await openDuplicate(page, room.id);
+  await expect(dialog.getByRole("radio", { name: "Claude Code: Not signed in", exact: true })).toBeDisabled();
+  await expect(dialog.getByRole("radio", { name: /^Work: / })).toHaveAttribute("aria-checked", "true");
+  await expect(dialog.getByRole("radio", { name: /^Weekend: Claude Code · .*Out of messages until / })).toBeEnabled();
+  await fits(page);
+  await page.screenshot({ ...shot("duplicate-other-plan.png"), animations: "disabled" });
 });
 
 test("while the agent is working, Duplicate waits for it to finish, or it can be stopped", async ({ page, request, token }) => {
@@ -214,8 +231,8 @@ test("a conversation open in the Claude app: send again once it's closed, or go 
   await expect(note).toHaveCount(0);
 });
 
-/** Another machine, "Linux box", that this device is paired with: its hub is played by the test. */
-async function linuxBox(page: Page, token: string, opts: { older?: boolean } = {}) {
+/** Another machine, "Linux box", that this device is paired with: its hub is played by the test. `hides`: it keeps messages hidden from other models. */
+async function linuxBox(page: Page, token: string, opts: { older?: boolean; hides?: boolean } = {}) {
   const base = "http://127.0.0.1:8459";
   await page.addInitScript(({ token, base }) => {
     localStorage.setItem("crosstalk.machines.v1", JSON.stringify({ list: [{ baseUrl: "", token, deviceName: "Browser tests" }, { baseUrl: base, token: "linux-box-token", deviceName: "Browser tests" }], active: "" }));
@@ -225,7 +242,7 @@ async function linuxBox(page: Page, token: string, opts: { older?: boolean } = {
   const rooms: Record<string, unknown>[] = [];
   const members: Record<string, unknown>[] = [];
   const copies: Record<string, unknown>[] = [];
-  const hub = { version: "test", hostname: "linux-box", platform: "linux", workspaceRoot: "/home/me/Crosstalk", publicUrl: null, id: "h_linux", name: "Linux box" };
+  const hub = { version: "test", hostname: "linux-box", platform: "linux", workspaceRoot: "/home/me/Crosstalk", publicUrl: null, id: "h_linux", name: "Linux box", ...(opts.hides ? { hides: true } : {}) };
   const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, headers: cors, contentType: "application/json", body: JSON.stringify(body) });
   await page.route(`${base}/**`, async (route) => {
     const req = route.request();
@@ -301,6 +318,37 @@ test("another machine: the app reads the chat here, that machine's hub makes the
   await expect(page.locator(".msg.system .sys").first()).toHaveText(`Copied from "Fix login" (Claude Code) on ${here}`);
   const history = await (await request.get(`${HUB}/api/rooms/${room.id}/history`, { headers })).json();
   expect(history.messages.at(-1)).toMatchObject({ authorKind: "system", text: 'Duplicated to "Fix login (copy)" on Linux box', copy: { kind: "to", chatId: "r_linuxcopy", machine: "Linux box" } });
+});
+
+test("another machine: messages hidden from other models come along, still hidden, or the popup says they stay", async ({ page, request, token }) => {
+  const headers = { authorization: `Bearer ${token}` };
+  const room = await (await request.post(`${HUB}/api/chats`, { headers, data: { provider: "codex" } })).json();
+  const messages = async () => (await (await request.get(`${HUB}/api/rooms/${room.id}/history`, { headers })).json()).messages as { id: string; authorKind: string; status: string }[];
+  await request.post(`${HUB}/api/rooms/${room.id}/messages`, { headers, data: { text: "My salary is 90,000. Is that fair?" } });
+  await expect.poll(async () => (await messages()).map((m) => `${m.authorKind} ${m.status}`)).toEqual(["human done", "agent done"]);
+  await request.post(`${HUB}/api/messages/${(await messages())[0].id}/hide`, { headers, data: { hidden: true } });
+
+  const linux = await linuxBox(page, token);
+  let dialog = await openDuplicate(page, room.id);
+  await dialog.getByRole("radio", { name: "Codex on Linux box: me@linux", exact: true }).click();
+  const folder = dialog.getByRole("radiogroup", { name: "Folder", exact: true }).getByRole("radio");
+  await expect(folder).toContainText("So do messages hidden from other models: update Crosstalk on Linux box to bring them.");
+  await folder.scrollIntoViewIfNeeded();
+  await fits(page);
+
+  // Once it's updated.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  const updated = await linuxBox(page, token, { hides: true });
+  await page.reload();
+  dialog = await openDuplicate(page, room.id);
+  await dialog.getByRole("radio", { name: "Codex on Linux box: me@linux", exact: true }).click();
+  await expect(folder).toContainText("The files stay on");
+  await expect(folder).not.toContainText("hidden");
+  await dialog.getByRole("button", { name: "Duplicate", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(linux.copies).toHaveLength(0);
+  // Neither its name nor its folder's quotes the hidden message, as this chat's does.
+  expect(updated.copies[0]).toMatchObject({ name: "a chat (copy)", from: { messages: [{ role: "user", text: "My salary is 90,000. Is that fair?", hidden: true }, { role: "agent", hidden: true }] } });
 });
 
 test("another machine with an older Crosstalk: a clear error, and the popup stays to try again", async ({ page, request, token }) => {

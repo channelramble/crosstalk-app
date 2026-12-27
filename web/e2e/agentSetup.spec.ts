@@ -1,6 +1,6 @@
 import type { Page, WebSocketRoute } from "@playwright/test";
 import type { SetupChecklist, SetupItem } from "@crosstalk/shared";
-import { test, expect, noHorizontalOverflow } from "./fixtures";
+import { test, expect, noHorizontalOverflow, plan, playAccounts, API_KEY, SIGNED_OUT } from "./fixtures";
 
 // Settings → Machines → Advanced → Set up with an AI agent (views/AgentSetupSection.tsx). The hub's checklist is
 // played here (the test hub runs on a real Mac, whose setup mustn't matter), and Add for me's terminal too: nothing
@@ -43,6 +43,8 @@ const PTY = { id: "pty_setup", title: "Add setup tools to Claude Code", command:
 /** The hub's answers: /api/setup (any query), Check again and Add for me. Each request is noted. */
 async function hub(page: Page, lists: { get: () => SetupChecklist | { status: number; error: string }; recheck?: () => SetupChecklist; pty?: () => { exitCode: number | null; output: string } }) {
   const seen: string[] = [];
+  // Another test may have used up a plan of this hub's: here nothing of any is used.
+  await page.route("**/api/state", async (r) => r.fulfill({ json: { ...(await (await r.fetch()).json()), usage: [] } }));
   await page.route((url) => url.pathname === "/api/setup", async (r) => {
     seen.push(`GET ${new URL(r.request().url()).search}`);
     const answer = lists.get();
@@ -225,8 +227,8 @@ test("Add for me runs the agent's own command in a terminal on the machine, for 
   const dialog = page.getByRole("dialog", { name: "Adding setup tools to Claude Code" });
   await expect(dialog).toBeVisible();
   // While it runs the dialog promises nothing about what the output will say.
-  await expect(dialog).toContainText(/Claude Code's own command runs on .+\./);
-  await expect(dialog).not.toContainText("Once it says crosstalk-setup was added");
+  await expect(dialog.getByText(/^Claude Code's own command runs on .+\. It takes a moment; what it prints shows below\.$/)).toBeVisible();
+  await expect(dialog.locator(".as-result")).toHaveCount(0);
   expect(seen).toContain("connect claude");
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toHaveCount(0);
@@ -289,6 +291,30 @@ test("nothing is wider than the screen at 320 or 390 px, however long the comman
     await page.locator(".agent-setup .as-row-btn", { hasText: "HTTPS address" }).click();
     await noHorizontalOverflow(page);
   }
+});
+
+test("the chat that finishes setup starts on your default account, or on another plan while that can't answer", async ({ page }) => {
+  await hub(page, { get: () => LEFT, pty: () => ({ exitCode: 0, output: "Added stdio MCP server crosstalk-setup\r\n" }) });
+  const main = plan("claude", "default", "Main");
+  const accounts = [main, plan("claude", "key", "API key", API_KEY), plan("claude", "work", "Work")];
+  const usual = { account: "work" };
+  const asked = await playAccounts(page, accounts, {}, usual);
+  await page.goto("/#/settings/agent-setup");
+  const finish = page.locator(".agent-setup").getByRole("button", { name: "Let Claude Code finish setup", exact: true });
+  await finish.click();
+  await expect.poll(() => asked.map((c) => c.account)).toEqual(["work"]);
+  // Work is signed out: Main can do it, and nothing is spent on the key.
+  Object.assign(accounts[2], SIGNED_OUT);
+  await page.reload();
+  await finish.click();
+  await expect.poll(() => asked.map((c) => c.account)).toEqual(["work", "default"]);
+  // Nor on a model server of yours, with no plan signed in: its models are too small for this.
+  accounts.push(plan("claude", "server", "My server", { kind: "endpoint", account: null, plan: null, endpoint: { baseUrl: "http://127.0.0.1:9", models: ["qwen"], contextWindow: null, hasKey: false } }));
+  usual.account = "server";
+  Object.assign(main, SIGNED_OUT);
+  await page.reload();
+  await finish.click();
+  await expect.poll(() => asked.map((c) => c.account)).toEqual(["work", "default", "key"]);
 });
 
 test("Let Claude Code finish setup adds the setup tools and starts a chat with the prompt; a command that fails says so", async ({ page }) => {

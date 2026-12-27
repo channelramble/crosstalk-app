@@ -3,13 +3,16 @@
 :root:is([data-era="windows-phone"], [data-era="windows-8"], [data-era="windows-10"]) {
   --font: "Segoe UI", "Helvetica Neue", system-ui, sans-serif;
   --win-blue: #0066aa;
+  --win-focus: #38afff;
+  --win-edge: 2px;
+  /* A drop-down's thin chevron. */
+  --era-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 7' fill='none' stroke='%23fff' stroke-width='1.3'%3E%3Cpath d='M.5.5 6 6 11.5.5'/%3E%3C/svg%3E");
+  --era-arrow-size: 12px 7px;
 }
-:root:is([data-era="windows-phone"], [data-era="windows-8"], [data-era="windows-10"]) :is(
-  .btn, .ctl, .card, .list-group, .list-row, .csb-chat, .csb-item, .csb-new, .csb-row-more,
-  .input, .select, .textarea, .csb-search, .settings-search, .settings-page-icon, .composer, .composer-file,
-  .agent-card, .agent-hero, .avatar, .approval, .activity, .meter, .meter > i, .codeblock, .codeblock-head,
-  .choice-card, .cs-fold, .cs-card, .cs-fold-icon, .q-option, .seg, .seg button, .pill, .toast,
-  .dialog, .csb-new-menu, .mention-pop, .ctl-pop, .theme-tile, .toolbar, .composer-icon, .send, .theme-collections button
+/* No round corners. Dots, marks and the small round buttons stay circles, and a theme drawn small in the picker keeps its own shapes. */
+:root:is([data-era="windows-phone"], [data-era="windows-8"], [data-era="windows-10"]):not(#flat) :not(
+  .state, .status-dot, .csb-dot, .csb-live, .csb-fold-mark, .machine-dot, .svc-dot, .chip-dot, .reply-dot, .jump-dot, .sidebar-new, .sidebar-count, .count,
+  .typing i, .q-mark.dot, .welcome-mark, .theme-tile-check, .texture-made-dot, .jump-latest-btn, .help-tip-btn, .ask-chip-x, .switch span, .tp, .tp *, .xp, .xp *
 ) {
   border-radius: 0;
 }
@@ -32,7 +35,6 @@
   --human-code-bg: #0004;
   --human-code-text: #fff;
   background: var(--win-blue);
-  border-radius: 0;
   color: white;
 }
 :root:is([data-era="windows-phone"], [data-era="windows-8"], [data-era="windows-10"]) .msg.human .bubble a {
@@ -53,12 +55,39 @@
 }
 :root:is([data-era="windows-phone"], [data-era="windows-8"]) .switch span::after {
   border-radius: 0;
-  background: linear-gradient(to right, transparent 22%, white 22% 78%, transparent 78%);
+  background: linear-gradient(white 0 0) left / 12px 100% no-repeat;
   box-shadow: none;
+  transition-property: transform, background-position;
+}
+/* The thumb is a white block right at the end of its track. */
+:root:is([data-era="windows-phone"], [data-era="windows-8"]) .switch input:checked + span::after { background-position: right; }
+
+/* The field you're in has a thick edge. On the phone it also turns white with dark words, as its message box does. */
+:root:is([data-era="windows-phone"], [data-era="windows-8"], [data-era="windows-10"]):not(#flat) :is(.input, .select, .textarea, .composer, .settings-search, .csb-search):focus-within {
+  border-color: var(--win-focus);
+  box-shadow: inset 0 0 0 var(--win-edge) var(--win-focus);
+}
+:root[data-era="windows-phone"]:not(#flat) :is(.input, .textarea, .composer, .settings-search, .csb-search):focus-within {
+  background: #fff;
+}
+:root[data-era="windows-phone"] :is(.input, .textarea, .settings-search, .csb-search):focus-within,
+/* The composer also holds dark menus. Only the input and buttons sit on the pale field. */
+:root[data-era="windows-phone"] .composer > :is(textarea, .composer-icon, .send) {
+  --text: #111;
+  --text-2: #333;
+  --text-3: #535353;
+  --surface-2: #dedede;
+  --red: #ad1212;
+  color: var(--text);
+  caret-color: var(--win-blue);
 }
 
+/* A request is tinted orange and a question blue, on the plain panel of these systems. */
+:root:is([data-era="windows-phone"], [data-era="windows-10"]) .approval:not(.state, .done) { background-image: linear-gradient(var(--orange-2) 0 0); }
+:root:is([data-era="windows-phone"], [data-era="windows-10"]) .approval.question:not(.done) { background-image: linear-gradient(var(--accent-2) 0 0); }
+
 /* Windows Phone 8. The type, outlined circles and solid blocks carry the hierarchy. */
-:root[data-era="windows-phone"] { --win-blue: #005cb8; }
+:root[data-era="windows-phone"] { --win-blue: #0050ef; --win-focus: #2b7cff; --win-edge: 3px; }
 :root[data-era="windows-phone"] :is(.app.mobile, .app) .topbar,
 :root[data-era="windows-phone"] :is(.chat-sidebar, .app .chat-sidebar.drawer, .csb-foot, .composer-wrap, .settings-pages) {
   background: #000;
@@ -69,7 +98,7 @@
   font-weight: 300;
 }
 :root[data-era="windows-phone"] :is(.settings-page-row, .csb-chat, .activity, .list-row) { border-color: transparent; }
-:root[data-era="windows-phone"] :is(.card:not(.theme-card), .list-group:not(.settings-pages), .cs-card:not(.on), .dialog, .cs-fold, .approval, .activity, .codeblock, .ctl) {
+:root[data-era="windows-phone"] :is(.card:not(.theme-card), .list-group:not(.settings-pages), .cs-card:not(.on), .dialog, .cs-fold, .approval:not(.state), .activity, .codeblock, .ctl) {
   background: #161616;
   border-color: transparent;
   box-shadow: none;
@@ -101,32 +130,18 @@
   border-color: transparent;
 }
 :root[data-era="windows-phone"] .agent-card :is(.usage-label,.usage-pct,.muted) { color: white; }
-/* The composer also holds dark menus. Only the input and buttons sit on the pale field. */
-:root[data-era="windows-phone"] .composer > :is(textarea, .composer-icon, .send) {
-  --text: #111;
-  --text-2: #333;
-  --text-3: #535353;
-  --surface-2: #dedede;
-  --red: #ad1212;
-}
 :root[data-era="windows-phone"] .composer {
   background: #eee;
   border-color: transparent;
 }
-:root[data-era="windows-phone"] .composer textarea { color: #111; caret-color: #005cb8; }
-:root[data-era="windows-phone"] .composer:focus-within {
-  background: #fff;
-  box-shadow: inset 0 0 0 2px var(--win-blue);
-}
-:root[data-era="windows-phone"] :is(.csb-tab-icon, .topbar .icon-btn, .composer-icon, .composer .send:not(.stop)) {
+:root[data-era="windows-phone"]:not(#flat) :is(.csb-tab-icon, .topbar .icon-btn, .composer-icon, .composer .send:not(.stop, .ask)) {
   border-radius: 50%;
   box-shadow: inset 0 0 0 1.7px currentColor;
 }
 :root[data-era="windows-phone"] .csb-tab.active { background: transparent; color: #6acaff; }
-:root[data-era="windows-phone"] .settings-page-icon { background: #006bd1; }
 
 /* Windows 8. A column of Start tiles, with a black edge for the app commands. */
-:root[data-era="windows-8"] { --win-blue: #006c78; }
+:root[data-era="windows-8"] { --win-blue: #006c78; --win-focus: #3adfe4; }
 :root[data-era="windows-8"] :is(.app.mobile, .app) .topbar:not(#flat) {
   background: #003540;
   border-color: transparent;
@@ -170,33 +185,38 @@
   border-color: transparent;
   box-shadow: none;
 }
-:root[data-era="windows-8"] .composer:focus-within { border-color: #3adfe4; }
-:root[data-era="windows-8"] :is(.csb-tab-icon, .composer-icon, .topbar .icon-btn, .composer .send:not(.stop)) {
+:root[data-era="windows-8"]:not(#flat) :is(.csb-tab-icon, .composer-icon, .topbar .icon-btn, .composer .send:not(.stop, .ask)) {
   border-radius: 50%;
   box-shadow: inset 0 0 0 1.5px currentColor;
 }
 /* Small live tiles for the commands. A warning keeps its own colour. */
 :root[data-era="windows-8"] .chat-controls .ctl.ctl-may:not(.danger) { background: #137334; color: white; }
 :root[data-era="windows-8"] .chat-controls .ctl.ctl-model { background: #00669c; color: white; }
-:root[data-era="windows-8"] .chat-controls .ctl.ring-btn { background: #673bb3; --sep-strong: #e9e2ff; }
+:root[data-era="windows-8"] .chat-controls .ctl.ring-btn { background: #673bb3; --surface-3: #8360c3; }
 :root[data-era="windows-8"] .msg.human .bubble { background: #663bb1; }
-:root[data-era="windows-8"] :is(.card, .activity, .approval, .ctl, .choice-card:not(.on), .codeblock) {
+:root[data-era="windows-8"] :is(.card, .activity, .approval:not(.state), .ctl, .choice-card:not(.on), .codeblock) {
   border-color: #6bd9de44;
   box-shadow: none;
 }
 
-/* Windows 10. Dark acrylic, bright selection marks, outlined switches and an inset blue focus line. */
+/* Windows 10. Dark acrylic, bright selection marks, outlined switches and a blue edge round the field you're in. */
 :root[data-era="windows-10"] { --win-blue: #0066ad; }
 /* These captions sit directly on the lit panes. */
 :root[data-era="windows-10"] :is(.picker-title, .settings-heading, .msg .head .vendor, .msg .head .time) { color: #ebf6ff; }
 :root[data-era="windows-10"] .app .topbar:not(#flat),
-:root[data-era="windows-10"] :is(.chat-sidebar, .chat-sidebar.drawer, .dialog, .composer, .toast, .ctl-pop, .csb-new-menu, .mention-pop) {
+:root[data-era="windows-10"] :is(.chat-sidebar, .chat-sidebar.drawer, .dialog, .composer) {
   background: color-mix(in srgb, #17191d 80%, var(--chrome));
   border-color: #ffffff30;
   box-shadow: inset 0 1px #ffffff0d;
 }
+/* What opens over other words lets none of them through. */
+:root[data-era="windows-10"] :is(.toast, .ctl-pop, .csb-new-menu, .mention-pop) {
+  background: #26292e;
+  border-color: #ffffff30;
+  box-shadow: var(--shadow-pop);
+}
 :root[data-era="windows-10"] :is(.csb-foot, .dialog-head, .dialog-foot, .codeblock-head) { background: #151619; }
-:root[data-era="windows-10"] :is(.list-group, .agent-card, .card, .cs-card:not(.on), .cs-fold, .approval, .activity, .codeblock, .choice-card:not(.on)) {
+:root[data-era="windows-10"] :is(.list-group, .agent-card, .card, .cs-card:not(.on), .cs-fold, .approval:not(.state), .activity, .codeblock, .choice-card:not(.on)) {
   background: color-mix(in srgb, #202327 93%, var(--surface));
   border-color: #ffffff20;
   box-shadow: none;
@@ -207,32 +227,31 @@
 }
 :root[data-era="windows-10"] .csb-tab.active { box-shadow: inset 0 -3px #38b6ff; }
 :root[data-era="windows-10"] .csb-chat.active .csb-chat-sub { color: white; }
-:root[data-era="windows-10"] :is(.input, .select, .textarea, .csb-search, .settings-search, .ctl, .btn:not(.ghost):not(.primary):not(.danger)) {
+:root[data-era="windows-10"] :is(.input, .select, .textarea, .csb-search, .settings-search, .ctl, .btn:not(.ghost):not(.primary):not(.solid)) {
   background: #33363b;
   border-color: #ffffff52;
-}
-:root[data-era="windows-10"] :is(.input:focus, .textarea:focus, .composer:focus-within, .settings-search:focus-within, .csb-search:focus-within) {
-  border-color: #38afff;
-  box-shadow: inset 0 -2px #38afff;
 }
 :root[data-era="windows-10"] .switch span { box-shadow: inset 0 0 0 1.5px #ccc; background: #1d1d1d; }
 :root[data-era="windows-10"] .switch span::before { background: #0078d4; }
 :root[data-era="windows-10"] .switch span::after { background: radial-gradient(circle, #fff 0 43%, transparent 46%); box-shadow: none; }
 
 @media (hover: hover) {
-  :root:is([data-era="windows-phone"], [data-era="windows-8"], [data-era="windows-10"]) :is(.agent-card, .settings-page-row, .btn:not(:disabled), .csb-chat, .cs-card, .ctl):hover {
+  :root:is([data-era="windows-phone"], [data-era="windows-8"], [data-era="windows-10"]):not(#flat) :is(.agent-card, .settings-page-row, .btn:not(:disabled), .csb-chat, .cs-card, .ctl):hover {
     box-shadow: inset 0 0 0 2px #ffffffa6;
   }
+  :root[data-era="windows-phone"] .btn:not(.ghost):not(.primary):not(.solid):not(:disabled):hover {
+    background: #222;
+  }
 }
-:root:is([data-era="windows-phone"], [data-era="windows-8"], [data-era="windows-10"]) :is(.agent-card, .settings-page-row, .btn:not(:disabled), .csb-chat, .cs-card, .ctl):active {
+:root:is([data-era="windows-phone"], [data-era="windows-8"], [data-era="windows-10"]):not(#flat) :is(.agent-card, .settings-page-row, .btn:not(:disabled), .csb-chat, .cs-card, .ctl):active {
   box-shadow: inset 0 0 0 2px white;
 }
 
 :is([data-theme-tile="windows-phone"], [data-theme-tile="windows-8"], [data-theme-tile="windows-10"]) :is(.tp, .tp-box, .tp-you, .tp-dot) { border-radius: 0; }
-[data-theme-tile="windows-phone"] .tp-you { background: #005cb8; }
+[data-theme-tile="windows-phone"] .tp-you { background: #0050ef; }
 [data-theme-tile="windows-phone"] .tp-box { background: #eee; --text-3: #555; --text: #111; }
-[data-theme-tile="windows-8"] .tp-you { background: #7943de; }
-[data-theme-tile="windows-8"] .tp-bar { background: linear-gradient(90deg, #006eb7 33%, #007331 33% 67%, #c63910 67%); }
+[data-theme-tile="windows-8"] .tp-you { background: #663bb1; }
+[data-theme-tile="windows-8"] .tp-bar { background: #003540; }
 [data-theme-tile="windows-8"] .tp-box { background: #151515; }
-[data-theme-tile="windows-10"] .tp-you { background: #0078d4; }
+[data-theme-tile="windows-10"] .tp-you { background: #0066ad; }
 [data-theme-tile="windows-10"] :is(.tp-bar, .tp-box) { background: #202328; }

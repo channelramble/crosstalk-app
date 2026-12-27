@@ -68,7 +68,7 @@ export class LimitWarnings {
       if (this.said.some((x) => x.key.startsWith(`${u.provider}|${account}|${w.label}|`) && Number(x.key.split("|").pop()) > top && Math.abs(x.resetsAt - w.resetsAt!) < SAME_PERIOD_MS)) continue;
       this.said.push({ key, resetsAt: w.resetsAt });
       changed = true;
-      const text = limitNearWords({ provider: u.provider, account, accountLabel: this.deps.accountLabel(u.provider, account), label: w.label, resetsAt: w.resetsAt }, used, now);
+      const text = limitNearWords({ provider: u.provider, accountLabel: this.deps.accountLabel(u.provider, account), label: w.label, resetsAt: w.resetsAt }, used, now);
       log.info(`${PROVIDER_INFO[u.provider]?.name ?? u.provider} is at ${Math.round(used)}% of its ${w.label} limit: said so`);
       this.deps.notice(text);
       this.deps.push({ title: "Nearly at a limit", body: text, url: "./#/settings/usage", tag: `limit-near-${u.provider}-${account}-${w.label}` });

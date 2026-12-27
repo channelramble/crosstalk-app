@@ -34,7 +34,7 @@ export function HideButton({ message: m }: { message: Message }) {
       if (current) {
         const ids = new Set(done.messages.map((x) => x.id));
         if (current.some((x) => ids.has(x.id) && !!x.hiddenAt !== hide)) {
-          toast("warn", "Visibility changed again. Check which messages are marked hidden.");
+          toast("warn", "That was changed again meanwhile. A hidden message says so below it.");
           return;
         }
       }
@@ -46,9 +46,16 @@ export function HideButton({ message: m }: { message: Message }) {
       setSaving(false);
     }
   };
+  const keeps = m.authorKind === "agent" ? "Only the model that wrote it keeps it" : "Only whoever it was sent to keeps it";
   return (
-    <button type="button" className="link-action" disabled={saving} onClick={save} title={hide ? "Only the model it was said to keeps it" : "Every model that answers here may read it again"}>
-      {hide ? <EyeOff size={12} aria-hidden="true" /> : <Eye size={12} aria-hidden="true" />} {hide ? "Hide from other models" : "Show to other models"}
+    // aria-disabled while it saves, so the keyboard keeps its place. On a phone it reads just "Hide": in full it would
+    // take a row of its own above a long reply.
+    <button type="button" className="link-action" aria-disabled={saving || undefined} onClick={save} aria-label={hide ? "Hide from other models" : "Show to other models"} title={hide ? keeps : "Every model that answers here may read it again"}>
+      {hide ? <EyeOff size={12} aria-hidden="true" /> : <Eye size={12} aria-hidden="true" />}
+      <span>
+        {hide ? "Hide" : "Show"}
+        <span className="hide-whom">{hide ? " from other models" : " to other models"}</span>
+      </span>
     </button>
   );
 }

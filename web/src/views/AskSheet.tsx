@@ -2,11 +2,10 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Check, Loader2, Users } from "lucide-react";
 import type { AskChoice, AskMachineNote, Room } from "@crosstalk/shared";
 import { api } from "../api";
-import { postAsks } from "../askApi";
+import { askPicksChanged, postAsks } from "../askApi";
 import { ASK_NOTE_MAX, askBadges, askCostHint, askGroups, askMemo, askPrivacyLine, askProblem, askRowKey, askRowSub, initialPick, nextPick, readTargets, sortChoices, withPick, type AskModelPick } from "../asks";
 import { useStore } from "../store";
 import { Dialog } from "../ui";
-import { askPicksChanged } from "./AskCompose";
 import { AskModelPicker } from "./AskModelPicker";
 import { HelpTip } from "./HelpTip";
 

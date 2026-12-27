@@ -1,9 +1,10 @@
 import { useContext } from "react";
-import { chatContextSize, isServiceAgent, PROVIDER_INFO, permissionInfo, wantsLongContext, type ChatContextSize, type Member, type ModelOption, type PermissionMode, type Room } from "@crosstalk/shared";
+import { chatContextSize, helperAtWork, isServiceAgent, PROVIDER_INFO, permissionInfo, wantsLongContext, type ChatContextSize, type Member, type ModelOption, type PermissionMode, type Room } from "@crosstalk/shared";
 import { api, ApiError } from "./api";
 import { accountKey, memberAccount } from "./accounts";
-import { chipWords, isBusy } from "./chatSettings";
+import { chipWords } from "./chatSettings";
 import { sameModelId } from "./models";
+import { onlyFinishingHelpers } from "./sendNow";
 import { useStore } from "./store";
 import { useCatalog } from "./useCatalog";
 import { SwitchOpener } from "./views/SwitchDialog";
@@ -66,6 +67,8 @@ export function useAgentSettings(room: Room, member: Member) {
   /** A chat on a service or model of yours: its name. */
   const endpoint = signIn?.kind === "endpoint" ? signIn.label : null;
   const agentName = PROVIDER_INFO[member.provider].name;
+  /** Its helpers are at work: they keep what they started with, so a change may wait for them (waitWords). */
+  const helpersAtWork = useStore((s) => (s.tasks[member.id] ?? []).some(helperAtWork)) || onlyFinishingHelpers(member);
 
   const actual = member.resolvedModel ?? member.model;
   const models = catalog?.models ?? [];
@@ -159,7 +162,7 @@ export function useAgentSettings(room: Room, member: Member) {
     helper,
     longOffered,
     long,
-    busy: isBusy(member),
+    helpersAtWork,
     words: chipWords(member, models, current),
     patch,
     setConfig,

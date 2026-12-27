@@ -763,11 +763,11 @@ describe("frozen agents", () => {
     }
   });
 
-  test("waiting for the human's approval isn't mistaken for a freeze", async () => {
+  test.each([[false], [true]])("waiting for the human's approval isn't mistaken for a freeze (a helper's: %p)", async (helper) => {
     let approvalAsked = false;
     const t = frozenSetup(async (_call, _input, sink) => {
       approvalAsked = true;
-      const decision = await sink.approval({ kind: "command", title: "npm test", detail: "" });
+      const decision = await sink.approval({ kind: "command", title: "npm test", detail: "" }, { helper, signal: new AbortController().signal });
       await Bun.sleep(100); // keeps working quietly after the (long) approval, within the stall limit
       return { ok: true, text: `Decision: ${decision}` };
     });

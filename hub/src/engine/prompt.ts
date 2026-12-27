@@ -1,5 +1,5 @@
 import { COMPACT_COMMAND } from "../agents/driver";
-import { PROVIDER_INFO, turnOrder, type Member, type Message, type MessageVia, type Room } from "@crosstalk/shared";
+import { PROVIDER_INFO, parseCodexQuestionReply, turnOrder, type Member, type Message, type MessageVia, type Room } from "@crosstalk/shared";
 
 const DIGEST_CHAR_LIMIT = 30_000;
 /** One message's share of the digest; longer ones point to their full text. */
@@ -207,6 +207,11 @@ export function buildChatPrompt(newMessages: (Message & { seq?: number })[], not
   const relays = said.some((m) => m.via);
   const parts = said.map((m) => (m.via ? relayBlock(m.via, m.text) : relays ? `[From the user]\n${m.text.trim()}` : m.text.trim()));
   return [...(note ? [`(${note})`] : []), ...(notice ? [`(${notice})`] : []), ...parts].join("\n\n") || "Continue.";
+}
+
+/** An answer to questions Codex asked on a card (codexQuestionReply), in words for a conversation that never asked them. Any other message as it is. */
+export function answerInWords(text: string): string {
+  return parseCodexQuestionReply(text)?.map((r) => `The user answered "${r.question.trim()}": ${r.answer}`).join("\n") ?? text;
 }
 
 /**

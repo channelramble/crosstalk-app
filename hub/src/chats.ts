@@ -35,7 +35,7 @@ import type { DriverContext } from "./agents/driver";
 import { connectCodex } from "./agents/codex";
 import type { JsonRpc } from "./agents/jsonrpc";
 import { HttpError } from "./engine/engine";
-import { pendingTakeover } from "./engine/takeovers";
+import { movedFrom, pendingTakeover, takeoversOf } from "./engine/takeovers";
 import {
   claudeTranscriptPath,
   codexThreadMessages,
@@ -45,7 +45,7 @@ import {
   type ImportedMessage,
 } from "./local-sessions";
 import { dropForkCopies, forkPending } from "./duplicate";
-import { stripTakeoverNote } from "./takeoverNote";
+import { notHere, stripTakeoverNote } from "./takeoverNote";
 import { recordNote } from "./takeoverRecord";
 import { newId } from "./util/ids";
 import { logger } from "./util/log";
@@ -71,6 +71,8 @@ interface ChatSyncMarker {
   claudeOwn?: [number, number][];
   codexThread?: string;
   codexTurns?: string[];
+  /** Of the conversation the chat was opened with: how many of its oldest messages weren't brought in (IMPORT_LIMIT). */
+  left?: number;
 }
 
 /** The Codex turns this chat started itself (CodexDriver notes them, and which turn carried each message). */
@@ -330,13 +332,15 @@ export class Chats {
     return out;
   }
 
-  /** The conversations an agent (or account) that left a chat put away with it, which the machine's own apps list too (switchAgent.ts). */
+  /**
+   * Conversations of a chat's besides the one it's in, which the machine's own apps list too (switchAgent.ts): those an agent
+   * (or account) that left it put away with it, and of Codex's those it went on from in a copy.
+   */
   private putAway(memberId: string, provider: Provider): string[] {
-    return this.app.store
-      .parkedSessions(memberId)
-      .filter((p) => p.provider === provider)
-      .map((p) => p.session.sessionId ?? p.session.threadId)
-      .filter((id): id is string => typeof id === "string" && !!id);
+    const { store } = this.app;
+    const kept = store.parkedSessions(memberId).filter((p) => p.provider === provider).map((p) => p.session);
+    const copied = provider === "codex" ? [store.getMemberSession(memberId), ...kept].flatMap((s) => (Array.isArray(s.copyOf) ? s.copyOf : [])) : [];
+    return [...kept.map((s) => s.sessionId ?? s.threadId), ...copied].filter((id): id is string => typeof id === "string" && !!id);
   }
 
   /** Chat room id for each local conversation a chat continues (its current session, one it opened, one put away with it). */
@@ -411,17 +415,18 @@ export class Chats {
   /**
    * Brings in what was said in the agent's own app since the chat last looked. Skipped while the chat's agent is
    * working: its turn is being written to the same conversation. Returns how many messages came in. One sync runs per
-   * chat at a time (a second call gets the first one's result), and a Codex thread is read at most once a minute.
+   * chat at a time (a second call gets the first one's result), and a Codex thread is read at most once a minute, unless
+   * its newest messages are needed right now (`atOnce`: the chat is being switched).
    */
-  sync(roomId: string): Promise<number> {
+  sync(roomId: string, atOnce = false): Promise<number> {
     const running = this.syncing.get(roomId);
     if (running) return running;
-    const done = this.syncNow(roomId).finally(() => this.syncing.delete(roomId));
+    const done = this.syncNow(roomId, atOnce).finally(() => this.syncing.delete(roomId));
     this.syncing.set(roomId, done);
     return done;
   }
 
-  private async syncNow(roomId: string): Promise<number> {
+  private async syncNow(roomId: string, atOnce: boolean): Promise<number> {
     const chat = this.app.store.getChat(roomId);
     const member = this.member(roomId);
     if (!chat || !member || this.settling.has(roomId) || this.app.engine.isBusy(roomId)) return 0;
@@ -431,7 +436,10 @@ export class Chats {
     // The chat was just switched to this agent, which hasn't been told yet what there is: what comes in now would count as
     // read along with that. It comes in after the agent's next reply.
     if (pendingTakeover(session)) return 0;
+    // It just moved here from an account with a folder of its own, and is still there (broughtBack).
+    if (movedFrom(session)) return 0;
     const sync = chat.sync as ChatSyncMarker;
+    const opening = !sync.claudeSession && !sync.codexThread;
     let incoming: ImportedMessage[] = [];
     let marker: Record<string, unknown>;
     if (chat.provider === "claude") {
@@ -443,12 +451,12 @@ export class Chats {
       // What this chat's own replies wrote since the marker is in the chat already (see afterTurn).
       const { messages, end } = readClaudeTranscript(path, from, same ? sync.claudeOwn ?? [] : []);
       incoming = from === 0 ? messages.slice(-IMPORT_LIMIT) : messages;
-      marker = { ...sync, claudeSession: id, claudeOffset: end, claudeOwn: [] };
+      marker = { ...sync, claudeSession: id, claudeOffset: end, claudeOwn: [], ...(opening ? { left: messages.length - incoming.length } : {}) };
     } else {
       const id = session.threadId ?? chat.localId;
       if (!id) return 0;
       const last = this.codexReadAt.get(roomId);
-      if (last !== undefined && Date.now() - last < CODEX_READ_EVERY_MS) return 0;
+      if (!atOnce && last !== undefined && Date.now() - last < CODEX_READ_EVERY_MS) return 0;
       this.codexReadAt.set(roomId, Date.now());
       const seqBefore = this.app.store.maxSeq(roomId);
       const thread = await this.withCodex((rpc) => rpc.request<Json>("thread/read", { threadId: id, includeTurns: true }, 30_000));
@@ -468,8 +476,9 @@ export class Chats {
       const ours = ownCodexTurns(this.app.store.getMemberSession(member.id));
       const all = codexThreadMessages(thread?.thread);
       incoming = all.filter((m) => !known.has(m.turnId) && !ours.has(m.turnId));
-      if (!known.size) incoming = incoming.slice(-IMPORT_LIMIT);
-      marker = { ...(now ?? sync), codexThread: id, codexTurns: [...new Set(all.map((m) => m.turnId))] };
+      const left = known.size ? 0 : Math.max(0, incoming.length - IMPORT_LIMIT);
+      incoming = incoming.slice(left);
+      marker = { ...(now ?? sync), codexThread: id, codexTurns: [...new Set(all.map((m) => m.turnId))], ...(opening ? { left } : {}) };
     }
     this.app.store.setChatSync(roomId, marker);
     // Crosstalk's own note in front of what the person wrote (a switched chat's first message) isn't theirs.
@@ -509,9 +518,21 @@ export class Chats {
   }
 
   /**
-   * After a turn: everything in the agent's conversation up to now is already in the chat, so the next sync starts
-   * after it. Also links a new chat to the session its first turn created.
+   * A conversation that went on with an account that has a folder of its own is back in the one this Mac's apps share
+   * (Switches.bring): all that was said there is in the chat, so the next sync starts after it. `turns`: Codex's, by its ids.
    */
+  broughtBack(room: Room, member: Member, id: string, turns?: string[]) {
+    const { store } = this.app;
+    if (!room.chat || room.chat.group || !this.sharesMacSessions(member)) return;
+    const sync = store.getChat(room.id)?.sync ?? {};
+    if (turns) {
+      store.setChatLocalId(room.id, id);
+      return store.setChatSync(room.id, { ...sync, codexThread: id, codexTurns: turns });
+    }
+    const path = claudeTranscriptPath(id);
+    if (path) store.setChatSync(room.id, { ...sync, claudeSession: id, claudeOffset: statSync(path).size, claudeOwn: [] });
+  }
+
   /**
    * A turn is starting in a chat that shares its session with the Mac's apps: where the Claude Code transcript ends
    * now, so afterTurn can tell this reply's own lines from what was said in the other app before it.
@@ -543,7 +564,9 @@ export class Chats {
     const session = this.app.store.getMemberSession(member.id) as { sessionId?: string; threadId?: string };
     const id = session.sessionId ?? session.threadId;
     if (!id) return;
-    if (chat.localId !== id) this.app.store.setChatLocalId(room.id, id);
+    // Its reply made this conversation, so nothing in it was said elsewhere: a duplicated chat's has the original's turns too.
+    const made = chat.localId !== id;
+    if (made) this.app.store.setChatLocalId(room.id, id);
     const start = this.turnStarts.get(room.id);
     this.turnStarts.delete(room.id);
     this.settling.add(room.id);
@@ -565,7 +588,7 @@ export class Chats {
         } else {
           const thread = await this.withCodex((rpc) => rpc.request<Json>("thread/read", { threadId: id, includeTurns: true }, 30_000));
           const turns = (thread?.thread?.turns ?? []).map((t: Json) => String(t.id));
-          const known = new Set(now.codexThread === id ? now.codexTurns ?? [] : []);
+          const known = new Set(now.codexThread === id ? now.codexTurns ?? [] : made ? turns : []);
           const ours = ownCodexTurns(this.app.store.getMemberSession(member.id));
           this.app.store.setChatSync(room.id, { ...now, codexThread: id, codexTurns: turns.filter((t: string) => known.has(t) || ours.has(t)) });
         }
@@ -624,12 +647,12 @@ export class Chats {
     const record = this.app.switches.records.path(member.id);
     const tw = this.app.hubSettings().teamwork;
     const other: Provider = member.provider === "claude" ? "codex" : "claude";
-    // Who it may ask a quick question (teamwork.ts): the accounts the person ticked, else the other agent's main sign-in.
+    // Who it may ask a quick question (teamwork.ts): the accounts the person ticked, else the other agent.
     const asking = tw.enabled ? askable(this.app, member) : { list: [], chosen: false };
-    const ready = asking.chosen ? asking.list.length > 0 : this.app.providers.get(other)?.installed && this.app.providers.get(other)?.signedIn !== false;
+    const ready = asking.chosen ? asking.list.length > 0 : this.app.providers.get(other)?.installed && asking.list.some((a) => this.app.providers.signedIn(a.provider, a.account) !== false);
     // Computers connected to the hub (say, a MacBook with a phone plugged in) are reachable from every chat.
     const machine = `this machine (${this.app.machineName()})`;
-    const notes = [sharingNote(room, machine), this.app.xchat.offered(room, member) ? chatsNote(this.app.machineName()) : null, this.app.computers.briefing()?.replace(/^- /, ""), record ? recordNote(record) : null].filter(Boolean).join("\n\n");
+    const notes = [sharingNote(room, machine), this.app.xchat.offered(room, member) ? chatsNote(this.app.machineName()) : null, this.app.computers.briefing()?.replace(/^- /, ""), record ? recordNote(record, takeoversOf(session).every((t) => t.was?.provider === member.provider && t.was.account === memberAccount(member)), notHere(this.app.store, room)) : null].filter(Boolean).join("\n\n");
     if (!tw.enabled || !ready) return { helper: null, fork, notes, ...more };
     if (asking.chosen) {
       const names = asking.list.map((a) => `${a.name} (who: "${a.handle}")`).join(", ");

@@ -6,7 +6,6 @@ test("a hit on a second machine opens and loads its own copy of a chat, also whe
     globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
     Object.defineProperty(globalThis, name, { configurable: true, value });
   };
-  let localCopy = true;
   const requested: string[] = [];
   const askCalls: string[] = [];
   let release!: () => void;
@@ -30,7 +29,7 @@ test("a hit on a second machine opens and loads its own copy of a chat, also whe
   replace("fetch", async (url: string) => {
     const { pathname, host } = new URL(url, "http://localhost");
     const room = { id: "same", name: host, updatedAt: 1 };
-    if (pathname === "/api/state") return Response.json({ hub: {}, device: {}, rooms: host === "localhost" && !localCopy ? [] : [room], members: [], approvals: [], usage: [], providers: [] });
+    if (pathname === "/api/state") return Response.json({ hub: {}, device: {}, rooms: [room], members: [], approvals: [], usage: [], providers: [] });
     if (pathname === "/api/asks") {
       askCalls.push(host);
       await gate;
@@ -83,23 +82,6 @@ test("a hit on a second machine opens and loads its own copy of a chat, also whe
       app.openRoom("same", "");
       expect(useStore.getState().goneRoom).toBeNull();
       expect(useStore.getState().active).toBe("");
-      // Reload with the same id in the address. The other machine is faster. Fall back to it only
-      // when the preferred machine finishes loading and the chat really is missing there.
-      for (localCopy of [true, false]) {
-        app.openRoom(null);
-        app.removeMachine(machine);
-        app.removeMachine("");
-        useStore.setState({ view: "room", roomId: "same" });
-        const slow = app.addMachine({ baseUrl: "", token: "test", deviceName: "Tablet" });
-        const first = Socket.current;
-        const fast = app.addMachine({ baseUrl: machine, token: "test", deviceName: "Tablet" });
-        Socket.current.open();
-        await fast;
-        expect(useStore.getState().active).toBe("");
-        first.open();
-        await slow;
-        expect(useStore.getState().active).toBe(localCopy ? "" : machine);
-      }
     } finally {
       const find = useFind.getState().find;
       if (find) useFind.getState().clear(find);

@@ -32,6 +32,7 @@ import "./styles/eras/consoles.css";
 import "./styles/eras/android.css";
 import "./styles/eras/ios.css";
 import "./styles/eras/windows.css";
+import "./styles/eras/shared.css";
 // Last: every duration, curve and moving rule, and the Reduce Motion policy over them all.
 import "./styles/motion.css";
 import { App } from "./App";

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { CHAT_PROVIDERS, DEFAULT_ACCOUNT, PROVIDER_INFO, helperAccountLabel, type AgentAccount, type HelpersOn, type HubSettings, type TeamworkSettings } from "@crosstalk/shared";
+import { CHAT_PROVIDERS, DEFAULT_ACCOUNT, PROVIDER_INFO, helperAccountLabel, type AgentAccount, type HelpersOn, type HubSettings, type RoomDefaults, type TeamworkSettings } from "@crosstalk/shared";
+import { accountState } from "../accountsList";
 import { api } from "../api";
 import { useStore } from "../store";
 import { Switch } from "../ui";
@@ -130,15 +131,19 @@ function askChoices(all: readonly AgentAccount[]) {
 
 /**
  * Whether agents may ask another agent one read-only question, and whom. With nobody picked it's the other one of Claude
- * Code and Codex on its main sign-in, as it always was (shown ticked). How often they ask and when a nearly used-up plan
- * is spared stay fixed: one question per reply, never above 80% of a limit.
+ * Code and Codex, on the account new chats with it start on (shown ticked). How often they ask and when a nearly used-up
+ * plan is spared stay fixed: one question per reply, never above 80% of a limit.
  */
 export function QuestionsCard() {
   const { settings, saved, error, load, save, saving, saveError } = useHubSettings();
   const accounts = useStore((s) => s.accounts);
   const tw = settings?.teamwork ?? null;
+  const [defaults, setDefaults] = useState<RoomDefaults["agent"]>({});
+  useEffect(() => {
+    void api<RoomDefaults>("GET", "/api/settings/defaults").then((d) => setDefaults(d.agent), () => {});
+  }, []);
   const choices = askChoices(Object.values(accounts));
-  const ticked = (key: string) => (tw?.who ? tw.who.some((w) => `${w.provider}:${w.account}` === key) : key.endsWith(`:${DEFAULT_ACCOUNT}`));
+  const ticked = (key: string) => (tw?.who ?? CHAT_PROVIDERS.map((p) => ({ provider: p, account: defaults[p]?.account ?? DEFAULT_ACCOUNT }))).some((w) => `${w.provider}:${w.account}` === key);
   const put = (next: TeamworkSettings) => {
     if (!settings) return;
     // What the machine saved for the rest goes back untouched.
@@ -175,7 +180,7 @@ export function QuestionsCard() {
               <input type="checkbox" checked={ticked(c.key)} onChange={(e) => tick(c.key, e.target.checked)} />
               <span>
                 {c.label}
-                {c.account.signedIn === false ? " (signed out)" : ""}
+                {c.account.signedIn === false ? ` · ${accountState(c.account, null, null).text}` : ""}
               </span>
             </label>
           ))}

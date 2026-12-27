@@ -1,7 +1,10 @@
-import type { AgentAccount, Provider } from "@crosstalk/shared";
+import { isPlan, type AgentAccount, type Provider } from "@crosstalk/shared";
 
-/** Older machines omit kind for a plan sign-in. API keys and model servers have separate billing. */
-export const isClaudePlan = (a: AgentAccount) => a.provider === "claude" && (a.kind ?? "signin") === "signin";
+/** An agent's accounts with a plan: with several, what's said of one names it. */
+export const plansOf = (accounts: readonly AgentAccount[] | Readonly<Record<string, AgentAccount>>, provider: Provider): AgentAccount[] => Object.values(accounts).filter((a) => a.provider === provider && isPlan(a));
+
+/** Signing out (removing an account does too): the agent does it, then is asked whether it is, which may take longer than a call usually does. */
+export const SIGN_OUT_MS = 60_000;
 
 /** Default sign-ins retain the old provider key; named accounts never overwrite it. */
 export function accountKey(provider: Provider, accountId?: string | null): string {

@@ -83,14 +83,14 @@ test("adding, editing, renaming, moving and deleting reach every device, each an
   try {
     await eventually(() => sockets.every((s) => s.readyState === WebSocket.OPEN), "the sockets");
 
-    // Added: first in the list, with what was given (the account given as the main sign-in is kept as none).
+    // Added: first in the list, with what was given (the main sign-in is an account like the others).
     let since = mark();
     const added = await h.call("POST", "/api/templates", { name: "  Release   notes ", agent: "codex", account: "default", model: "gpt-5.5", effort: "high", folder: "~/Projects/site", text: "\r\nWrite the release notes for {version}.\r\nKeep them short.\n" });
     expect(added.status).toBe(200);
     const list = added.body as PromptTemplate[];
     expect(names(list)).toEqual(["Release notes", "Fix a bug", "Plan it first", "Review my changes"]);
     const mine = list[0];
-    expect(mine).toMatchObject({ agent: "codex", account: null, model: "gpt-5.5", effort: "high", folder: "~/Projects/site", text: "Write the release notes for {version}.\nKeep them short." });
+    expect(mine).toMatchObject({ agent: "codex", account: "default", model: "gpt-5.5", effort: "high", folder: "~/Projects/site", text: "Write the release notes for {version}.\nKeep them short." });
     expect(mine.starter).toBeUndefined();
     expect(mine.updatedAt).toBe(mine.createdAt);
     await both(since, list, "the new template on both devices");

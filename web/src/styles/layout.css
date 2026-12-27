@@ -24,7 +24,8 @@
   margin-left: auto;
   padding: 2px 4px;
   border-radius: 12px;
-  background: var(--surface-2);
+  /* It lies over the reply's own lines, so nothing shows through: the colour of a small menu, on the page's own. */
+  background: linear-gradient(var(--menu, var(--surface-2)) 0 0), var(--bg);
   box-shadow:
     0 0 0 0.5px var(--sep-strong),
     var(--shadow-pop);
@@ -186,8 +187,10 @@
 
 /* ------------------------------------------------------------ the message box on a phone */
 
-/* The words in an empty box stay on one line (cut short on a small phone), so the box is one line tall until typed in. */
+/* The words in an empty box stay on one line (cut short on a small phone), so the box is one line tall until typed in.
+   Safari makes them wider than the box at bigger text sizes, and would cut them off without the dots. */
 .composer textarea::placeholder {
+  max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

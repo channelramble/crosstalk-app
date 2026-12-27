@@ -177,7 +177,7 @@ function countFiles(dir: string): number {
  * budget runs short), and the result is checked again once flushed. Any failure removes the partial file.
  */
 async function streamToFile(req: Request, path: string): Promise<void> {
-  const dir = path.slice(0, path.lastIndexOf("/"));
+  const dir = dirname(path);
   const lowSpace = () => new HttpError(507, `Not enough free space on the machine for this upload (keeping ${gb(diskReserve())} free).`);
   ensureSpace(dir, Number(req.headers.get("content-length")) || 0);
   writeFileSync(path, "", { flag: "wx", mode: 0o600 });
@@ -333,11 +333,15 @@ const IMAGE_FILE = /\.(png|jpe?g|gif|webp|avif|heic|heif)$/i;
 export const SHARE_IMAGE_LIMIT = 50 * 1024 * 1024;
 // Code (fenced blocks and `inline`) is left exactly as written; only the prose around it is looked at.
 const CODE = /(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`)/;
-// [label](target "title") and ![alt](target): the target may contain spaces (agents often skip the <…> CommonMark wants).
-// Keep balanced parentheses such as "picture (2).png" in the target, including on both sides of a linked image.
-const MD_LINK = /(!?)\[((?:\\.|[^\]\\\n])*)\]\(\s*(<[^>\n]+>|(?:[^()\n]|\([^()\n]*\))*?)(\s+"[^"\n]*")?\s*\)/g;
+// [label](target "title") and ![alt](target): the target may contain spaces (agents often skip the <…> CommonMark wants)
+// and parentheses: in pairs ("picture (2).png"), or one that stays open ("half (done.png"). These read any text in one go,
+// however odd it is: no two parts can take the same spaces or brackets, and what isn't a link stops at the next one.
+const words = (word: string) => String.raw`${word}(?:[^\S\n]+${word})*?`;
+const LABEL = String.raw`(?:\\.|[^[\]\\\n])*`;
+const TARGET = String.raw`(?:${words(String.raw`(?:[^\s()]|\([^()\n]*\))+`)}|(?:[^\s()][^()\n]*)?(?<!\])\(${words(String.raw`[^\s()]+`)})`;
+const MD_LINK = new RegExp(String.raw`(!?)(?<!\\)\[(${LABEL})\]\(\s*(<[^<>\n]+>|${TARGET})(\s+"[^"\n]*")?\s*\)`, "g");
 // A local image wrapped in a link ([![a](x.png)](x.png)) is shown once, as the image (web badges keep their links).
-const LINKED_IMAGE = /\[(!\[(?:\\.|[^\]\\\n])*\]\(((?:[^()\n]|\([^()\n]*\))+)\))\]\((?:[^()\n]|\([^()\n]*\))+\)/g;
+const LINKED_IMAGE = new RegExp(String.raw`(?<!\\)\[(!\[${LABEL}\]\(\s*(${TARGET})\s*\))\]\(\s*${TARGET}\s*\)`, "g");
 
 /** A link target that names an image file on this Mac (absolute, ~/, file:// or relative to the room's folder). */
 function localImage(room: Pick<Room, "cwd">, target: string): string | null {
@@ -468,9 +472,10 @@ export interface UploadCopies {
  * images its agent showed) moved to the copy, so they still open once the original is deleted. A copy in another folder
  * first gets its own copy of each of those files (and the local paths in the message name it), so the original's
  * clean-up can't take them; one that can't be copied (gone, too big, or no room on the disk) keeps its link to the
- * original. `copies` is shared by a chat's messages.
+ * original. `copies` is shared by a chat's messages; null for one hidden from the copy's agent, whose files stay out of
+ * that agent's folder.
  */
-export function moveUploadLinks(from: Room, to: Room, text: string, copies: UploadCopies = { entries: new Map(), bytes: 0 }): string {
+export function moveUploadLinks(from: Room, to: Room, text: string, copies: UploadCopies | null = { entries: new Map(), bytes: 0 }): string {
   if (!text.includes("/api/rooms/")) return text;
   const fromDir = existingDirectory(from);
   if (!fromDir) return text;
@@ -484,6 +489,7 @@ export function moveUploadLinks(from: Room, to: Room, text: string, copies: Uplo
   const moved = new Set<string>();
   const take = (entry: string): boolean => {
     if (same) return true;
+    if (!copies) return false;
     let ok = copies.entries.get(entry);
     if (ok === undefined) {
       ok = false;

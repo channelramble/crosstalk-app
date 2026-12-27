@@ -1,4 +1,4 @@
-import { withSent } from "./sent";
+import { SEND_FRESH_MS, sentHere, withSent } from "./sent";
 import { withBookmark } from "./bookmarks";
 import { withHidden } from "./hidden";
 import { createStore, type StoreApi } from "zustand/vanilla";
@@ -36,7 +36,7 @@ import type {
   UsageSnapshot,
 } from "@crosstalk/shared";
 import { PROTOCOL_VERSION } from "@crosstalk/shared";
-import { api, ApiError, Live, type Connection } from "./api";
+import { api, ApiError, Live, noAnswer, type Connection } from "./api";
 import { putCatalog, refreshCatalogs } from "./catalogs";
 import { signInsShown } from "./signIn";
 
@@ -135,7 +135,11 @@ export interface HubActions {
   /** Try now: connects again at once (no waiting between tries), or loads the state again if it's what failed. */
   reconnectNow(): void;
   refreshAccounts(): Promise<void>;
-  postMessage(roomId: string, body: { text: string; attachments?: string[] }): Promise<void>;
+  /**
+   * Sends a message; done once the machine has it. `id` is the send's own (Message.sendId): when no answer comes it's sent again with
+   * it, which a machine that has the message already only answers, so it never goes twice.
+   */
+  postMessage(roomId: string, body: { id: string; text: string; attachments?: string[] }): Promise<void>;
   loadHistory(roomId: string, older?: boolean): Promise<void>;
   /** A chat's asks (Ask others) from the hub, with the live events that came meanwhile kept. Loaded with its history. */
   loadAsks(roomId: string): Promise<void>;
@@ -256,6 +260,8 @@ export const BLIP_MS = 2_000;
  * A socket that's slow to open, or can't, doesn't hold the first screen up longer than this.
  */
 const SOCKET_WAIT_MS = 1_500;
+/** The waits before a message whose answer got lost is sent again (postMessage). */
+const RESEND_MS = [500, 1_500, 4_000];
 
 export const emptyHubData = (conn: Connection): HubData => ({
   conn,
@@ -351,7 +357,7 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
   let signInAskedAt = 0;
   let signInAsking = false;
 
-  return createStore<HubState>((set, get) => {
+  return createStore<HubState>((set, get, store) => {
     /**
      * The socket went down: is this device still signed in there? A device signed out from another one has its socket
      * closed (server.ts `allowed`: 1008, "This device has been signed out.") and every new one refused, which to a
@@ -862,11 +868,34 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
 
       async postMessage(roomId, body) {
         if (stopped) throw new Error("This machine is no longer connected. Add it again in Settings.");
+        const here = () => sentHere(get().roomData[roomId]?.messages, body.id);
+        if (here()) return;
         const generation = connectionGeneration;
         const post = { roomId, gone: new Set<string>() };
         sending.add(post);
+        const began = Date.now();
+        let done = false;
+        const answer = async () => {
+          for (let n = 0; ; n++) {
+            try {
+              return await call<Message | undefined>("POST", `/api/rooms/${roomId}/messages`, body);
+            } catch (e) {
+              // Without an answer the message may be there or not. Sent again, unless the machine wouldn't know it by its id or is known
+              // to be out of reach, or this page was asleep for so long that it's for the person to say.
+              const again = noAnswer(e) && n < RESEND_MS.length && !!get().hub?.sendIds && get().downSince === null && Date.now() - began < SEND_FRESH_MS;
+              if (again) await new Promise((next) => setTimeout(next, RESEND_MS[n]));
+              if (!again || stopped) throw e;
+              if (done) return;
+            }
+          }
+        };
+        // The chat can show it before its answer comes, or when the answer got lost: then it has gone.
+        let unwatch = () => {};
+        const shown = new Promise<undefined>((seen) => {
+          unwatch = store.subscribe(() => void (here() && seen(undefined)));
+        });
         try {
-          const saved = await call<Message | undefined>("POST", `/api/rooms/${roomId}/messages`, body);
+          const saved = await Promise.race([answer(), shown]);
           if (!saved?.id || saved.roomId !== roomId || generation !== connectionGeneration || post.gone.has(saved.id)) return;
           // The live event can be late or lost after unlocking a phone. Only fill a gap.
           set((s) => {
@@ -876,6 +905,8 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
             return messages === rd.messages ? s : { roomData: { ...s.roomData, [roomId]: { ...rd, messages } } };
           });
         } finally {
+          done = true;
+          unwatch();
           sending.delete(post);
         }
       },

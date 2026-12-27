@@ -37,8 +37,9 @@ interface Given {
 }
 
 /**
- * An agent of the group: answers with what it was asked, fails on "FAIL @<its handle>" (after taking the message in,
- * as the real agents do), waits while its handle is in `hold`, and goes back to before the turn that brought a message.
+ * An agent of the group: answers with what it was asked, fails on "FAIL @<its handle>" and runs out of messages on
+ * "LIMIT @<its handle>" (after taking the message in, as the real agents do), waits while its handle is in `hold`, and
+ * goes back to before the turn that brought a message.
  * Like the real drivers, only Claude Code and Codex say when they have the message (sink.taken) and can go back: an
  * agent of another kind (a room's Gemini) does neither.
  */
@@ -66,6 +67,7 @@ class Agent implements AgentDriver {
     while (this.h.hold.has(handle) && !sink.signal.aborted) await Bun.sleep(5);
     if (sink.signal.aborted) return { ok: false, error: "stopped" };
     if (input.prompt.includes(`FAIL @${handle}`)) return { ok: false, error: "API Error: overloaded" };
+    if (input.prompt.includes(`LIMIT @${handle}`)) return { ok: false, error: "Out of messages", limit: { kind: "usage", label: "5-hour", resetsAt: Date.now() + 3_600_000, source: "text" } };
     sink.text(`${handle} answers ${lastAsk(input.prompt)}`);
     sink.usage({ inputTokens: 100, outputTokens: 10, costUsd: null });
     return { ok: true };
@@ -603,6 +605,52 @@ describe("going back in a group chat", () => {
       await expect(h.app.reviseMessage(sent!.id, null, "Phone")).rejects.toThrow("@claude is working. Stop it first, then edit or unsend this message.");
     } finally {
       await h.done();
+    }
+  });
+
+  test("an agent that ran out on a message forgets it too when it's edited, alone or with others that read it", async () => {
+    for (const others of [false, true]) {
+      const h = harness();
+      try {
+        const room = group(h);
+        await h.say(room, "First, the plan");
+        await h.say(room, "@codex LIMIT @codex write the docs");
+        const ask = h.app.store.listMessages(room.id).findLast((x) => x.authorKind === "human")!;
+        if (others) await h.say(room, "@claude is the plan done?");
+        await h.app.reviseMessage(ask.id, "@codex write the README", "Phone");
+        await h.idle();
+        expect(h.rewound.sort()).toEqual([...(others ? [`claude:${ask.id}`] : []), `codex:${ask.id}`]);
+        expect(h.app.engine.limitWaiting(room.id)).toBeNull();
+        // It reads the chat anew from what it went back to: the message as it is now, once.
+        const again = h.given.at(-1)!;
+        expect(again.handle).toBe("codex");
+        expect(again.prompt).toContain("First, the plan");
+        expect(again.prompt).toContain("write the README");
+        expect(again.prompt).not.toContain("write the docs");
+        expect(again.messageIds).toHaveLength(2);
+      } finally {
+        await h.app.shutdown(); // a limit's notification may be on its way
+      }
+    }
+  });
+
+  test("an agent that ran out on a message forgets it too when it was owed what another one wrote while it worked", async () => {
+    const h = harness();
+    try {
+      const room = group(h, { parallel: true });
+      h.hold.add("claude");
+      h.app.engine.postHumanMessage(room.id, "@claude @codex plan it", "Phone");
+      await Bun.sleep(30);
+      h.hold.delete("claude");
+      await h.idle();
+      await h.say(room, "@codex LIMIT @codex write the docs");
+      const ask = h.app.store.listMessages(room.id).findLast((x) => x.authorKind === "human")!;
+      await h.app.reviseMessage(ask.id, null, "Phone");
+      expect(h.rewound).toEqual([`codex:${ask.id}`]);
+      await h.say(room, "@codex write the README");
+      expect(h.given.at(-1)!.prompt).toContain("claude answers");
+    } finally {
+      await h.app.shutdown();
     }
   });
 

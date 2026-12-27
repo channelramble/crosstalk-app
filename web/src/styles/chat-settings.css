@@ -67,8 +67,12 @@
 }
 /* And the sheet's quiet words are a step stronger there: what shows through a see-through sheet is the chat itself,
    lighter and darker than the page the theme measured them against. */
-:root:is([data-backdrop], [data-texture="glass"]) .cs-sheet :is(.cs-fold-sum, .cs-note, .cs-when, .cs-card-help, .cs-step-default, .cs-part-title) {
+:root:is([data-backdrop], [data-texture="glass"]) .cs-sheet :is(.cs-fold-sum, .cs-note, .cs-card-help, .cs-step-default, .cs-part-title) {
   color: color-mix(in srgb, var(--text) 70%, var(--text-2));
+}
+/* What will happen is on a panel of its own, lighter again: its words are the sheet's plain ones. */
+:root:is([data-backdrop], [data-texture="glass"]) .cs-sheet .cs-when {
+  color: var(--text);
 }
 .cs-fold-head {
   display: flex;
@@ -486,7 +490,7 @@
 .sw-row .dup-dest-text { flex: 1; }
 .sw-row > svg { flex: none; }
 .sw-out { font-size: 12px; color: var(--orange); }
-.sw-add { margin-top: 10px; min-height: 40px; }
+.sw-add { margin-top: 10px; min-height: 44px; }
 .sw-model {
   display: flex;
   flex-wrap: wrap;
@@ -497,7 +501,7 @@
 .sw-model-name { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .sw-plan .cs-note { font-size: 14px; }
 .sw-plan .cs-part-title { color: var(--text); font-size: 14px; }
-.sw-plan > .cs-part + .cs-part { padding-top: 12px; border-top: 1px solid var(--sep); }
+.sw-plan > :is(.cs-part, .sw-options) + .cs-part { padding-top: 12px; border-top: 1px solid var(--sep); }
 .sw-plan .cs-switch { padding-top: 12px; }
 .msg-hidden {
   display: flex;
@@ -509,4 +513,8 @@
   color: var(--text-2);
 }
 .msg-hidden.of-agent { align-self: flex-start; margin-left: 44px; }
+/* On a phone "Hide" is one word, so it fits beside a message's other actions. */
+@media (max-width: 760px) {
+  .hide-whom { display: none; }
+}
 .limit-wait .try-again { color: var(--text); font-weight: 600; }

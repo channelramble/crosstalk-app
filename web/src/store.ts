@@ -6,7 +6,7 @@ import { startHistory, wentTo } from "./back";
 import { SETTINGS_INDEX, settingsPath } from "./settingsTabs";
 import { accountKey } from "./accounts";
 import type { RoomAgentActivity } from "./roomActivity";
-import { IDLE_SIGN_OUT_DAYS, PROVIDER_INFO, memberAccount, signInAgentWords, type Approval, type ChatProvider, type HubInfo, type ImageEditorStatus, type MacStatus, type Member, type PtyInfo, type Room, type SignInNeed, type StorageStatus } from "@crosstalk/shared";
+import { IDLE_SIGN_OUT_DAYS, PROVIDER_INFO, isPlan, memberAccount, signInAgentWords, type Approval, type ChatProvider, type HubInfo, type ImageEditorStatus, type MacStatus, type Member, type PtyInfo, type Room, type SignInNeed, type StorageStatus } from "@crosstalk/shared";
 import { api, setConnection, type Connection } from "./api";
 import { createHubStore, emptyHubData, type HubData, type HubHooks, type HubState } from "./hubStore";
 import { loadMachines, machineKey, saveMachines } from "./machines";
@@ -119,6 +119,8 @@ export interface Machine {
   roomActivity: Record<string, RoomAgentActivity[]>;
   storage: StorageStatus | null;
   accounts: HubData["accounts"];
+  /** What each of its accounts has used of its limits. */
+  usage: HubData["usage"];
   providers: HubData["providers"];
   /** On a Mac hub: privacy dialogs waiting on its screen. */
   macDialogs: HubData["macDialogs"];
@@ -183,11 +185,19 @@ export function hubStore(key: string): StoreApi<HubState> | undefined {
   return hubs.get(key);
 }
 
-function routeFromHash(): { view: View; roomId: string | null; agent: ChatProvider | null; place: string } {
+/** The same, to send it something: says so when this device isn't signed in there any more. */
+export function pairedHub(key: string): StoreApi<HubState> {
+  const store = hubs.get(key);
+  if (!store) throw new Error("This machine is no longer connected. Add it again in Settings.");
+  return store;
+}
+
+/** The screen the address names. `home`: the chat is the one on the machine this app opens from, whichever others have it (its notifications say so: hub push.ts). */
+function routeFromHash(): { view: View; roomId: string | null; agent: ChatProvider | null; place: string; home?: boolean } {
   const h = location.hash.replace(/^#\/?/, "");
-  const [view, id] = h.split("/");
+  const [view, id, at] = h.split("/");
   // A chat's id is letters, digits, _ and -: anything else in its place (a link someone wrote) is not a chat.
-  if (view === "room" && id && /^[\w-]{1,64}$/.test(id)) return { view: "room", roomId: id, agent: null, place: hashFor("room", id, null) };
+  if (view === "room" && id && /^[\w-]{1,64}$/.test(id)) return { view: "room", roomId: id, agent: null, place: hashFor("room", id, null), home: at === "home" };
   if (view === "agent" && (id === "claude" || id === "codex")) return { view: "agent", roomId: null, agent: id, place: hashFor("agent", null, id) };
   // A section or a page to open Settings at: #/settings/agent-setup (the tray app links there), #/settings/machines.
   // Settings works out which page holds it (settingsTabs.ts), so every section id it has ever had still lands. A plain
@@ -231,10 +241,13 @@ function saveLast(v: LastScreen) {
 /** No screen in the address: the app's start address (its icon), not "#/" (Home). */
 const noAddress = () => !location.hash || location.hash === "#";
 
-/** Where the app starts: the address, or with none (opened from its icon), the last screen saved on this device. */
-function startRoute(): { view: View; roomId: string | null; agent: ChatProvider | null; machine: string | null } {
-  if (!noAddress()) return { ...routeFromHash(), machine: null };
+/** Where the app starts: the address, or with none (opened from its icon), the last screen saved on this device. `machine`: the one its chat is on, if that's known. */
+function startRoute(): Omit<ReturnType<typeof routeFromHash>, "place"> & { machine: string | null } {
   const last = loadLast();
+  if (!noAddress()) {
+    const r = routeFromHash();
+    return { ...r, machine: r.home ? "" : last?.view === "room" && last.roomId === r.roomId ? last.machine : null };
+  }
   if (last?.view === "room") return { view: "room", roomId: last.roomId, agent: null, machine: last.machine };
   if (last?.view === "agent") return { view: "agent", roomId: null, agent: last.agent, machine: null };
   return { view: "rooms", roomId: null, agent: null, machine: null };
@@ -280,16 +293,16 @@ export const useStore = create<State>((set, get) => {
     const list: Machine[] = [...hubs.entries()].map(([key, store]) => {
       const s = store.getState();
       const old = prev.find((m) => m.key === key);
-      const next: Machine = { key, conn: s.conn, name: machineName(s.conn, s.hub), status: s.status, syncing: s.syncing, downSince: s.downSince, loadedAt: s.loadedAt, hub: s.hub, rooms: s.rooms, members: s.members, approvals: s.approvals, roomActivity: s.roomActivity, storage: s.storage, accounts: s.accounts, providers: s.providers, macDialogs: s.macDialogs, templates: s.templates, bookmarked: s.bookmarked, tasks: s.tasks, replyStarts: s.replyStarts };
+      const next: Machine = { key, conn: s.conn, name: machineName(s.conn, s.hub), status: s.status, syncing: s.syncing, downSince: s.downSince, loadedAt: s.loadedAt, hub: s.hub, rooms: s.rooms, members: s.members, approvals: s.approvals, roomActivity: s.roomActivity, storage: s.storage, accounts: s.accounts, usage: s.usage, providers: s.providers, macDialogs: s.macDialogs, templates: s.templates, bookmarked: s.bookmarked, tasks: s.tasks, replyStarts: s.replyStarts };
       return old && (Object.keys(next) as (keyof Machine)[]).every((k) => old[k] === next[k]) ? old : next;
     });
     if (list.length !== prev.length || list.some((m, i) => m !== prev[i])) useMachines.setState({ list });
     // A chat opened by its address (a reload, a notification) may be on a machine other than the active one.
     const { view, roomId, active } = get();
     if (view === "room" && roomId && located !== roomId && !get().goneRoom) {
-      // A faster reply from another machine must not claim the chat before the selected one has answered.
-      const here = hubs.get(active)?.getState();
-      if (here && !here.rooms[roomId] && here.loadedAt === null && here.downSince === null) return;
+      // The machine it's known to be on (startRoute) goes first, until it has answered: a faster one can have a chat with the same id (a restored copy).
+      const there = roomId === initial.roomId && initial.machine !== null ? hubs.get(initial.machine)?.getState() : undefined;
+      if (there && !there.rooms[roomId] && there.loadedAt === null && there.downSince === null) return;
       const key = machineOfRoom(roomId);
       if (key !== null) {
         located = roomId;
@@ -356,8 +369,8 @@ export const useStore = create<State>((set, get) => {
   };
 
   const initial = startRoute();
-  // Opened from its icon, on the last chat: the address says so too, so a reload stays on it.
-  if (noAddress() && initial.view !== "rooms") history.replaceState(null, "", hashFor(initial.view, initial.roomId, initial.agent));
+  // Opened from its icon, on the last chat: the address says so too, so a reload stays on it. A notification's becomes the chat's own.
+  if (noAddress() ? initial.view !== "rooms" : initial.home) history.replaceState(null, "", hashFor(initial.view, initial.roomId, initial.agent));
 
   return {
     ...noMachine(),
@@ -409,6 +422,8 @@ export const useStore = create<State>((set, get) => {
     removeMachine(key) {
       const store = hubs.get(key);
       if (!store) return;
+      const { active, view, roomId, rooms } = get();
+      const itsChat = active === key && view === "room" && !!roomId && !!rooms[roomId];
       store.getState().stop();
       unsubscribe.get(key)?.();
       unsubscribe.delete(key);
@@ -417,6 +432,11 @@ export const useStore = create<State>((set, get) => {
         unmirror?.();
         unmirror = null;
         const next = hubs.has("") ? "" : [...hubs.keys()][0];
+        // Its chat goes from the screen with it: the next machine can have one with the same id (a restored copy).
+        if (next !== undefined && itsChat) {
+          set({ roomId: null, view: "rooms", goneRoom: null });
+          wentTo(hashFor("rooms", null, null));
+        }
         if (next !== undefined) get().activate(next);
         else {
           setConnection(null);
@@ -597,7 +617,7 @@ useStore.subscribe((s) => {
   startHistory(hashFor(s.view, s.roomId, s.agent), () => {
     const r = routeFromHash();
     const was = useStore.getState();
-    if (r.view === "room" && r.roomId) was.openRoom(r.roomId);
+    if (r.view === "room" && r.roomId) was.openRoom(r.roomId, r.home && hubs.get("")?.getState().rooms[r.roomId] ? "" : undefined);
     else if (r.view === "agent" && r.agent) was.openAgent(r.agent);
     else if (r.view !== was.view) was.setView(r.view);
     const now = useStore.getState();
@@ -676,6 +696,10 @@ export const usesApiKey = (roomId: string) => (s: Pick<State, "members" | "accou
 /** Whether an agent can start chats on a machine: installed, and signed in (or given an API key). */
 export const agentReady = (s: Pick<State, "providers" | "accounts">, p: ChatProvider) =>
   !!s.providers[p]?.installed && (!!s.providers[p]?.signedIn || Object.values(s.accounts).some((a) => a.provider === p && a.signedIn));
+
+/** Whether an agent can answer on a machine on a plan of yours. */
+export const agentOnPlan = (s: Pick<State, "providers" | "accounts">, p: ChatProvider) =>
+  !!s.providers[p]?.installed && (!!s.providers[p]?.signedIn || Object.values(s.accounts).some((a) => a.provider === p && isPlan(a) && a.signedIn));
 
 /** Whether an agent can answer on a machine as itself: its own sign-in or an API key of its own, not an AI service it only drives. */
 export const agentSignedIn = (s: Pick<State, "providers" | "accounts">, p: ChatProvider) =>

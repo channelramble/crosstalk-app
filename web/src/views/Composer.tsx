@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { CornerDownLeft, FolderUp, Loader2, Mic, Plus, ShieldAlert, Square, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
-import { MESSAGE_MAX, PROVIDER_INFO, isServiceOnlyAgent, messageTooLongWords, type AskChoice, type Member, type Message, type Room, type Upload } from "@crosstalk/shared";
+import { MESSAGE_MAX, PROVIDER_INFO, isServiceOnlyAgent, messageTooLongWords, type Member, type Room, type Upload } from "@crosstalk/shared";
 import { uploadFile } from "../api";
 import { hubStore, pendingApprovals, useMachines, useStore } from "../store";
 import { STOP_FAILED, stopChat, useStopping } from "../stop";
@@ -10,19 +10,19 @@ import { ApprovalCard } from "./ApprovalCard";
 import { Arrive, WorkingPanel } from "./WorkingPanel";
 import { droppedItems, formatBytes, pickedFolderFiles, toFolders, uuid, type FolderFile, type PendingFile, type PendingFolder } from "../folders";
 import { makeZip } from "../zip";
-import { deskFor, dropEmptyDesk, waitingAttachments, type AttachmentDesk, type Job } from "../jobs";
+import { UPLOAD_FAILED, deskFor, dropEmptyDesk, waitingAttachments, type AttachmentDesk, type BoxOnScreen, type Job } from "../jobs";
 import { recipientPreview } from "../teamwork";
 import { ChatControls } from "./ChatControls";
 import type { SheetAt } from "../chatSettings";
 import { useDictation } from "../dictation";
 import { caretPlan, withMention, withQuote, type CaretWish } from "../caret";
-import { askButtonLabel, askButtonName, askProblem, copiedUntil, hasMention, insertQuote, mentionedChoices, sendPlan, withoutMention, withoutMentions, type SendAction, type SendPlan } from "../asks";
-import { postAsks } from "../askApi";
+import { askButtonLabel, askButtonName, insertQuote, planFor, putBack, withoutMention, withoutMentions, type AskProblem, type SendAction, type SendPlan } from "../asks";
 import { AskChips, AskMentionPop, useAskCompose, useQuoteInsert, type AskNotice } from "./AskCompose";
 import { answersLine, sendLabel, sendName, whoAnswers } from "../groupChat";
 import { Users } from "lucide-react";
 import { FlipGroup, leave, useEntrance } from "../motion";
-import { canClaimDraft, deliveredDraft, draftId, readDraft, remainingDraft, writeDraft } from "../drafts";
+import { canClaimDraft, draftId, readDraft, writeDraft } from "../drafts";
+import { deliver, sentAfterAll } from "../send";
 
 /** Where an attachment's background upload has got to, in words (it starts as soon as the file is attached). */
 function jobLabel(j: Job | undefined): string {
@@ -63,13 +63,14 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
     const old = readDraft(id, room.id);
     if (old) setText(old);
   }, [unique, id, room.id]);
-  const [sending, setSending] = useState(false);
   // This chat's waiting attachments live on its own desk, so leaving the chat and coming back finds them still here
   // (and still uploading). The box only mirrors them for drawing.
   const deskRef = useRef<AttachmentDesk | null>(null);
   if (!deskRef.current?.jobs.alive) deskRef.current = deskFor(id);
   const desk = deskRef.current;
   const jobs = desk.jobs;
+  // The chat's message on its way, in words (send.ts): begun in this box, in an earlier one, or before the app was closed. The next waits for it.
+  const { sending } = desk;
   const [files, setFiles] = useState<PendingFile[]>(desk.files);
   const pending = useRef<PendingFile[]>(desk.files);
   const picker = useRef<HTMLInputElement>(null);
@@ -93,40 +94,27 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
     // from it (the state above was read off the one this render had).
     if (!deskRef.current?.jobs.alive) deskRef.current = deskFor(id);
     const d = deskRef.current;
-    d.notify = repaint;
-    pending.current = d.files;
-    pendingFolders.current = d.folders;
-    if (d.files !== files) setFiles(d.files);
-    if (d.folders !== folders) setFolders(d.folders);
-    // A message this chat's box began sending is still on its way (the chat was left and opened again meanwhile): this
-    // box says so and Send waits, so the same words and files can't go twice. Once it's over, the box shows what's left:
-    // nothing if it went, the words and attachments to try again with if it didn't.
-    const inFlight = d.sending;
-    if (inFlight) {
-      sendingNow.current = true;
-      setSending(true);
-      setSendStatus(inFlight.ask ? "Asking…" : "Sending…");
-      void inFlight.done.then((went) => {
-        if (!mounted.current) return;
-        sendingNow.current = false;
-        setSending(false);
-        setSendStatus("");
+    const box: BoxOnScreen = {
+      draw: (force) => {
         pending.current = d.files;
         pendingFolders.current = d.folders;
         setFiles(d.files);
         setFolders(d.folders);
-        if (!went) return;
-        const rest = remainingDraft(textNow.current, inFlight);
-        if (rest !== textNow.current) {
-          setText(rest);
-          textNow.current = rest;
-        }
-      });
-    }
+        repaint(force);
+      },
+      text: () => textNow.current,
+      write: (v) => {
+        textNow.current = v;
+        setText(v);
+      },
+      refused: setAskFailure,
+    };
+    d.box = box;
+    box.draw(true);
     return () => {
       mounted.current = false;
       // Nothing is cancelled here: an upload outlives a look at another chat. Only an empty desk is let go.
-      if (d.notify === repaint) d.notify = null;
+      if (d.box === box) d.box = null;
       dropEmptyDesk(id);
       useStore.setState({ pendingAttachments: waitingAttachments() });
     };
@@ -177,14 +165,14 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
     useStore.setState({ pendingAttachments: waitingAttachments() });
   }, [files.length, folders.length]);
   const addZip = (zip: File | undefined) => {
-    if (!zip || sendingNow.current) return;
+    if (!zip || deskRef.current?.sending) return;
     if (!/\.zip$/i.test(zip.name)) { toast("error", "Choose a .zip file."); return; }
     const folder: PendingFolder = { id: uuid(), name: zip.name.replace(/\.zip$/i, ""), files: [], bytes: zip.size, skipped: [], zip, sent: 0 };
     updateFolders([...pendingFolders.current, folder]);
     startFolder(folder);
   };
   const addFolderFiles = (list: FolderFile[], truncated?: ReadonlySet<string>) => {
-    if (sendingNow.current || (!list.length && !truncated?.size)) return;
+    if (deskRef.current?.sending || (!list.length && !truncated?.size)) return;
     // Some phone browsers ignore folder picking and hand back loose files without paths.
     if (list.length && list.every((f) => !f.rel.includes("/"))) { toast("error", "This browser can't pick folders. Attach a .zip of the folder instead."); setFolderMenu(true); return; }
     const { folders: added, errors } = toFolders(list, truncated);
@@ -194,10 +182,9 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
     for (const f of added) startFolder(f);
   };
   const [dragging, setDragging] = useState(false);
-  const [sendStatus, setSendStatus] = useState("");
   const updateFiles = (items: PendingFile[]) => { pending.current = items; if (deskRef.current) deskRef.current.files = items; setFiles(items); };
   const addFiles = (selected: File[]) => {
-    if (sendingNow.current) return toast("warn", "Wait for this message to send, then attach the files again.");
+    if (deskRef.current?.sending) return toast("warn", "Wait for this message to send, then attach the files again.");
     const next = [...pending.current];
     const added: PendingFile[] = [];
     for (const file of selected) {
@@ -259,6 +246,7 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
 
   const saveDraft = (v: string) => {
     mayRestore.current = false;
+    setAskFailure(null);
     writeDraft(id, v);
   };
 
@@ -286,7 +274,7 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
     const all = "all".startsWith(q) && members.length > 1 ? [{ id: "__all", handle: "all" } as unknown as Member] : [];
     return [...list, ...all].slice(0, 8);
   }, [pop, members, chat]);
-  const ask = useAskCompose(room.id, chat, members[0], text, pop?.query ?? null);
+  const ask = useAskCompose(id, chat, members[0], accounts, text, pop?.query ?? null);
   // What Enter or Tab can pick in the @ popup (in a chat, the agents that can be asked).
   const popHandles = chat ? ask.rows.filter((c) => c.available).map((c) => c.handle) : candidates.map((m) => m.handle);
   // The highlighted row, kept inside the list: the list can get shorter while the popup is open (an agent leaves the
@@ -299,20 +287,20 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
   const popActive = popOpen && popHandles.length > 0 ? `${popId}-${popIndex}` : undefined;
 
   // What Send does with this draft (`sendPlan`): one that names other agents asks only them, so the chat's own agent
-  // never gets it. Worked out again from the latest messages and attachments when Send has waited for the list.
+  // never gets it.
   const chatData = useStore((s) => s.roomData[room.id]);
-  const planFacts = useRef({ messages: null as Message[] | null, copiedBefore: 0 });
-  planFacts.current = { messages: chat && chatData?.loaded ? chatData.messages : null, copiedBefore: chatData?.loaded ? copiedUntil(chatData.messages, room.createdAt, chatData.hasMore) : 0 };
-  const makePlan = (draft: string, chips: AskChoice[], choices: "ready" | "loading" | "failed"): SendPlan =>
-    sendPlan({ text: draft, chips, typed: hasMention(draft), choices, messages: planFacts.current.messages, attachments: pending.current.length + pendingFolders.current.length, copiedBefore: planFacts.current.copiedBefore });
-  const plan: SendPlan = chat ? makePlan(text, ask.chips, ask.state) : { kind: "chat" };
-  // Asking was refused (the hub's words, with the way out); the draft stays. A new notice per blocked tap.
-  const [askFailure, setAskFailure] = useState<ReturnType<typeof askProblem> | null>(null);
+  const plan: SendPlan = chat ? planFor({ text, chips: ask.chips, typed: ask.typed, choices: ask.state, attachments: files.length + folders.length }, room, chatData) : { kind: "chat" };
+  // Asking was refused (the hub's words, with the way out), until the draft is changed. A new notice per blocked tap.
+  const [askFailure, setAskFailure] = useState<AskProblem | null>(null);
   const [nudge, setNudge] = useState(0);
   const setView = useStore((s) => s.setView);
-  useEffect(() => setAskFailure(null), [text]);
+  useEffect(() => sentAfterAll(id, chatData?.messages), [id, chatData?.messages]);
 
+  // The words that just left the box, and until when the browser may still put them back.
+  const left = useRef({ words: "", until: 0 });
   const onChange = (v: string) => {
+    // They come back in one go, into the empty box: nobody typed them.
+    if (!textNow.current && Date.now() < left.current.until && putBack(v, left.current.words)) return;
     textNow.current = v;
     setText(v);
     saveDraft(v);
@@ -336,56 +324,13 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
     saveDraft(wish.text);
   };
 
-  const sendingNow = useRef(false);
   const readingDrops = useRef(0);
-  // The chat may be closed, reopened or edited elsewhere while a message or an ask is being accepted.
-  const startSending = (text: string, ask: boolean) => {
-    const d = deskRef.current;
-    const finish = d?.beginSend(text, ask);
-    if (!d || !finish) return null;
-    sendingNow.current = true;
-    setSending(true);
-    return (sent: boolean) => {
-      if (sent) deliveredDraft(id, { text, ask }, mounted.current ? textNow.current : undefined);
-      sendingNow.current = false;
-      setSending(false);
-      setSendStatus("");
-      finish(sent);
-      if (!mounted.current) {
-        if (!d.notify) dropEmptyDesk(id);
-        useStore.setState({ pendingAttachments: waitingAttachments() });
-      }
-      if (!enterAddsLine) ta.current?.focus();
-    };
-  };
-  /** The draft names others: nothing goes to the chat. They're asked about the newest message; the draft goes once they're accepted. */
-  const askOthers = async (todo: Extract<SendPlan, { kind: "ask" }>, draft: string) => {
-    const finish = startSending(draft, true);
-    if (!finish) return;
-    setSendStatus("Asking…");
-    setAskFailure(null);
-    let sent = false;
-    try {
-      await postAsks({ roomId: room.id, messageId: todo.messageId, targets: todo.targets, note: todo.note }, machineKey);
-      sent = true;
-      if (!mounted.current) return;
-      onSent?.();
-      dictation.stop();
-      const rest = remainingDraft(textNow.current, { text: draft, ask: true }, true);
-      if (rest !== textNow.current) setText(rest);
-    } catch (e) {
-      if (mounted.current) setAskFailure(askProblem(e));
-      else toast("error", askProblem(e).text);
-    } finally {
-      finish(sent);
-    }
-  };
   // A draft longer than one message holds goes as a file instead, with one tap: attached here (it starts uploading at
   // once), and the box is free for a line about it. Only while this box is on screen: a notice tapped after leaving the
   // chat leaves its draft as it was.
   const draftToFile = () => {
     const draft = textNow.current;
-    if (!mounted.current || sendingNow.current || !draft.trim()) return;
+    if (!mounted.current || deskRef.current?.sending || !draft.trim()) return;
     addFiles([new File([draft], "message.txt", { type: "text/plain" })]);
     setText("");
     textNow.current = "";
@@ -396,87 +341,29 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
   /** `asIs`: the person chose to send a draft that names others to the chat anyway: the only way it reaches the chat's agent. */
   const send = async ({ asIs = false }: { asIs?: boolean } = {}) => {
     const t = text.trim();
-    if ((!t && !files.length && !folders.length) || sendingNow.current || deskRef.current?.sending || !members.length) return;
+    if ((!t && !files.length && !folders.length) || deskRef.current?.sending || !members.length) return;
     if (readingDrops.current) return toast("warn", "Wait for the dropped files to finish loading, then send.");
     // More than one message holds: nothing is sent and every word stays in the box; the notice says how long a message
     // can be, with the way out (the hub would refuse it in the same words, after the whole draft had gone up to it).
     if (t.length > MESSAGE_MAX) return toast("error", messageTooLongWords(t.length), { action: { label: "Attach as a file", run: draftToFile } });
-    let todo: SendPlan = asIs ? { kind: "chat" } : plan;
-    if (todo.kind === "wait") {
-      // Names someone before the list of who can be asked is here: wait for it (the draft stays), then decide again.
-      const draft = text;
-      sendingNow.current = true;
-      setSending(true);
-      setSendStatus("Checking who you can ask…");
-      let list: AskChoice[] | null = null;
-      try {
-        list = await ask.check();
-      } finally {
-        sendingNow.current = false;
-        setSending(false);
-        setSendStatus("");
-      }
-      // If the box is gone its saved draft can be edited or sent in a new one. Never route a late
-      // answer to this check through whatever machine has since become active.
-      if (!mounted.current || textNow.current !== draft) return;
-      todo = makePlan(draft, list ? mentionedChoices(draft, list) : [], list ? "ready" : "failed");
-    }
+    const todo: SendPlan = asIs ? { kind: "chat" } : plan;
     if (todo.kind === "blocked") return setNudge((n) => n + 1);
-    if (todo.kind === "ask") return askOthers(todo, text);
-    // The user can open a chat on another machine while uploads finish. The text and filenames must
-    // go to the machine that received the files, even if this box is no longer on screen.
-    const destination = hubStore(machineKey);
-    if (!destination) return toast("error", "This machine is no longer connected. Add it again in Settings.");
-    const finish = startSending(t, false);
-    if (!finish) return;
-    // Clear the box right away (and put the text back if sending fails). Waiting until the hub answered, with the box
+    if ([...files, ...folders].some((a) => jobs.get(a.id)?.phase === "error")) return toast("error", UPLOAD_FAILED);
+    // The words leave the box right away (and come back if they can't go: send.ts). Waiting until the hub answered, with the box
     // disabled meanwhile, let Safari put the sent text back when it committed autocorrect or predictive text.
-    const draft = text;
+    left.current = { words: text, until: Infinity };
     setText("");
     textNow.current = "";
-    // Keep the saved draft until delivery succeeds, including when navigating away mid-upload.
+    saveDraft("");
     setPop(null);
-    let sent = false;
-    try {
-      const items = [...pending.current.map((f) => f.id), ...pendingFolders.current.map((f) => f.id)];
-      const failed = items.filter((id) => jobs.get(id)?.phase === "error");
-      if (failed.length) throw new Error("An attachment didn't upload. Retry it or remove it, then send.");
-      if (items.some((id) => jobs.get(id)?.phase !== "done")) {
-        setSendStatus("Finishing uploads…");
-        await Promise.all(items.map((id) => jobs.get(id)?.promise));
-        if (items.some((id) => jobs.get(id)?.phase !== "done")) throw new Error("An attachment didn't upload. Retry it or remove it, then send.");
-      }
-      setSendStatus("Sending…");
-      const attachments = [...pending.current.map((f) => f.upload!.filename), ...pendingFolders.current.map((f) => `folder:${f.token}`)];
-      await destination.getState().postMessage(room.id, { text: t, ...(attachments.length ? { attachments } : {}) });
-      sent = true;
+    const went = await deliver(id, text, todo);
+    left.current.until = went ? Date.now() + 300 : 0;
+    if (!mounted.current) return;
+    if (went) {
       onSent?.();
       dictation.stop();
-      for (const item of pending.current) if (item.preview) URL.revokeObjectURL(item.preview);
-      jobs.clear();
-      updateFiles([]);
-      updateFolders([]);
-    } catch (e) {
-      toast("error", e instanceof Error ? e.message : String(e));
-      // Nothing was sent: give the text back, unless something new was typed meanwhile.
-      if (mounted.current && !textNow.current.trim()) {
-        setText(draft);
-        saveDraft(draft);
-      }
-    } finally {
-      finish(sent);
-      if (sent) {
-        // If the browser re-inserted exactly what was just sent (a late autocorrect commit), clear it again.
-        const recheck = () => {
-          if (mounted.current && textNow.current.trim() === t) {
-            setText("");
-            saveDraft("");
-          }
-        };
-        requestAnimationFrame(recheck);
-        setTimeout(recheck, 300);
-      }
     }
+    if (!enterAddsLine) ta.current?.focus();
   };
 
   // Stop: "Stopping…" at once, until the hub has stopped the agent (it can take a few seconds). In a chat with a message
@@ -543,12 +430,12 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
     ta.current?.focus();
   };
   const action = (a: SendAction): AskNotice["actions"][number] =>
-    a === "retry" ? { label: ask.hint?.busy ? "Checking…" : "Try again", run: ask.retry, busy: !!ask.hint?.busy } : a === "take-off" ? { label: "Take off @names", run: takeOff, busy: sending } : { label: "Send to the chat as it is", run: () => void send({ asIs: true }), busy: sending };
+    a === "retry" ? { label: ask.hint?.busy ? "Checking…" : "Try again", run: ask.retry, busy: !!ask.hint?.busy } : a === "take-off" ? { label: "Take off @names", run: takeOff, busy: !!sending } : { label: "Send to the chat as it is", run: () => void send({ asIs: true }), busy: !!sending };
   const notice: AskNotice | null =
     plan.kind === "blocked"
       ? { text: plan.actions.includes("retry") && ask.hint ? `${plan.reason} ${ask.hint.why}` : plan.reason, actions: plan.actions.map(action) }
       : askFailure
-        ? { text: askFailure.text, actions: [{ label: "Try again", run: () => void send(), busy: sending }, ...(askFailure.fix ? [{ label: askFailure.fix === "limit" ? "Raise limit" : "Open settings", run: () => setView("settings") }] : [])] }
+        ? { text: askFailure.text, actions: [{ label: "Try again", run: () => void send(), busy: !!sending }, ...(askFailure.fix ? [{ label: askFailure.fix === "limit" ? "Raise limit" : "Open settings", run: () => setView("settings") }] : [])] }
         : ask.hint
           ? { text: `Couldn't check who you can ask. ${ask.hint.why}`, actions: [action("retry")] }
           : null;
@@ -564,7 +451,7 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
   const takeDrop = useRef((_data: DataTransfer) => {});
   takeDrop.current = (data) => {
     // Reading a dropped folder takes a while; if the composer closed or the room changed meanwhile, drop the result.
-    if (sendingNow.current) return toast("warn", "Wait for this message to send, then drop the files again.");
+    if (deskRef.current?.sending) return toast("warn", "Wait for this message to send, then drop the files again.");
     const q = jobs;
     readingDrops.current++;
     void droppedItems(data)
@@ -660,7 +547,7 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
             <span title={item.file.name}>{item.file.name}</span>
             <JobStatus job={jobs.get(item.id)} onRetry={() => startFile(item)} />
           </span>
-          <button className="icon-btn" aria-label={`Remove ${item.file.name}`} disabled={sending} onClick={() => removeFile(item.id)}><X size={16} /></button>
+          <button className="icon-btn" aria-label={`Remove ${item.file.name}`} disabled={!!sending} onClick={() => removeFile(item.id)}><X size={16} /></button>
         </AttachmentChip>)}
       </FlipGroup>
       {folderMenu && (
@@ -691,15 +578,15 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
             </span>
             <JobStatus job={jobs.get(f.id)} onRetry={() => startFolder(f)} />
           </span>
-          <button className="icon-btn" aria-label={`Remove folder ${f.name}`} disabled={sending} onClick={() => { removeJob(f.id); updateFolders(pendingFolders.current.filter((x) => x.id !== f.id)); }}><X size={16} /></button>
+          <button className="icon-btn" aria-label={`Remove folder ${f.name}`} disabled={!!sending} onClick={() => { removeJob(f.id); updateFolders(pendingFolders.current.filter((x) => x.id !== f.id)); }}><X size={16} /></button>
         </AttachmentChip>)}
       </FlipGroup>
-      {sending && <div className="composer-hint" role="status">{sendStatus || "Sending…"}</div>}
+      {sending && <div className="composer-hint" role="status">{sending}</div>}
       {dragging && <div className="composer-hint" role="status">Drop files or folders to attach them</div>}
       {tooLong && (
         <div className="composer-hint" role="status">
           <span>Too long for one message: {MESSAGE_MAX.toLocaleString("en-US")} characters at most.</span>
-          <button className="btn small ghost" onClick={draftToFile} disabled={sending}>Attach as a file</button>
+          <button className="btn small ghost" onClick={draftToFile} disabled={!!sending}>Attach as a file</button>
         </div>
       )}
       {chat && <AskChips chips={ask.chips} ownName={agentName} notice={notice} noticeKey={nudge} onRemove={(c) => { const next = withoutMention(text, c, ask.usable); setText(next); saveDraft(next); ta.current?.focus(); }} />}
@@ -713,7 +600,7 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
       <div className={`composer${sendWords ? " asking" : ""}`}>
         <input ref={picker} type="file" multiple hidden onChange={(e) => { addFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} aria-label="Choose attachments" />
         {/* One + for everything: it opens a choice of files, a folder, or a zipped folder (what iPhones can send). */}
-        <button className="composer-icon attach-button" onClick={() => setFolderMenu(true)} disabled={sending} aria-label="Attach files or a folder" title="Attach files or a folder"><Plus size={20} /></button>
+        <button className="composer-icon attach-button" onClick={() => setFolderMenu(true)} disabled={!!sending} aria-label="Attach files or a folder" title="Attach files or a folder"><Plus size={20} /></button>
         <input ref={folderPicker} type="file" hidden {...{ webkitdirectory: "", directory: "" }} onChange={(e) => { addFolderFiles(pickedFolderFiles(e.target.files)); e.target.value = ""; }} aria-label="Choose a folder" />
         <input ref={zipPicker} type="file" hidden accept=".zip,application/zip" onChange={(e) => { addZip(e.target.files?.[0]); e.target.value = ""; }} aria-label="Choose a zipped folder" />
         {pop && chat && ask.rows.length > 0 && <AskMentionPop id={popId} rows={ask.rows} index={popIndex} onPick={insertMention} />}
@@ -762,7 +649,7 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
           </SwapButton>
         )}
         {dictation.supported && (
-          <button className={`composer-icon mic ${dictation.listening ? "on" : ""}`} onClick={dictation.toggle} disabled={sending} aria-pressed={dictation.listening} aria-label={dictation.listening ? "Stop dictation" : "Dictate"} title={dictation.listening ? "Stop dictation" : "Dictate"}>
+          <button className={`composer-icon mic ${dictation.listening ? "on" : ""}`} onClick={dictation.toggle} disabled={!!sending} aria-pressed={dictation.listening} aria-label={dictation.listening ? "Stop dictation" : "Dictate"} title={dictation.listening ? "Stop dictation" : "Dictate"}>
             <Mic size={18} />
           </button>
         )}

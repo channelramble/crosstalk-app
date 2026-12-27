@@ -13,7 +13,7 @@ import { join } from "node:path";
 import type { BackgroundTask, Member } from "@crosstalk/shared";
 import { registerDriver } from "../src/agents";
 import { CodexDriver } from "../src/agents/codex";
-import type { DriverContext, TurnSink } from "../src/agents/driver";
+import type { ActivityInput, ApprovalRequest, DriverContext, TurnSink } from "../src/agents/driver";
 import { App } from "../src/app";
 import { endStarted } from "./standins";
 
@@ -54,11 +54,17 @@ function knobs(dir: string) {
 }
 
 /** The driver alone, with the hub's side played by the test. */
-function driver(more: Record<string, string> = {}) {
+function driver(more: Record<string, string> = {}, chat: Partial<DriverContext> = {}) {
   const dir = temp("ct-codex-helpers-");
   const env = { ...knobs(dir), ...more };
   const reports: BackgroundTask[][] = [];
-  const sink = () => ({ text() {}, setText() {}, activity: () => "a", updateActivity() {}, approval: async () => "deny" as const, usage() {}, rateLimit() {}, status() {}, saveSession() {}, signal: new AbortController().signal }) as unknown as TurnSink;
+  const cards: string[] = [];
+  /** Its steps and cards by the reply they came through, as its prompt. */
+  const steps: (ActivityInput & { of: string })[] = [];
+  const asked: string[] = [];
+  /** Signs of life, by the reply they came through: the hub restarts an agent that gives none for 15 minutes. */
+  const beats: string[] = [];
+  const sink = (of: string) => ({ heartbeat: () => beats.push(of), text() {}, setText() {}, activity: (a: ActivityInput) => (steps.push({ of, ...a }), "a"), updateActivity() {}, approval: async (r: ApprovalRequest) => (cards.push(r.title), asked.push(of), "approve" as const), usage() {}, rateLimit() {}, status() {}, saveSession() {}, signal: new AbortController().signal }) as unknown as TurnSink;
   const ctx = {
     room: { id: "r1", name: "Release", cwd: dir, mode: "direct", leadMemberId: null, maxHops: 0, rounds: 1, parallel: false, createdAt: 0, updatedAt: 0, archived: false },
     member: { id: "m1", roomId: "r1", handle: "codex", provider: "codex", model: "gpt-test", role: "", permissionMode: "full", status: "idle", statusDetail: null, config: {}, createdAt: 0, position: 0 },
@@ -68,11 +74,12 @@ function driver(more: Record<string, string> = {}) {
     bin: FAKE,
     chat: { helper: null, notes: null },
     onTasks: (t: BackgroundTask[]) => reports.push(t),
+    ...chat,
   } as unknown as DriverContext;
   const d = new CodexDriver(ctx, FAKE);
   cleanups.push(() => d.dispose());
-  const turn = (prompt: string) => d.runTurn({ turnId: `t-${Math.random()}`, prompt, systemNote: null }, sink());
-  return { d, env, reports, turn, helper: () => reports.at(-1)?.find((t) => t.id === "th-late"), finish: () => writeFileSync(env.FAKE_CODEX_HELPER_DONE, "") };
+  const turn = (prompt: string) => d.runTurn({ turnId: `t-${Math.random()}`, prompt, systemNote: null }, sink(prompt));
+  return { d, env, reports, cards, steps, asked, beats, turn, helper: () => reports.at(-1)?.find((t) => t.id === "th-late"), finish: () => writeFileSync(env.FAKE_CODEX_HELPER_DONE, "") };
 }
 
 test("a helper that outlives its reply is background work until it finishes, and its app-server isn't ended under it", async () => {
@@ -92,6 +99,15 @@ test("a helper that outlives its reply is background work until it finishes, and
   expect(lines<{ mail: { text: string }[] }>(h.env.FAKE_CODEX_MAILBOX_LOG).map((x) => x.mail.map((m) => m.text))).toEqual([[ANSWER]]);
   expect(turnTexts(h.env.FAKE_CODEX_RPC_LOG).at(-1)).not.toContain("helper agent of yours");
   expect(h.d.carryNote()).toBeNull();
+});
+
+test("a reply that waits for its helpers isn't taken for frozen while they work", async () => {
+  const h = driver();
+  const prompt = "Ask two helpers and wait for them. V2_MESSAGE_ROOT";
+  expect(await h.turn(prompt)).toEqual({ ok: true });
+  // While it waits, only the helpers' own threads say anything.
+  expect(h.beats.length).toBeGreaterThan(2);
+  expect(new Set(h.beats)).toEqual(new Set([prompt]));
 });
 
 test("an app-server that went before the next turn: that turn is told the helper's answer in words", async () => {
@@ -136,6 +152,68 @@ test("a helper whose end went unheard is found finished by reading its thread, s
   await until(() => h.helper()?.status === "completed", "the poll to find it finished", 3000);
   expect(h.d.canEndWhenIdle()).toBe(true);
   expect(h.d.carryNote()).toContain(ANSWER);
+});
+
+test("an earlier reply's helper given more work after Codex was started again is this reply's: it's listed while it works, and its command asks here", async () => {
+  const { reports, cards, turn } = driver();
+  expect(await turn("HELPER_MORE")).toEqual({ ok: true });
+  expect(cards).toEqual(["npm test"]);
+  expect(reports.map(([t]) => [t.description, t.status])).toEqual([["/root/tests", "running"], ["/root/tests", "completed"]]);
+});
+
+test("Auto-accept commands covers a helper that works on after its reply, which shows what it ran", async () => {
+  const h = driver({ FAKE_CODEX_HELPER_RUNS: "npm test" }, { autoAcceptCommands: () => true });
+  const first = "Run the tests with a helper. HELPER_OUTLIVES";
+  await h.turn(first);
+  h.finish();
+  await until(() => h.helper()?.status === "completed", "the helper to finish");
+  expect(h.d.carryNote()).toContain("Decision: accept");
+  const ran = { kind: "command", title: "npm test", detail: "# Run by a helper, accepted automatically", status: "done" } as const;
+  expect(h.steps).toEqual([{ of: first, ...ran }]);
+  // Given more work by a later reply: its step is that one's.
+  await h.turn("HELPER_MORE");
+  expect(h.steps).toEqual([{ of: first, ...ran }, { of: "HELPER_MORE", ...ran }]);
+  expect(h.cards).toEqual([]);
+});
+
+test("while another reply runs, a helper still asks through the one that started it", async () => {
+  const h = driver({ FAKE_CODEX_HELPER_RUNS: "npm test" });
+  const first = "Run the tests with a helper. HELPER_OUTLIVES";
+  await h.turn(first);
+  const second = h.turn("LONG_STEP: look at the docs");
+  await until(() => h.steps.some((s) => s.of.startsWith("LONG_STEP")), "the long step");
+  h.finish();
+  await until(() => h.helper()?.status === "completed", "the helper to finish");
+  expect([h.cards, h.asked]).toEqual([["npm test"], [first]]);
+  await h.d.dispose();
+  await second;
+});
+
+test("without it, a helper that works on after its reply asks, and goes on with the answer", async () => {
+  const h = driver({ FAKE_CODEX_HELPER_RUNS: "npm test" });
+  await h.turn("Run the tests with a helper. HELPER_OUTLIVES");
+  h.finish();
+  await until(() => h.helper()?.status === "completed", "the helper to finish");
+  expect(h.cards).toEqual(["npm test"]);
+  expect(h.d.carryNote()).toContain("Decision: accept");
+});
+
+test("with Can edit, a helper's edit in the chat's folder goes ahead too; one outside it asks, naming the file", async () => {
+  for (const file of ["notes.md", "../notes.md"]) {
+    const h = driver({ FAKE_CODEX_HELPER_EDITS: file });
+    h.d.setPermissions("edits");
+    await h.turn("Write it up with a helper. HELPER_OUTLIVES");
+    h.finish();
+    await until(() => h.helper()?.status === "completed", "the helper to finish");
+    expect(h.d.carryNote()).toContain("Decision: accept");
+    expect(h.cards).toEqual(file === "notes.md" ? [] : ["Edit ../notes.md"]);
+  }
+});
+
+test("a helper given more work that runs on another model than the chat (picked before the chat's was changed) stops the reply", async () => {
+  const { env, turn } = driver({ FAKE_CODEX_HELPER_MODEL: "gpt-mini" });
+  expect((await turn("HELPER_MORE")).error).toBe("Codex gave more work to a helper agent from an earlier reply that runs on gpt-mini instead of gpt-test, so Crosstalk stopped this reply. Ask it to start a new helper for that.");
+  await until(() => lines<{ method?: string; params?: { threadId?: string } }>(env.FAKE_CODEX_RPC_LOG).some((m) => m.method === "turn/interrupt" && m.params?.threadId === "th-late"), "the helper to be stopped");
 });
 
 test("in a chat: new settings wait for the helper, and once it's done the new app-server's first turn is told its answer", async () => {
@@ -226,10 +304,145 @@ test("in a chat: a message while the helper works goes on its app-server at once
   expect(turnTexts(env.FAKE_CODEX_RPC_LOG).at(-1)).toContain(ANSWER);
 });
 
+describe("what Codex may do, changed while a helper works on after its reply", () => {
+  /** A chat on "Can edit" whose helper still works: it asks to run `npm test` once `finish` lets it. `stop`: you stopped its reply. */
+  async function atWork(stop = false) {
+    const dir = temp("ct-codex-may-");
+    const env = { ...knobs(dir), FAKE_CODEX_HELPER_RUNS: "npm test" };
+    const made: CodexDriver[] = [];
+    registerDriver("codex", (ctx) => {
+      const d = new CodexDriver({ ...ctx, env: { ...ctx.env, ...env } }, FAKE);
+      made.push(d);
+      return d;
+    });
+    const app = new App({ dbPath: ":memory:", config: { port: 0, host: "127.0.0.1", publicUrl: null, workspaceRoot: dir, maxHopsDefault: 6 } });
+    cleanups.push(() => app.shutdown());
+    const chat = app.chats.create({ provider: "codex", name: "Release", cwd: join(dir, "project"), model: "gpt-test", permissionMode: "edits" } as never);
+    const member = app.store.listMembers(chat.id)[0];
+    const say = async (text: string) => {
+      app.engine.postHumanMessage(chat.id, text, "iPhone");
+      await Bun.sleep(20);
+      await app.engine.whenIdle();
+      await Bun.sleep(20);
+    };
+    const helper = () => app.engine.tasksIn(chat.id)[member.id]?.[0]?.status;
+    const started = say(`Run the tests with a helper and tell me later. HELPER_OUTLIVES${stop ? " LONG_STEP" : ""}`);
+    await until(() => helper() === "running", "the helper to be reported");
+    if (stop) await app.engine.stop(chat.id);
+    await started;
+    return {
+      app,
+      chat,
+      made,
+      say,
+      helper,
+      now: (): Member => app.store.getMember(member.id)!,
+      change: (patch: Partial<Member>) => app.updateMember(member.id, { provider: "codex", expectedAccount: "default", ...patch }, "iPhone"),
+      cards: () => app.store.listApprovals(chat.id),
+      notes: () => app.store.listMessages(chat.id).filter((m) => m.authorKind === "system").map((m) => m.text),
+      /** What the last reply was told it may do. */
+      may: () => lines<{ method?: string; params?: { approvalPolicy?: string; sandboxPolicy?: { type: string } } }>(env.FAKE_CODEX_RPC_LOG).filter((m) => m.method === "turn/start").at(-1)?.params,
+      finish: () => writeFileSync(env.FAKE_CODEX_HELPER_DONE, ""),
+    };
+  }
+
+  test("Full access counts from the next reply, the helper works on, and Auto-accept commands answers what it still asks", async () => {
+    const h = await atWork();
+    h.change({ permissionMode: "full" });
+    h.change({ autoAcceptCommands: true });
+    // Nothing waits for the helper: the chat doesn't say it does.
+    expect([h.now().status, h.now().held ?? null]).toEqual(["idle", null]);
+    await h.say("While that runs, look at the docs");
+    expect(h.may()).toMatchObject({ approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" } });
+    expect(h.helper()).toBe("running");
+    h.finish();
+    await until(() => h.helper() === "completed", "the helper to finish");
+    expect(h.made[0].carryNote()).toContain("Decision: accept");
+    expect(h.cards()).toEqual([]);
+    expect(h.made).toHaveLength(1);
+    expect(h.notes()).toEqual([]);
+  });
+
+  test("what a helper runs without asking is at once a step of the reply that started it, and the chat doesn't look busy for it", async () => {
+    const h = await atWork();
+    h.change({ permissionMode: "full" });
+    h.change({ autoAcceptCommands: true });
+    h.finish();
+    await until(() => h.helper() === "completed", "the helper to finish");
+    const { turnId } = h.app.store.listMessages(h.chat.id).find((m) => m.authorKind === "agent")!;
+    expect(h.app.store.listActivities(h.chat.id, [turnId!]).map((a) => [a.title, a.detail])).toContainEqual(["npm test", "# Run by a helper, accepted automatically"]);
+    expect(h.cards()).toEqual([]);
+    expect(h.now().status).toBe("idle");
+  });
+
+  test("less than before waits for the helper, whatever the replies meanwhile were allowed", async () => {
+    const h = await atWork();
+    h.change({ permissionMode: "full" });
+    await h.say("While that runs, look at the docs");
+    h.change({ permissionMode: "auto" });
+    expect(h.now().held).toEqual({ change: "permissions", helpers: true });
+  });
+
+  test("a new effort still waits for the helper; Full access picked with it doesn't", async () => {
+    const h = await atWork();
+    h.change({ config: { ...h.now().config, effort: "high" } });
+    h.change({ permissionMode: "full" });
+    expect(h.now().held).toEqual({ change: "settings", helpers: true });
+    await h.say("While that runs, look at the docs");
+    expect(h.may()).toMatchObject({ approvalPolicy: "never" });
+    expect(h.now().held).toEqual({ change: "settings", helpers: true });
+  });
+
+  test("a helper's card closes when its Codex stops, or is ended with its helpers", async () => {
+    for (const end of ["it stops", "Stop helpers"]) {
+      const h = await atWork();
+      h.finish();
+      await until(() => h.cards().length === 1, "the card");
+      if (end === "it stops") process.kill(h.made[0].pids()[0], "SIGKILL");
+      else await h.app.engine.stopHelpers(h.chat.id);
+      await until(() => h.cards()[0].status === "expired", "the card to close");
+      expect(h.helper()).toBe("stopped");
+    }
+  });
+
+  test("a helper's card stays when the reply it came up in ends, and what you always allow on it isn't asked again", async () => {
+    const h = await atWork();
+    h.app.engine.postHumanMessage(h.chat.id, "LONG_STEP: look at the docs", "iPhone");
+    await until(() => h.app.store.listActivities(h.chat.id, h.app.engine.runningTurns(h.chat.id).map((t) => t.id)).some((a) => a.kind === "command" && a.status === "running"), "the long step");
+    h.finish();
+    await until(() => h.cards().length === 1, "the card");
+    expect(h.now().status).toBe("approval");
+    await h.app.engine.stop(h.chat.id);
+    await h.app.engine.whenIdle();
+    const [card] = h.cards();
+    expect(card).toMatchObject({ title: "npm test", status: "pending", always: "Always allow this exact command", turnId: h.app.store.listMessages(h.chat.id).findLast((m) => m.authorKind === "agent")!.turnId });
+    h.app.engine.decideApproval(card.id, "approve_always", "iPhone");
+    await until(() => h.helper() === "completed", "the helper to finish");
+    expect(h.made[0].carryNote()).toContain("Decision: accept");
+    await h.say("HELPER_MORE");
+    expect(h.app.store.listMessages(h.chat.id).at(-1)?.text).toContain("Decision: accept");
+    expect(h.cards()).toHaveLength(1);
+  });
+
+  test("a helper that asks when no reply runs has a card in the chat, on the reply that started it, and goes on once it's answered: also after you stopped that reply", async () => {
+    for (const stop of [false, true]) {
+      const h = await atWork(stop);
+      h.finish();
+      await until(() => h.cards().length === 1, "the card");
+      const [card] = h.cards();
+      expect(card).toMatchObject({ kind: "command", title: "npm test", status: "pending", turnId: h.app.store.listMessages(h.chat.id).find((m) => m.authorKind === "agent")!.turnId });
+      h.app.engine.decideApproval(card.id, "approve", "iPhone");
+      await until(() => h.helper() === "completed", "the helper to finish");
+      expect(h.made[0].carryNote()).toContain("Decision: accept");
+      expect(h.now().status).toBe("idle");
+    }
+  });
+});
+
 describe("a message that goes into Codex's reply by itself while its helper works", () => {
   const MESSAGE = "ALSO delete the old build folder";
   /** A chat whose helper works and whose reply is on a long step: what a message meets while helpers work. `more`: the fake's knobs. */
-  async function atWork(more: Record<string, string> = {}) {
+  async function atWork(more: Record<string, string> = {}, permissionMode = "full") {
     const dir = temp("ct-codex-flow-");
     const env = { ...knobs(dir), ...more };
     const made: CodexDriver[] = [];
@@ -240,7 +453,7 @@ describe("a message that goes into Codex's reply by itself while its helper work
     });
     const app = new App({ dbPath: ":memory:", config: { port: 0, host: "127.0.0.1", publicUrl: null, workspaceRoot: dir, maxHopsDefault: 6 } });
     cleanups.push(() => app.shutdown());
-    const chat = app.chats.create({ provider: "codex", name: "Release", cwd: join(dir, "project"), model: "gpt-test", permissionMode: "full" } as never);
+    const chat = app.chats.create({ provider: "codex", name: "Release", cwd: join(dir, "project"), model: "gpt-test", permissionMode } as never);
     const member = app.store.listMembers(chat.id)[0];
     const idle = async () => {
       await Bun.sleep(20);
@@ -286,6 +499,18 @@ describe("a message that goes into Codex's reply by itself while its helper work
     expect(h.helperStatus()).toBe("running");
     await h.app.engine.stop(h.chat.id);
     await h.idle();
+  });
+
+  test("Full access picked meanwhile waits for that reply only, not for the helper, and the chat says so", async () => {
+    const h = await atWork({}, "auto");
+    h.app.updateMember(h.member.id, { permissionMode: "full" }, "iPhone");
+    expect(h.now().held).toEqual({ change: "settings", helpers: false });
+    await h.goesIn();
+    await until(() => h.notes().length > 0, "the chat to say so");
+    expect(h.notes()).toEqual(["Answering now with the settings Codex started with. Your changes apply from its next reply."]);
+    await h.app.engine.stop(h.chat.id);
+    await h.idle();
+    expect([h.helperStatus(), h.now().held ?? null, h.made.length]).toEqual(["running", null, 1]);
   });
 
   test("Stop after it went in: the turn drops it, so it's unread again, nothing starts, and Try again delivers it once", async () => {
@@ -421,7 +646,41 @@ test("a hub stopping takes what an app-server held for the chat's next turn, for
   await until(() => app.engine.tasksIn(chat.id)[member.id]?.some((t) => t.status === "completed") ?? false, "the helper to finish");
   expect(app.store.kvGet("carryNotes")).toBeNull();
   await app.engine.shutdown();
-  expect(JSON.parse(app.store.kvGet("carryNotes")!)[member.id]).toContain(ANSWER);
+  // With the reply that started the helper, which its answer belongs to.
+  const [kept] = JSON.parse(app.store.kvGet("carryNotes")!)[member.id];
+  expect(kept.text).toContain(ANSWER);
+  expect(kept.of).toEqual([app.store.listMessages(chat.id).find((m) => m.authorKind === "agent")!.turnId]);
   await app.shutdown();
   closed = true;
+});
+
+test("two helpers' answers that wait together are kept apart, each with the reply that started its helper", async () => {
+  const dir = temp("ct-codex-helpers-apart-");
+  const env = knobs(dir);
+  const made: CodexDriver[] = [];
+  registerDriver("codex", (ctx) => {
+    const d = new CodexDriver({ ...ctx, env: { ...ctx.env, ...env } }, FAKE);
+    made.push(d);
+    return d;
+  });
+  const app = new App({ dbPath: ":memory:", config: { port: 0, host: "127.0.0.1", publicUrl: null, workspaceRoot: dir, maxHopsDefault: 6 } });
+  cleanups.push(() => app.shutdown());
+  const chat = app.chats.create({ provider: "codex", name: "Release", cwd: join(dir, "project"), model: "gpt-test", permissionMode: "full" } as never);
+  const member = app.store.listMembers(chat.id)[0];
+  const heard = (method: string, p: unknown) => (made[0] as unknown as { trackHelpers(m: string, p: unknown): void }).trackHelpers(method, p);
+  const replies: string[] = [];
+  for (const name of ["Importer", "Docs"]) {
+    app.engine.postHumanMessage(chat.id, `Check the ${name} with a helper`, "iPhone");
+    await app.engine.whenIdle();
+    replies.push(app.store.listMessages(chat.id).findLast((m) => m.authorKind === "agent")!.turnId!);
+    heard("thread/started", { thread: { id: name, agentNickname: name, parentThreadId: app.store.getMemberSession(member.id).threadId } });
+    await Bun.sleep(5);
+  }
+  for (const name of ["Importer", "Docs"]) {
+    heard("item/completed", { threadId: name, item: { type: "agentMessage", text: `${name} works.` } });
+    heard("turn/completed", { threadId: name, turn: { status: "completed" } });
+  }
+  await app.engine.shutdown();
+  const kept: { text: string; of: string[] }[] = JSON.parse(app.store.kvGet("carryNotes")!)[member.id];
+  expect(kept.map((n) => [n.text.match(/\w+ works\./g), n.of])).toEqual([[["Importer works."], [replies[0]]], [["Docs works."], [replies[1]]]]);
 });

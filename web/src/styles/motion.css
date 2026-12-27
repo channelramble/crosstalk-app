@@ -510,6 +510,11 @@
   }
 }
 
+/* An iPhone's field gives way to its picture at once as its keyboard comes up (pageStill.ts). */
+[data-unseen] {
+  transition: none !important;
+}
+
 /* ------------------------------------------------------------ Reduce Motion */
 
 @media (prefers-reduced-motion: reduce) {

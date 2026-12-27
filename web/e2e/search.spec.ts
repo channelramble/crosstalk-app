@@ -274,6 +274,35 @@ test("Searching… shows until the answer, an answer to older words is dropped, 
   }
 });
 
+test("typing on keeps the hits that fit the new words too, marked as still searching, until the machine has answered them", async ({ page, request, token }) => {
+  const s = await scenario(page, request, token, { texts: { 30: "The import takes a minute.", 151: "Is the import done?", 152: "An improvement, but slow." } });
+  try {
+    await page.goto(`/#/room/${s.room.id}`);
+    await expect(page.locator('[data-mid="m-200"]')).toBeVisible();
+    const side = await drawer(page);
+    const box = searchBox(side);
+    const found = hitsOf(side);
+    await box.fill("imp");
+    await expect(found.locator(".csb-hit")).toHaveCount(3);
+    await expect(found.getByRole("status")).toHaveCount(0);
+    let release!: () => void;
+    s.gates.set("import", new Promise<void>((done) => (release = done)));
+    await box.pressSequentially("ort");
+    await expect(found.getByRole("status")).toHaveText("Searching…");
+    await expect(found.locator(".csb-hit")).toHaveText([/Is the import done\?/, /The import takes a minute\./]);
+    // Asked now, and still not answered.
+    await expect.poll(() => s.searches).toEqual(["imp", "import"]);
+    await expect(found.locator(".csb-hit")).toHaveCount(2);
+    await snap(page, "11-typing-on.png");
+    s.answer = () => ({ results: [hit(s.room.id, s.room.name, "m-20", 20, { snippet: "The import from before." })], chats: [], truncated: false });
+    release();
+    await expect(found.locator(".csb-hit")).toHaveText([/The import from before\./]);
+    await expect(found.getByRole("status")).toHaveCount(0);
+  } finally {
+    await s.cleanup();
+  }
+});
+
 test("at 320 px a long chat name and an unbroken link in a snippet stay inside the list", async ({ page, request, token }) => {
   await page.setViewportSize({ width: 320, height: 700 });
   const link = `https://example.com/${"a".repeat(150)}`;

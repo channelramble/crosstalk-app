@@ -159,6 +159,8 @@ const settle = (page: Page) =>
     const { ghosts } = await import("/src/motion.ts");
     const moving = [...(document.querySelector(".chat-sidebar")?.getAnimations({ subtree: true }) ?? []), ...ghosts().flatMap((g) => g.getAnimations({ subtree: true }))];
     for (const a of moving) if (Number.isFinite(Number(a.effect?.getComputedTiming().endTime))) a.finish();
+    // The page hears that they've ended on its next frame. Until then they're still there to be counted (WebKit).
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
   });
 
 /** Glides last a minute here, so a test can look at one on its way (and tap what's moving). */

@@ -17,7 +17,8 @@ import { LimitDialog } from "./LimitDialog";
  * (It stays here: at 390 px the chat's header line has 208 px, and its model, effort and folder already take 230 to 255.)
  * `member`: the agent whose popup it is. In a group chat each agent can be billed differently, so the line is that
  * agent's part of the chat, in its own account's words (`groupSpendLine`), never another agent's; what is nobody's part
- * (`groupRestLine`: asks, accounts its agents used before) is a second line, in every agent's popup.
+ * (`groupRestLine`: asks, accounts its agents used before) is a second line, in every agent's popup. So it is in a chat
+ * that was switched from one agent to another.
  */
 export function ChatCostLine({ room, member }: { room: Room; member: Member }) {
   const roomId = room.id;
@@ -25,9 +26,11 @@ export function ChatCostLine({ room, member }: { room: Room; member: Member }) {
   // New figures from the hub (after a reply): this chat's may have changed.
   const figures = useStore((s) => s.spend);
   const agents = useStore(useShallow(selectRoomMembers(roomId)));
-  // Switched from one agent or account to another (Message.copy): each part is said the way its own account is billed.
-  const switched = useStore((s) => !group && !!s.roomData[roomId]?.messages.some((m) => m.copy?.kind === "reply" && m.memberId === member.id));
-  const split = group || switched;
+  // Switched from one agent or account to another (Message.copy names who it was): each part is said the way its own account is billed.
+  const before = useStore(useShallow((s) => (group ? [] : [...new Set((s.roomData[roomId]?.messages ?? []).flatMap((m) => (m.copy?.kind === "reply" && m.memberId === member.id ? [m.copy.agent] : [])))])));
+  const split = group || before.length > 0;
+  // An ask and an earlier reply on one account are one figure.
+  const asked = useStore((s) => !!s.asks[roomId]?.length);
   const [cost, setCost] = useState<ChatSpend | null>(null);
   useEffect(() => {
     let current = true;
@@ -49,7 +52,7 @@ export function ChatCostLine({ room, member }: { room: Room; member: Member }) {
   // own under it: no agent's line covers it. This popup's own agent counts as in the chat even before the store lists it,
   // so its part is never said twice.
   const everyone = agents.some((m) => m.id === member.id) ? agents : [...agents, member];
-  const rest = figures && split ? groupRestLine(cost, everyone, figures) : null;
+  const rest = figures && split ? groupRestLine(cost, everyone, figures, asked ? [] : before) : null;
   if (!line && !rest) return null;
   // What the line's figure leaves out: of this agent's part of a group chat when the hub says it, else of the whole chat.
   const unpriced = unpricedLine(lineFigures(cost, member, split)?.unpriced ?? 0);

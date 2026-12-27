@@ -151,9 +151,7 @@ test("legacy room teamwork defaults do not add obsolete controls to new chats", 
   await page.getByRole("button", { name: "New chat", exact: true }).last().click();
   const dialog = page.getByRole("dialog", { name: "New chat with Codex", exact: true });
   await expect(modelCards(dialog)).toBeVisible();
-  await expect(dialog.getByText("Hand-off limit", { exact: true })).toHaveCount(0);
-  await expect(dialog.getByText("Rounds", { exact: true })).toHaveCount(0);
-  await expect(dialog.getByRole("radiogroup", { name: "Agent teamwork", exact: true })).toHaveCount(0);
+  for (const name of ["How they work together", "Agent teamwork"]) await expect(dialog.getByRole("radiogroup", { name, exact: true })).toHaveCount(0);
 });
 
 test("switching machines reloads defaults and asks before discarding edits", async ({ page, token }) => {

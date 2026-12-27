@@ -14,9 +14,10 @@ import type { AgentDriver, DriverContext, TurnInput, TurnResult, TurnSink } from
 import { alongsideNote } from "../src/agents/alongside";
 import { helperNote } from "../src/agents/model-lock";
 import { App } from "../src/app";
+import { hideMessage } from "../src/hide";
 import { handleInternal } from "../src/mcp/internal";
 import { describeToolCall } from "../src/mcp/describe";
-import { askable } from "../src/teamwork";
+import { askHelper, askable } from "../src/teamwork";
 
 setDefaultTimeout(30_000);
 const FIX = join(import.meta.dir, "fixtures");
@@ -299,6 +300,81 @@ describe("a helper on another account", () => {
     expect(h.app.engine.busyWork()).toEqual([]);
   });
 
+  test("one started for a message that's hidden from other models by then still reports to its agent, in a reply that's hidden too", async () => {
+    const h = hub();
+    const c = h.chat();
+    const work = gate();
+    let id = "";
+    chatAgent = async ({ ctx, input }) => {
+      if (input.prompt.includes("reported back")) return { ok: true, text: "PRIVATE total: 1.2 million" };
+      if (input.prompt.includes("How is it going")) return { ok: true, text: (await h.tool(ctx.member, "result", { id, wait_minutes: 0 })).text };
+      id = (await h.tool(ctx.member, "start", { task: "Add up the PRIVATE salaries.", name: "Add up PRIVATE", wait: false })).text.match(/hp_\w+/)![0];
+      return { ok: true, text: "A helper is on it." };
+    };
+    helper = () => work.done;
+    const q = h.send(c, "Add up the PRIVATE salaries");
+    await h.idle(c);
+    hideMessage(h.app, q.id, { hidden: true });
+    h.send(c, "How is it going?");
+    await h.idle(c);
+    expect(h.texts(c).at(-1)).toContain("is still working");
+
+    work.open({ ok: true, text: "PRIVATE sum: 1,200,000" });
+    await until(() => h.texts(c).some((t) => t.includes("1.2 million")), "the woken reply");
+    await h.idle(c);
+    expect(made.find((m) => !m.ctx.chat?.ephemeral)!.inputs.at(-1)!.prompt).toContain("PRIVATE sum: 1,200,000");
+    const hidden = () => h.app.store.hiddenMessages(c.room.id).map((m) => m.text);
+    expect(hidden()).toEqual(["Add up the PRIVATE salaries", "A helper is on it.", "A helper on Claude API key finished. Claude Code is reading its report.", "PRIVATE total: 1.2 million"]);
+    hideMessage(h.app, q.id, { hidden: false });
+    expect(hidden()).toEqual([]);
+    // There by the time the message is hidden, Crosstalk's line goes with it.
+    hideMessage(h.app, q.id, { hidden: true });
+    expect(hidden()).toHaveLength(4);
+  });
+
+  for (const known of [false, true])
+    test(`another agent that took over isn't given a report on something hidden from other models${known ? ", though it had read of that work before" : ""}, and the chat says so`, async () => {
+      const h = hub();
+      const c = h.chat();
+      const work = gate();
+      chatAgent = async ({ ctx, input }) => {
+        if (!input.prompt.includes("Add up")) return { ok: true, text: "Fixed." };
+        await h.tool(ctx.member, "start", { task: "Add up the PRIVATE salaries.", name: "Add up PRIVATE", wait: false });
+        return { ok: true, text: "A helper is on it." };
+      };
+      helper = () => work.done;
+      const q = h.send(c, "Add up the PRIVATE salaries");
+      await h.idle(c);
+      if (!known) hideMessage(h.app, q.id, { hidden: true });
+      chatAgent = () => ({ ok: true, text: "Fixed." });
+      await h.app.switches.switch(c.member.id, { provider: "codex" });
+      h.send(c, "Fix the footer");
+      await h.idle(c);
+      if (known) hideMessage(h.app, q.id, { hidden: true });
+      work.open({ ok: true, text: "PRIVATE sum: 1,200,000" });
+      const said = "system: A helper that worked on something you hid from other models ended. Codex wasn't given its report.";
+      await until(() => h.texts(c).includes(said), "the line in the chat");
+      await h.idle(c);
+      const asked = made.filter((m) => m.ctx.member.provider === "codex" && !m.ctx.chat?.ephemeral).flatMap((m) => m.inputs);
+      expect(asked).toHaveLength(1);
+      expect(JSON.stringify(asked).includes("PRIVATE")).toBe(known);
+    });
+
+  test("one started between replies reports back too, whatever is hidden in the chat", async () => {
+    const h = hub();
+    const c = h.chat();
+    const q = h.send(c, "What is my PRIVATE salary?");
+    await h.idle(c);
+    hideMessage(h.app, q.id, { hidden: true });
+    h.send(c, "Fix the footer");
+    await h.idle(c);
+    chatAgent = () => ({ ok: true, text: "The footer is right." });
+    await h.tool(c.member, "start", { task: "Check the footer.", wait: false });
+    await until(() => h.texts(c).some((t) => t.includes("The footer is right.")), "the woken reply");
+    await h.idle(c);
+    expect(h.app.store.hiddenMessages(c.room.id).map((m) => m.text)).toEqual(["What is my PRIVATE salary?", "Done."]);
+  });
+
   test("one that finishes while the reply still runs waits for helper_result, or for the reply's end", async () => {
     const h = hub();
     const c = h.chat();
@@ -486,6 +562,14 @@ describe("stopping", () => {
     expect(h.helpersMade()[0].disposed).toBe(true);
   });
 
+  test("its account can't be removed while it works", async () => {
+    const h = hub();
+    const c = h.chat();
+    helper = ({ sink }) => untilStopped(sink);
+    await h.tool(c.member, "start", { task: "Long work.", name: "Long", wait: false });
+    await expect(h.app.providers.removeAccount("claude", "key1")).rejects.toThrow("Helpers still work on this account: “Long”.");
+  });
+
   test("deleting the chat ends its helpers", async () => {
     const h = hub();
     const c = h.chat();
@@ -534,6 +618,38 @@ describe("a restart in the middle", () => {
     b.app.helpers.restore();
     await Bun.sleep(30);
     expect(b.texts(c).filter((t) => t.includes("Crosstalk restarted while"))).toHaveLength(1);
+  });
+
+  test("work for a hidden message is taken up again by its agent, and stays hidden through another restart", async () => {
+    const db = join(temp("ct-helpers-db-"), "hub.db");
+    const work = temp("ct-helpers-work-");
+    const a = hub(db, work);
+    const c = a.chat();
+    helper = ({ sink }) => untilStopped(sink);
+    chatAgent = async ({ ctx }) => {
+      await a.tool(ctx.member, "start", { task: "Add up the PRIVATE salaries.", name: "Add up PRIVATE", wait: false });
+      return { ok: true, text: "A helper is on it." };
+    };
+    const q = a.send(c, "Add up the PRIVATE salaries");
+    await a.idle(c);
+    hideMessage(a.app, q.id, { hidden: true });
+    await a.close();
+
+    made.length = 0;
+    const b = hub(db, work);
+    chatAgent = ({ sink }) => (sink.setText("PRIVATE so far"), untilStopped(sink));
+    b.app.helpers.restore();
+    await until(() => b.texts(c).some((t) => t.includes("PRIVATE so far")), "the woken reply");
+    expect(made[0].inputs[0].prompt).toContain("Helper “Add up PRIVATE” on Claude API key was stopped when Crosstalk restarted");
+    await b.close();
+
+    const d = hub(db, work);
+    chatAgent = () => ({ ok: true, text: "PRIVATE total: 1.2 million" });
+    d.app.engine.resumeAfterRestart();
+    await until(() => d.texts(c).some((t) => t.includes("1.2 million")), "the reply taken up again");
+    await d.idle(c);
+    expect(d.app.store.listMessages(c.room.id).filter((m) => !m.hiddenAt).map((m) => m.text).join("\n")).not.toContain("PRIVATE");
+    expect(d.texts(c)).toContain("system: Crosstalk restarted while a helper on Claude API key was working. It didn't finish; Claude Code has been told.");
   });
 });
 
@@ -652,9 +768,45 @@ describe("who helps, and what the agent is told", () => {
     expect(h.app.setHubSettings({ teamwork: { ...h.app.hubSettings().teamwork, who: null as never } }).teamwork.who).toBeUndefined();
   });
 
+  test("with nobody ticked, the other agent is asked on your default account for it, or on another plan that can answer", async () => {
+    const h = hub();
+    const accounts = h.app.providers.accounts();
+    const main = accounts[0];
+    const work: AgentAccount = { ...signin("claude"), id: "work", label: "Work", account: "work@example.com" };
+    accounts.push(work);
+    h.app.providers.get = ((p: ChatProvider) => ({ installed: true, signedIn: p === "claude" ? main.signedIn : true, provider: p })) as never;
+    const { teamwork } = h.app.hubSettings();
+    h.app.setHubSettings({ teamwork: { ...teamwork, enabled: true, perReply: 3, helper: { ...teamwork.helper, claude: { model: "sonnet", effort: null } } } });
+    const c = h.chat({ provider: "codex", helpers: null });
+    const who = () => (h.app.chats.context(c.room, c.member).helper ? askable(h.app, c.member).list.map((a) => a.name) : null);
+    const used = (accountId: string, usedPercent: number) => h.app.store.setUsage({ provider: "claude", accountId, account: null, plan: null, windows: [{ label: "Weekly", usedPercent, resetsAt: Date.now() + 86400_000 }], credits: null, note: null, updatedAt: Date.now() });
+    const byDefault = (account: string) => h.app.setDefaults({ agent: { claude: { permissionMode: "ask", model: null, effort: null, account } } });
+    expect(who()).toEqual(["Claude Code (Main)"]);
+    byDefault("work");
+    expect(who()).toEqual(["Claude Code (Work)"]);
+    byDefault(DEFAULT_ACCOUNT);
+    // Main is nearly used up, then signed out: Work is asked, on the light model a plan is asked with.
+    used(DEFAULT_ACCOUNT, 85);
+    expect(who()).toEqual(["Claude Code (Work)"]);
+    main.signedIn = false;
+    expect(who()).toEqual(["Claude Code (Work)"]);
+    helper = ({ ctx }) => ({ ok: true, text: `Answer from ${ctx.member.config.account} on ${ctx.member.model}` });
+    expect(await askHelper(h.app, c.member.id, "Is this safe?")).toBe("(Claude Code (Work) · sonnet)\n\nAnswer from work on sonnet");
+    // Nobody can answer: the one that was meant is what's said. The key isn't spent on by itself.
+    used("work", 90);
+    expect(await askHelper(h.app, c.member.id, "And this?")).toStartWith("Claude Code (Work)'s plan is at 90% of its Weekly limit");
+    main.signedIn = true;
+    expect(await askHelper(h.app, c.member.id, "And that?")).toStartWith("Claude Code (Main)'s plan is at 85% of its Weekly limit");
+    main.signedIn = work.signedIn = false;
+    expect(who()).toBeNull();
+    byDefault("key1");
+    expect(who()).toEqual(["Claude API key"]);
+  });
+
   test("the words: account labels and step titles", () => {
     const all = [signin("claude"), apiKey("claude", "k1", "Work"), apiKey("claude", "k2", "Home"), apiKey("codex", "k3", "Key")];
     expect(helperAccountLabel(all[0], all)).toBe("Claude Code");
+    expect(helperAccountLabel(all[0], [...all, { ...signin("claude"), id: "work", label: "Work" }])).toBe("Claude Code (Main)");
     expect(helperAccountLabel(all[1], all)).toBe("Claude API key (Work)");
     expect(helperAccountLabel(all[3], all)).toBe("OpenAI API key");
     expect(helperAccountLabel({ provider: "codex", id: "ep", label: "DeepSeek", kind: "endpoint" }, all)).toBe("DeepSeek");

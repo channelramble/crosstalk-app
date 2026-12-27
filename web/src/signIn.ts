@@ -168,9 +168,9 @@ const base = { busy: false, url: null, code: null, paste: null, waiting: null, n
 /**
  * What the sheet shows for a sign-in (`session`, as the hub last said), or for a sign-in that couldn't start (`problem`).
  * `stopped`: a chat's reply failed on it (the sheet was opened from that chat), so once it's signed in the next step is
- * that chat's Try again.
+ * that chat's Try again. `unused`: no chat is on it yet, so the next step is to put one on it.
  */
-export function sheetView(x: { session: SignInSession | null; problem: SheetProblem | null; agent: string; machine: string; stopped?: boolean }): SheetView {
+export function sheetView(x: { session: SignInSession | null; problem: SheetProblem | null; agent: string; machine: string; stopped?: boolean; unused?: boolean }): SheetView {
   const { session: s, problem, agent, machine } = x;
   if (problem && (!s || problem.code === "gone")) return problemView(problem, agent, machine);
   if (!s || s.state === "starting" || (s.state === "open" && !s.url)) {
@@ -197,7 +197,7 @@ export function sheetView(x: { session: SignInSession | null; problem: SheetProb
     case "checking":
       return { ...base, phase: "checking", step: "checking", words: s.words, tone: "status", busy: true, actions: ["cancel"] };
     case "done":
-      return { ...base, phase: "done", step: "done", words: s.words, tone: "status", next: x.stopped ? "Tap Try again in the chat to carry on." : `Chats on ${agent} can answer again.`, actions: ["done"] };
+      return { ...base, phase: "done", step: "done", words: s.words, tone: "status", next: x.stopped ? "Tap Try again in the chat to carry on." : x.unused ? "Pick it in New chat, or tap Switch agent in a chat to go on with it there." : `Chats on ${agent} can answer again.`, actions: ["done"] };
     case "cancelled":
       return { ...base, phase: "ended", step: "ended", words: s.words, tone: "status", actions: ["close", "again"] };
     default:

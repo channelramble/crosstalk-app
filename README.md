@@ -63,12 +63,15 @@ Stuck? **[The step-by-step guide](docs/GETTING-STARTED.md)** has pictures and a 
 - Rewind to any point, or edit or unsend a message: the agent forgets what came after.
 - Attach files, photos and whole folders; bookmark messages; search every chat; export or duplicate a chat.
 - Ask another agent or model for a second opinion on any message, side by side.
+- Out of messages in the middle of a job? **Switch agent** hands the same chat to another account or agent, with what
+  was said and done so far. A message you hide from other models stays out of it.
 - Group chats: several agents in one chat, say one that builds and one that reviews.
 - Helpers on another account: let an agent hand side jobs to an API key, another agent or one of your own models,
   so your plan's limits go on the main work.
 
 **Across chats**
 - The chat list shows what needs you first, then what's working, then the rest.
+- More than one Claude or ChatGPT plan side by side: see what each has left, and new chats start on one that can answer.
 - Usage for each plan's limits, costs per chat and per account, and spending limits. A reply stopped by a plan limit
   carries on when the limit resets.
 - Templates for prompts you use often.

@@ -132,7 +132,9 @@ describe("reading the agents' sign-in screens", () => {
     // Its refusal seen as it came, before what was pasted was taken out of it (which can garble the words).
     expect(readClaudeScreen(screen, "[code] make sure the full code was copied.\n", true)).toEqual({ url, wantsCode: true, refused: true });
     expect(readClaudeScreen(`${screen}[code]\r\nLogin successful.\n`, "[code]\r\nLogin successful.\n")).toEqual({ url, succeeded: true });
-    expect(readClaudeScreen(`${screen}Login failed: Request failed with status code 400\n`, "")).toEqual({ url, failed: "Request failed with status code 400" });
+    expect(readClaudeScreen(`${screen}Login failed: Request failed with status code 400\n`, "")).toEqual({ url, failed: "the code didn't work. It may be too old, or part of it is missing" });
+    // Anything else is said as it is.
+    expect(readClaudeScreen(`${screen}Login failed: getaddrinfo ENOTFOUND example.com\n`, "")).toEqual({ url, failed: "getaddrinfo ENOTFOUND example.com" });
     // Only https links are handed to a phone.
     expect(signInLink("visit: http://evil.example/x", /visit:/)).toBeNull();
   });
@@ -295,6 +297,48 @@ describe("signing Claude Code in from the phone", () => {
     h.app.signIns.cancel(main);
   });
 
+  test("a check that gets no answer once the code is in is made again until it does; an account removed before that is signed out all the same", async () => {
+    const h = hub();
+    h.app.providers.accountDir = (provider, account) => join(h.dir, provider, account);
+    h.app.signIns.checkAgainMs = 20;
+    // Claude Code, whose commands named in this file crash.
+    const crashes = join(h.dir, "crashes");
+    const claude = join(h.dir, "crashing-claude");
+    writeFileSync(crashes, "");
+    writeFileSync(claude, `#!/bin/sh\ngrep -qx "$2" "${crashes}" && exit 134\nexec "${join(FIX, "fake-claude")}" "$@"\n`, { mode: 0o755 });
+    h.app.providers.which = (p) => (p === "claude" ? claude : null);
+    const phone = await h.pair();
+    const signIn = async (label: string) => {
+      writeFileSync(crashes, "");
+      const { id: account } = h.app.providers.addAccount("claude", label);
+      const { id } = (await h.call(phone.token, "POST", "/api/signin", { provider: "claude", account })).body;
+      await until(() => !!h.session(id)?.wantsCode, "the paste box");
+      writeFileSync(crashes, "status\n");
+      await h.call(phone.token, "POST", `/api/signin/${id}/code`, { code: `${PAGE_CODE}#${readFileSync(process.env.FAKE_CLAUDE_LOGIN_STATE_OUT!, "utf8").trim()}` });
+      await until(() => !!h.session(id)?.words.includes("couldn't check it yet"), "a check without an answer");
+      expect(h.session(id)).toMatchObject({ state: "checking", endedAt: null });
+      return { account, id };
+    };
+    const work = await signIn("Work");
+    writeFileSync(crashes, "");
+    await until(() => h.session(work.id)?.state === "done", "the sign-in to finish");
+    expect(h.app.providers.account("claude", work.account).signedIn).toBe(true);
+
+    const remove = async (account: string) => (await h.call(phone.token, "DELETE", `/api/accounts/claude/${account}`)).body;
+    const personal = await signIn("Personal");
+    expect(await remove(personal.account)).toEqual({ ok: true, signedOut: true });
+    expect(h.session(personal.id)).toMatchObject({ state: "cancelled" });
+    expect(readFileSync(process.env.FAKE_CLAUDE_AUTH_FILE!, "utf8")).toBe("out");
+
+    // With no answer until its time is up, that's said. When it can't be signed out either, that is too.
+    h.app.signIns.ttlMs.claude = 4_000;
+    const family = await signIn("Family");
+    await until(() => h.session(family.id)?.state === "failed", "the sign-in's time to be up");
+    expect(h.session(family.id)!.words).toBe("Claude Code (Family)'s sign-in finished, but Crosstalk couldn't check that it worked. If Claude Code (Family) still isn't signed in after a few minutes, tap Start again.");
+    writeFileSync(crashes, "status\nlogout\n");
+    expect(await remove(family.account)).toEqual({ ok: true, signedOut: false });
+  });
+
   test("starting again replaces the open one; stopping one ends it", async () => {
     const h = hub();
     const phone = await h.pair();
@@ -398,6 +442,15 @@ describe("signing Codex in from the phone", () => {
     await until(() => h.session(body.id)?.state === "done", "Codex to finish");
     expect(h.session(body.id)!.words).toStartWith("Codex is signed in on Mac mini");
     expect(h.app.providers.accounts().find((a) => a.provider === "codex" && a.id === "default")!.signedIn).toBe(true);
+  });
+
+  test("another account beside the main one: the words say which ChatGPT account to use", async () => {
+    const h = hub();
+    const phone = await h.pair();
+    const { id } = h.app.providers.addAccount("codex", "Work");
+    const { body } = await h.call(phone.token, "POST", "/api/signin", { provider: "codex", account: id });
+    expect(body).toMatchObject({ account: id, accountLabel: "Work", state: "open" });
+    expect(body.words).toBe("Open the sign-in link on any device, sign in with the ChatGPT account you want to use for “Work”, and enter this code: ABCD-EFGH. If the page shows a different email, open the link in a private tab.");
   });
 
   test("a device code turned down ends as failed, in Codex's words", async () => {

@@ -343,8 +343,8 @@ test("a gated model asks for the Hugging Face token: saved on the hub, never sho
   await dialog.getByLabel("Search Hugging Face, or paste a link").fill("https://huggingface.co/orcarouter/Qwen3.8-27B-GGUF");
   await dialog.getByRole("button", { name: "Search", exact: true }).click();
   // A link opens the repo straight away.
-  expect(h.state.searches).toEqual([]);
   await expect(dialog.getByText("Gated", { exact: true }).first()).toBeVisible();
+  expect(h.state.searches).toEqual([]);
   await expect(dialog).toContainText("Its files didn't say how much memory a chat takes, so the fit is a guess.");
   const field = dialog.getByLabel("Hugging Face token", { exact: true });
   await expect(field).toHaveAttribute("type", "password");

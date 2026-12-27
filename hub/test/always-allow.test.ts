@@ -1,7 +1,7 @@
 // "Always allow" allows what its button says: that command's first word or two, that file, that site — never every use
 // of the tool — and the choice outlives the agent's process (it's restarted when idle).
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Approval, Member, Room } from "@crosstalk/shared";
@@ -303,6 +303,29 @@ describe("Codex's approvals", () => {
       t.session.allowCommands = [];
       await t.run(d, "ASK_RUN:make");
       expect(t.asked.length).toBe(6);
+    } finally {
+      await d.dispose();
+      t.close();
+    }
+  });
+
+  test("with Can edit, edits in the chat's folder aren't asked about; outside it, through a link out of it, in git's own folder, or a delete, they are", async () => {
+    const t = codex();
+    const d = t.driver();
+    try {
+      const at = (file: string) => join(t.dir, file);
+      symlinkSync(tmpdir(), at("elsewhere"));
+      expect(await t.run(d, `ASK_EDIT:add:${at("src/new.ts")}`)).toBe("Decision: accept");
+      expect(await t.run(d, `ASK_EDIT:update:${at("notes.md")}`)).toBe("Decision: accept");
+      expect(t.asked).toEqual([]);
+      const asks = ["/work/config.ts", at("elsewhere/notes.md"), at(".git/hooks/pre-commit")];
+      for (const file of asks) await t.run(d, `ASK_EDIT:update:${file}`);
+      await t.run(d, `ASK_EDIT:delete:${at("notes.md")}`);
+      expect(t.asked.map((a) => a.title)).toEqual([...asks, at("notes.md")].map((file) => `Edit ${file}`));
+      // On Read-only, every edit is.
+      d.setPermissions("ask");
+      await t.run(d, `ASK_EDIT:update:${at("notes.md")}`);
+      expect(t.asked).toHaveLength(5);
     } finally {
       await d.dispose();
       t.close();

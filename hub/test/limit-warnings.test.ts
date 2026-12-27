@@ -9,14 +9,14 @@ import { LimitWarnings } from "../src/limitWarnings";
 const NOW = Date.UTC(2026, 10, 29, 9, 0, 0);
 const HOUR = 3600_000;
 
-function watcher(kept: Record<string, string> = {}) {
+function watcher(kept: Record<string, string> = {}, names: Record<string, string> = {}) {
   const said: string[] = [];
   const pushed: { title: string; body: string; tag: string; url: string }[] = [];
   let now = NOW;
   const w = new LimitWarnings({
     kvGet: (k) => kept[k] ?? null,
     kvSet: (k, v) => void (kept[k] = v),
-    accountLabel: (_p, id) => (id === "work" ? "Work" : null),
+    accountLabel: (_p, id) => names[id] ?? null,
     notice: (t) => said.push(t),
     push: (n) => pushed.push(n),
     now: () => now,
@@ -58,7 +58,7 @@ test("a reading that jumps past both says the higher one only; the next period w
   const t = watcher();
   const week = { label: "Weekly", resetsAt: NOW + 30 * HOUR };
   t.w.seen(snap([{ ...week, usedPercent: 97 }]));
-  expect(t.said).toEqual([`Claude Code has used 97% of its weekly limit. It resets ${limitResetTime(week.resetsAt, NOW)}. When it runs out, its chats wait for it to reset.`]);
+  expect(t.said).toEqual([`Claude Code has used 97% of its weekly limit. It resets ${limitResetTime(week.resetsAt, NOW)}. When it runs out, its chats stop until then: switch them to another agent or account to keep going.`]);
   // A lower reading of the same period afterwards (another device's figures, rounding) doesn't say 80% now.
   t.w.seen(snap([{ ...week, usedPercent: 81 }]));
   expect(t.said.length).toBe(1);
@@ -73,15 +73,16 @@ test("a reading that jumps past both says the higher one only; the next period w
   expect(again.said[0]).toStartWith("Claude Code has used 84% of its weekly limit.");
 });
 
-test("each account is its own, a second one by its name; a 5-hour limit at 90%; nothing without a reset time", () => {
-  const t = watcher();
+test("each account is its own, by its name; a 5-hour limit at 90%, whose chats wait for it; nothing without a reset time", () => {
+  const t = watcher({}, { default: "Personal", work: "Work" });
   t.w.seen(snap([{ label: "5-hour", usedPercent: 91, resetsAt: NOW + 2 * HOUR }], "work"));
   expect(t.said).toEqual([`Claude Code (Work) has used 91% of its 5-hour limit. It resets ${limitResetTime(NOW + 2 * HOUR, NOW)}. When it runs out, its chats wait for it to reset.`]);
   t.w.seen(snap([{ label: "5-hour", usedPercent: 91, resetsAt: NOW + 2 * HOUR }]));
   expect(t.said.length).toBe(2);
+  expect(t.said[1]).toStartWith("Claude Code (Personal) has used 91%");
   t.w.seen(snap([{ label: "Weekly", usedPercent: 90, resetsAt: null }, { label: "Extra usage", usedPercent: 99, resetsAt: NOW + HOUR }]));
   expect(t.said.length).toBe(2);
-  expect(limitNearWords({ provider: "claude", account: "default", accountLabel: null, label: "Weekly (Opus)", resetsAt: null }, 99.6, NOW)).toBe("Claude Code's weekly Opus limit is at 99%. When it runs out, chats on Opus stop: switch them to another model to keep going.");
+  expect(limitNearWords({ provider: "claude", accountLabel: null, label: "Weekly (Opus)", resetsAt: null }, 99.6, NOW)).toBe("Claude Code's weekly Opus limit is at 99%. When it runs out, chats on Opus stop: switch them to another model to keep going.");
 });
 
 test("in the hub: a usage reading past 80% of a weekly limit is a notice on every device, once", async () => {
@@ -96,6 +97,11 @@ test("in the hub: a usage reading past 80% of a weekly limit is a notice on ever
     app.bus.emit({ t: "usage", usage: reading });
     expect(notices.length).toBe(1);
     expect(notices[0]).toStartWith("Claude Code's weekly Fable limit is at 83%.");
+    // Beside a second plan the first goes by its name too: a phone's notification shows nothing else to tell them apart.
+    const work = app.providers.addAccount("claude", "Work");
+    app.bus.emit({ t: "usage", usage: { ...reading, windows: [{ label: "Weekly", usedPercent: 83, resetsAt: Date.now() + 40 * HOUR }] } });
+    app.bus.emit({ t: "usage", usage: { ...reading, accountId: work.id, windows: [{ label: "5-hour", usedPercent: 93, resetsAt: Date.now() + HOUR }] } });
+    expect(notices.slice(1).map((n) => n.split(" has used")[0])).toEqual(["Claude Code (Main)", "Claude Code (Work)"]);
   } finally {
     await app.shutdown();
     rmSync(dir, { recursive: true, force: true });

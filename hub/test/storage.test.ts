@@ -3,8 +3,10 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Room, StorageSettings } from "@crosstalk/shared";
+import { App } from "../src/app";
 import { Storage, type StorageDeps } from "../src/storage";
 import { buildChatPrompt } from "../src/engine/prompt";
+import { testHome } from "./test-home";
 
 const DAY = 24 * 60 * 60_000;
 
@@ -234,5 +236,26 @@ test("low space: one notification per 12 hours, a status update, and a line in a
     expect(buildChatPrompt([{ authorKind: "human", text: "/compact" } as never], null, "Crosstalk: low")).toBe("/compact");
   } finally {
     t.done();
+  }
+});
+
+test("a hub made in a test clears only the tests' own folder, never this computer's caches", async () => {
+  const cached = join(testHome, ".bun/install/cache/left-pad@1.3.0/index.js");
+  file(cached, 8, 1);
+  age(dirname(cached), 1);
+  const free = process.env.CROSSTALK_DISK_FREE;
+  process.env.CROSSTALK_DISK_FREE = String(1024 ** 3);
+  const dir = mkdtempSync(join(tmpdir(), "ct-storage-hub-"));
+  const app = new App({ dbPath: ":memory:", config: { port: 0, host: "127.0.0.1", publicUrl: null, workspaceRoot: dir, maxHopsDefault: 6 } });
+  try {
+    // Saving any setting looks at the free space, and clears what can be downloaded again when it's low.
+    app.setHubSettings({ machineName: "Mac mini" });
+    await app.storage.whenIdle();
+    expect(existsSync(cached)).toBe(false);
+    expect(app.storage.cleared().map((c) => c.what)).toEqual(["Bun downloads"]);
+  } finally {
+    process.env.CROSSTALK_DISK_FREE = free;
+    await app.shutdown();
+    rmSync(dir, { recursive: true, force: true });
   }
 });

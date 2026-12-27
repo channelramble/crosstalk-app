@@ -1,16 +1,18 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 import { isCrosstalkMcpServer, leanCodexTools, parseCodexQuestionReply, PROVIDER_INFO, wantsLongContext, type AgentQuestion, type ApprovalDecision, type BackgroundTask, type CodexQuestionReply, type PermissionMode, type UsageSnapshot, type UsageWindow } from "@crosstalk/shared";
 import { chatToolTitle, helperToolTitle } from "../mcp/describe";
-import { autoCompactLimit, CHAT_TOOL_NAMES, COMPACT_COMMAND, HELPER_TOOL_NAMES, ROOM_TOOL_NAMES, type AgentDriver, type ApprovalRequest, type DriverContext, type TurnInput, type TurnResult, type TurnSink } from "./driver";
+import { autoCompactLimit, CHAT_TOOL_NAMES, COMPACT_COMMAND, ConversationGone, HELPER_TOOL_NAMES, ROOM_TOOL_NAMES, type AgentDriver, type ApprovalRequest, type DriverContext, type TurnInput, type TurnResult, type TurnSink } from "./driver";
 import { codexLimitHit, type LimitHit } from "./limits";
 import { codexAuthHit, type AuthHit } from "./stale-login";
 import { RpcError, SocketRpc, StdioRpc, type JsonRpc } from "./jsonrpc";
 import { logger } from "../util/log";
 import { codexRoleFiles, codexRoles, HELPER_TOOL, helperNote, sameModel } from "./model-lock";
 import { alongsideNote } from "./alongside";
+import { actualPath, commandFolder } from "./opencode";
 import { RUN_DIR } from "../config";
+import { codexHome } from "../local-sessions";
+import { isFreshCopy, refusesConversation } from "../codexConversation";
 
 const log = logger("codex");
 
@@ -48,32 +50,59 @@ const serverVersions = new WeakMap<JsonRpc, string>();
 
 /**
  * What the person's own Codex setup has, as that app-server resolves it (config/read): their MCP servers and installed
- * plugins by name, so a lean thread can switch each off without the hub keeping a list of them. One ask per app-server;
- * null when it couldn't say (the name-free keys still take the connectors and the helper tools out).
+ * plugins by name, so a lean thread can switch each off without the hub keeping a list of them, and what a turn has to
+ * say again when it changes what a thread runs with. One ask per app-server; null when it couldn't say (the name-free keys
+ * still take the connectors and the helper tools out).
  */
 const serverSetups = new WeakMap<JsonRpc, Promise<OwnSetup | null>>();
 
-interface OwnSetup {
+export interface OwnSetup {
   mcpServers: string[];
   plugins: string[];
+  /** The model and effort their chats start on; null: Codex's own. */
+  model: string | null;
+  effort: string | null;
+  /** Who answers what Codex asks: "user", unless they leave that to a reviewer of Codex's. */
+  reviewer: string;
+  /** What a thread that may write in its folder can do besides ([sandbox_workspace_write]; Codex adds their other folders itself). */
+  workspace: { networkAccess: boolean; excludeTmpdirEnvVar: boolean; excludeSlashTmp: boolean };
 }
 
 const tableKeys = (v: Json): string[] => (v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v).filter((k) => !!k) : []);
 
-function ownSetup(rpc: JsonRpc, cwd: string): Promise<OwnSetup | null> {
+export function ownSetup(rpc: JsonRpc, cwd?: string): Promise<OwnSetup | null> {
   let asked = serverSetups.get(rpc);
   if (!asked) {
+    const text = (v: unknown) => (typeof v === "string" && v ? v : null);
     // Short: a chat whose Codex can't answer this waits for its first reply, and the keys that need no names still apply.
-    asked = rpc.request<Json>("config/read", { cwd }, 10_000).then(
-      (r) => ({ mcpServers: tableKeys(r?.config?.mcp_servers), plugins: tableKeys(r?.config?.plugins) }),
+    asked = rpc.request<Json>("config/read", cwd ? { cwd } : {}, 10_000).then(
+      (r) => {
+        const c = r?.config;
+        const w = c?.sandbox_workspace_write;
+        return {
+          mcpServers: tableKeys(c?.mcp_servers),
+          plugins: tableKeys(c?.plugins),
+          model: text(c?.model),
+          effort: text(c?.model_reasoning_effort),
+          reviewer: text(c?.approvals_reviewer) ?? "user",
+          workspace: { networkAccess: w?.network_access === true, excludeTmpdirEnvVar: w?.exclude_tmpdir_env_var === true, excludeSlashTmp: w?.exclude_slash_tmp === true },
+        };
+      },
       (e) => {
-        log.info(`couldn't ask Codex which plugins and MCP servers it has (config/read): ${e instanceof Error ? e.message : e}. This chat still leaves out the app connectors and the helper tools.`);
+        log.info(`couldn't ask Codex for the person's own settings (config/read): ${e instanceof Error ? e.message : e}. Their plugins, model, effort and network access aren't known here.`);
         return null;
       },
     );
     serverSetups.set(rpc, asked);
   }
   return asked;
+}
+
+/** The effort a model of Codex's list runs at when none is picked: the person's own if the model has it, else the model's. */
+export function effortOnDefault(entry: Json, own: Pick<OwnSetup, "effort"> | null): string | null {
+  const levels = entry?.supportedReasoningEfforts;
+  if (own?.effort && (!Array.isArray(levels) || levels.some((l: Json) => l?.reasoningEffort === own.effort))) return own.effort;
+  return typeof entry?.defaultReasoningEffort === "string" && entry.defaultReasoningEffort ? entry.defaultReasoningEffort : null;
 }
 
 /** Notes the version an app-server's user agent names: "crosstalk/0.160.0 (Mac OS 27.0.1; arm64) …". */
@@ -279,8 +308,7 @@ export async function startCodexServer(bin: string, opts: { cwd?: string; env: R
 
 /** The socket of the Codex app's shared app-server (a daemon the Codex app, CLI and IDE all use), if it's running. */
 export function codexDaemonSocket(env: Record<string, string | undefined>): string | null {
-  const home = env.CODEX_HOME || join(homedir(), ".codex");
-  const p = join(home, "app-server-control", "app-server-control.sock");
+  const p = join(env.CODEX_HOME || codexHome(), "app-server-control", "app-server-control.sock");
   return existsSync(p) ? p : null; // a link to a socket that's gone counts as not running
 }
 
@@ -380,6 +408,9 @@ function policy(p: PermissionMode): { approvalPolicy: string; sandbox: string } 
   }
 }
 
+/** A sandbox as a turn and Codex's answers name its kind ("workspaceWrite"); a thread is started on "workspace-write". */
+const sandboxType = (sandbox: string) => sandbox.replace(/-(\w)/g, (_, c: string) => c.toUpperCase());
+
 /**
  * Codex's answer to an approval. "Always allow" is answered as a plain accept too: Crosstalk keeps what's always
  * allowed and answers each such request itself (CodexDriver.allowed), because Codex's own approve-for-the-session would
@@ -392,6 +423,32 @@ function decision(d: ApprovalDecision): string {
 /** How an always-allowed command is kept: that exact command, in that folder and environment. */
 export function codexCommandKey(command: string, cwd: unknown, environment: unknown): string {
   return JSON.stringify([command, typeof cwd === "string" ? cwd : "", typeof environment === "string" ? environment : ""]);
+}
+
+/**
+ * The command a request asks to run, as it's kept when it's always allowed. Null when it asks for more than a plain
+ * command: input typed into a terminal that's running, network access, or more permissions.
+ */
+function plainCommand(p: Json): string | null {
+  if (typeof p.command !== "string" || !p.command || (p.kind ?? "command") !== "command" || p.networkApprovalContext || p.additionalPermissions) return null;
+  return Array.isArray(p.proposedNetworkPolicyAmendments) && p.proposedNetworkPolicyAmendments.length ? null : codexCommandKey(p.command, p.cwd, p.environmentId);
+}
+
+/** The files a request asks to edit or add. None when it asks for more: a delete, a move, or write access under a whole folder. */
+function plainEdits(p: Json, changes: Json[] | undefined): string[] {
+  const plain = !!changes?.length && !p.grantRoot && changes.every((c) => typeof c?.path === "string" && (c.kind?.type === "add" || (c.kind?.type === "update" && !c.kind.move_path)));
+  return plain ? changes.map((c) => c.path as string) : [];
+}
+
+/**
+ * Whether a file is in the chat's folder, by where it really goes (a link can lead out of it), and not in one of the three
+ * Codex never edits there without asking either: what's in those can run programs, or change what Codex may do.
+ */
+function inFolder(path: string, cwd: string): boolean {
+  const asked = resolve(cwd, path);
+  const [root, real] = [actualPath(cwd), actualPath(asked)];
+  const kept = /(^|\/)\.(git|codex|agents)(\/|$)/i;
+  return commandFolder(real, root).inChat && !kept.test(relative(root, real)) && !kept.test(relative(cwd, asked));
 }
 
 /** An always-allowed command or file as the chat's settings list it. */
@@ -438,7 +495,7 @@ interface ActiveTurn {
   stopping?: boolean;
   interruptSent?: boolean;
   checks?: Promise<void>[];
-  verifiedActivities?: Set<string>;
+  /** The helpers it started or gave more work. */
   helpers?: Set<string>;
   /** Messages steer handed to the turn that Codex hasn't taken in yet, by the id they went with. */
   steered?: Map<string, { text: string; messageIds?: string[] }>;
@@ -471,9 +528,11 @@ export class CodexDriver implements AgentDriver {
   static optionalQuestionMs = 120_000;
   private rpc: JsonRpc | null = null;
   private threadId: string | null;
-  /** The model the thread answers with, as Codex said when it started or resumed it. */
+  /** The model and effort Default means for this chat (rememberSettings): every turn names them, or what was picked instead. */
   private threadModel: string | null = null;
   private threadEffort: string | null = null;
+  /** The thread's real sandbox, and who answers its approvals, as Codex last said: a turn of the Codex app's changes both. */
+  private threadRuns: { sandbox: Json; reviewer: string | null } = { sandbox: null, reviewer: null };
   /** The role files that hold this chat's helpers to their model and effort (model-lock.ts), once written. */
   private roleFiles: { general: string; awaiter: string } | null = null;
   private helperOwners = new Map<string, ActiveTurn>();
@@ -494,8 +553,6 @@ export class CodexDriver implements AgentDriver {
   private retired = new Set<string>();
   /** The chat's standing notes went with a message already (see runTurn). */
   private notesSent = false;
-  /** A duplicated chat on "Default" effort: its first turn sets the model's default, not the original's leftover one. */
-  private forkEffort: string | null = null;
   /**
    * The thread may run with helper tools that leave model and effort out: it was set up so, or resumed on the Codex
    * app's server, which keeps a thread it already has loaded as it was set up (turnError).
@@ -548,13 +605,21 @@ export class CodexDriver implements AgentDriver {
    */
   private terminals = new Map<string, string>();
 
+  /** File changes under way, in any turn and any of its threads, by item id: a request to make one names only that. */
+  private edits = new Map<string, Json[]>();
+
   /**
    * Helper agents of this chat's thread (threads whose parent is the chat's: Codex's multi-agent helpers), by thread id,
    * as the background tasks the hub shows and waits for (onTasks): one can outlive the reply that started it. While one
    * works, the app-server isn't ended for idling (canEndWhenIdle) and new settings wait for it (Engine.memberChanged):
    * ending a private app-server ends the helper. `answer`: its last words.
    */
-  private helperTasks = new Map<string, BackgroundTask & { answer: string | null }>();
+  private helperTasks = new Map<string, BackgroundTask & { answer: string | null; asked: number[] }>();
+  /**
+   * Helpers this chat's thread gave a message or more work that aren't listed (they're from before Codex was started
+   * again), with Codex's name for each. A message alone starts none of them, so they're listed as they start (earlierStarted).
+   */
+  private earlierHelpers = new Map<string, string | null>();
   /**
    * Helpers' final answers that came while no reply of this chat's ran. Codex 0.160 queues each for the chat's next
    * turn and starts none (notify_parent_of_terminal_turn, trigger_turn false), in its app-server's memory only: its
@@ -562,13 +627,15 @@ export class CodexDriver implements AgentDriver {
    * app-server takes them in; one on any other (restarted, or a new driver's) never would, so it's told them in words
    * (runTurn, carryNote). `on`: the app-server that holds them.
    */
-  private leftAnswers: { on: JsonRpc | null; list: { thread: string; name: string; text: string }[] } = { on: null, list: [] };
+  private leftAnswers: { on: JsonRpc | null; list: { thread: string; name: string; text: string; asked: number[] }[] } = { on: null, list: [] };
   /** This chat is on the Codex app's server, which keeps a thread's helpers and their answers whoever connects. */
   private onShared = false;
   /** While a helper works with no reply running, its thread is read now and then, in case its end went unheard. */
   private helperPoll: ReturnType<typeof setInterval> | null = null;
   /** How often that is. */
   static helperPollMs = 20_000;
+  /** How long until a helper whose thread couldn't be read is asked again what it runs on. */
+  static helperAgainMs = 5000;
 
   /** The Codex turns this chat started (kept in its session): a sync from the Codex app never brings them in again. */
   private noteOwnTurn(turnId: string, sink: TurnSink) {
@@ -594,7 +661,11 @@ export class CodexDriver implements AgentDriver {
     // Outside a turn nothing listens for progress, so start the app-server with a sink that ignores it.
     const quiet = { status() {}, saveSession() {} } as unknown as TurnSink;
     await this.ensure(quiet);
-    await this.rpc!.request("thread/revert", { threadId: this.threadId, beforeTurnId: turnId }, 30_000);
+    await this.rpc!.request("thread/revert", { threadId: this.threadId, beforeTurnId: turnId }, 30_000).catch((e) => {
+      // A copy has nothing from before the last time the conversation was summed up (codexConversation.ts).
+      const copy = (this.ctx.latestSession?.() ?? this.ctx.session).copyOf;
+      throw copy && e instanceof RpcError ? new ConversationGone(e.message) : e;
+    });
     return [...this.refs].filter(([, t]) => t === turnId).map(([id]) => id);
   }
 
@@ -620,6 +691,7 @@ export class CodexDriver implements AgentDriver {
     this.onShared = rpc instanceof SocketRpc;
     // A replaced app-server's commands ended with it, and its requests (whose ids the new one reuses) with them.
     this.terminals.clear();
+    this.edits.clear();
     this.settleOpenRequests();
     // A replaced app-server's late events and requests belong to no current turn.
     rpc.onNotification((m, p) => {
@@ -636,6 +708,7 @@ export class CodexDriver implements AgentDriver {
       if (this.rpc === rpc) {
         this.rpc = null;
         this.terminals.clear();
+        this.settleOpenRequests();
         // Helpers on a private app-server ended with it (their answers already given are kept: leftAnswers).
         if (!(rpc instanceof SocketRpc)) this.helpersGone();
       }
@@ -656,7 +729,11 @@ export class CodexDriver implements AgentDriver {
     // Asking the other agent can take minutes; Codex's default tool time limit is much shorter.
     const compactAt = autoCompactLimit(member.config, endpoint);
     const providerId = endpoint ? `crosstalk_${endpoint.id}` : null;
-    const model = member.model || endpoint?.models[0] || (typeof this.ctx.session.model === "string" ? this.ctx.session.model : null);
+    let model = member.model || endpoint?.models[0] || this.threadModel || (typeof this.ctx.session.model === "string" ? this.ctx.session.model : null);
+    // Unless it's named, a thread that goes on (or a copy of one) stays on the model its last turn ran on. On Default it's the
+    // one Default means now. A conversation opened from the Codex app (no reply of this chat's in it yet) keeps its own.
+    const { ownTurns, forkFrom } = this.ctx.session;
+    if (!model && (this.threadId ? Array.isArray(ownTurns) && ownTurns.length : forkFrom)) model = (await this.onDefault(rpc, null)).model;
     // Long context (the chat's context menu): the most Codex lets this model have (it cuts a larger window to that).
     const longWindow = !endpoint && wantsLongContext(member.config) ? await this.longWindow(model) : null;
     // Only a Codex that takes them gets the helper settings (an older one refuses the whole config). One that didn't say
@@ -690,7 +767,7 @@ export class CodexDriver implements AgentDriver {
         : { ...mcp.env, ...(crossChat ? { CROSSTALK_CHATS: "1" } : {}), ...helperTool };
       // Helpers on a model of their own start at the chat's effort; on Default that's the chat model's default, which the
       // config has to say before the thread opens (Codex would start them at the helper model's default).
-      const helperEffort = this.helperModel() && !chat?.ephemeral && !lean && !this.memberEffort() ? await this.defaultEffort(rpc, model) : null;
+      const helperEffort = this.helperModel() && !chat?.ephemeral && !lean && !this.memberEffort() ? (await this.onDefault(rpc, model)).effort : null;
       // What a lean thread switches off by name: read from Codex's own resolved config, so the hub never holds a list of the
       // person's plugins and servers. Null when it couldn't be read: the keys below that need no names still apply.
       const own = lean ? await ownSetup(rpc, room.cwd) : null;
@@ -772,7 +849,7 @@ export class CodexDriver implements AgentDriver {
     if (this.threadId) {
       try {
         const resumed = await this.openThread(rpc, "thread/resume", { threadId: this.threadId, ...common }, plainThread);
-        await this.rememberSettings(resumed, sink);
+        await this.rememberSettings(resumed, model, sink);
         return;
       } catch (e) {
         const why = e instanceof Error ? e.message : String(e);
@@ -793,7 +870,7 @@ export class CodexDriver implements AgentDriver {
     }
     const res = await this.openThread(rpc, "thread/start", { ...common, serviceName: "crosstalk", ...(chat?.ephemeral ? { ephemeral: true } : {}) }, plainThread);
     this.threadId = res.thread.id;
-    await this.rememberSettings(res, sink);
+    await this.rememberSettings(res, null, sink);
     sink.saveSession({ threadId: this.threadId });
     // (A rewind's sink shows nothing.)
     if (lost) {
@@ -893,56 +970,38 @@ export class CodexDriver implements AgentDriver {
   }
 
   /**
-   * A duplicated chat (duplicate.ts): its thread starts as a copy of the original's, up to the turn it was duplicated
-   * after (the whole thread if that turn is gone), on the model the chat shows: "Default" is Codex's default now, not
-   * the model the original happened to use.
+   * A duplicated chat (duplicate.ts): its thread starts as a copy of the original's, up to the turn it was duplicated after,
+   * on the model the chat shows: "Default" is Codex's default now, not the model the original happened to use. When that
+   * turn is gone (the original went back since), never all of the thread: what was said there since is no part of the copy.
    */
   private async fork(rpc: JsonRpc, from: string, common: Json, sink: TurnSink, plain?: (params: Json) => Promise<Json>) {
     sink.status("Copying the conversation", "thinking");
-    const list = this.ctx.endpoint ? null : await modelList(rpc, 10_000).catch(() => null);
-    const entry = (id: string | null) => list?.data?.find((m: Json) => (id ? m?.model === id || m?.id === id : m?.isDefault));
-    let model = common.model;
-    if (!model) {
-      const def = entry(null);
-      model = def ? String(def.model ?? def.id) : null;
-    }
     const at = typeof this.ctx.session.forkAt === "string" && this.ctx.session.forkAt ? this.ctx.session.forkAt : null;
-    const params = { threadId: from, ...common, model };
+    const params = { threadId: from, ...common };
     let res: Json;
     try {
       res = await this.openThread(rpc, "thread/fork", at ? { ...params, lastTurnId: at } : params, plain);
     } catch (e) {
-      if (!at) throw new Error(`couldn't copy what the agent remembers of the original chat (${e instanceof Error ? e.message : e}). Start fresh from the chat's settings to go on without it.`);
-      log.info(`couldn't fork thread ${from} at turn ${at}, forking all of it: ${e instanceof Error ? e.message : e}`);
-      res = await this.openThread(rpc, "thread/fork", params, plain).catch((e2) => {
-        throw new Error(`couldn't copy what the agent remembers of the original chat (${e2 instanceof Error ? e2.message : e2}). Start fresh from the chat's settings to go on without it.`);
-      });
+      const why = `couldn't copy what the agent remembers of the original chat (${e instanceof Error ? e.message : e}). Start fresh from the chat's settings to go on without it.`;
+      log.info(`couldn't fork thread ${from}${at ? ` at turn ${at}` : ""}: ${e instanceof Error ? e.message : e}`);
+      throw codexRefused(e) ? new OriginalChanged(why) : new Error(why);
     }
     this.threadId = res.thread.id;
-    sink.saveSession({ threadId: this.threadId, forkFrom: null, forkAt: null });
-    await this.rememberSettings(res, sink);
-    // The copy keeps the original's per-turn settings; on "Default" effort it runs at the model's default, as shown.
-    const own = this.ctx.member.config?.effort;
-    const def = entry(this.threadModel)?.defaultReasoningEffort;
-    if (!(typeof own === "string" && own) && typeof def === "string" && def && def !== this.threadEffort) {
-      this.forkEffort = def;
-      this.threadEffort = def;
-      sink.saveSession({ effort: def });
-      if (this.roleFiles && !this.ctx.chat?.ephemeral) this.writeRoles(this.helperModel() ?? this.threadModel, def);
-    }
+    // The turns it came with are in the chat already, like its own.
+    sink.saveSession({ threadId: this.threadId, forkFrom: null, forkAt: null, ownTurns: turnIds(res.thread).slice(-300) });
+    await this.rememberSettings(res, common.model, sink);
   }
 
-  private async rememberSettings(response: Json, sink: TurnSink) {
-    this.threadModel = response?.model ?? response?.thread?.model ?? null;
-    this.threadEffort = response?.reasoningEffort ?? response?.thread?.reasoningEffort ?? null;
-    if (!this.threadEffort && this.threadModel && !this.ctx.endpoint) {
-      // An unset setting means the model's default, not permission for helpers to choose any effort.
-      try {
-        const list = await modelList(this.rpc!, 5000);
-        const model = list?.data?.find((m: Json) => m.model === this.threadModel || m.id === this.threadModel);
-        this.threadEffort = typeof model?.defaultReasoningEffort === "string" ? model.defaultReasoningEffort : null;
-      } catch { /* Older app servers may not report the effective default. Explicit helper overrides are refused below. */ }
-    }
+  /**
+   * What the thread runs with, and what Default means for this chat from here on. `model`: the one asked for, when the
+   * thread goes on: Codex then answers with what its last turn ran on (in the Codex app, say). The effort it answers with is
+   * that turn's too, so what Default means is looked up.
+   */
+  private async rememberSettings(response: Json, model: string | null, sink: TurnSink) {
+    this.threadRuns = { sandbox: response?.sandbox ?? null, reviewer: response?.approvalsReviewer ?? null };
+    this.threadModel = model ?? response?.model ?? response?.thread?.model ?? null;
+    const onDefault = this.threadModel && !this.memberEffort() ? (await this.onDefault(this.rpc!, this.threadModel)).effort : null;
+    this.threadEffort = onDefault ?? response?.reasoningEffort ?? response?.thread?.reasoningEffort ?? null;
     if (this.threadModel) sink.saveSession({ model: this.threadModel, modelRequested: this.ctx.member.model ?? null, effort: this.threadEffort });
     // Now that the thread says which model and effort "Default" means, the helper roles name them too.
     if (this.roleFiles && !this.ctx.chat?.ephemeral) this.writeRoles(this.helperModel() ?? this.threadModel, this.chatEffort());
@@ -982,23 +1041,21 @@ export class CodexDriver implements AgentDriver {
   }
 
   /**
-   * The effort a thread on `model` (null: Codex's default model) runs at on Default, before it opens: what Codex said
-   * last time while the chat is still on that model (a model change clears the session's model, not its effort), else
-   * the model's own default.
+   * What Default means: the model in the person's own Codex settings, else Codex's default, and the effort for it (or for
+   * `model`, the one this chat is on). Null for what Codex can't say, and for a model server of your own, which has no
+   * default effort Codex knows of.
    */
-  private async defaultEffort(rpc: JsonRpc, model: string | null): Promise<string | null> {
-    const s = this.ctx.session;
-    if (typeof s.effort === "string" && s.effort && typeof s.model === "string" && (!model || s.model === model)) return s.effort;
-    if (this.ctx.endpoint) return null;
-    const list = await modelList(rpc, 10_000).catch(() => null);
-    const entry = list?.data?.find((m: Json) => (model ? m?.model === model || m?.id === model : m?.isDefault));
-    return typeof entry?.defaultReasoningEffort === "string" ? entry.defaultReasoningEffort : null;
+  private async onDefault(rpc: JsonRpc, model: string | null): Promise<{ model: string | null; effort: string | null }> {
+    if (this.ctx.endpoint) return { model, effort: null };
+    const [own, list] = await Promise.all([ownSetup(rpc, this.ctx.room.cwd), modelList(rpc, 10_000).catch(() => null)]);
+    const named = model ?? own?.model ?? null;
+    const entry = list?.data?.find((m: Json) => (named ? m?.model === named || m?.id === named : m?.isDefault));
+    return { model: named ?? (entry ? String(entry.model ?? entry.id) : null), effort: effortOnDefault(entry, own) };
   }
 
-  /** The effort this chat runs at: the one picked, else the one Codex said the thread uses. */
+  /** The effort this chat runs at: the one picked, else what Default means for it. */
   private chatEffort(): string | null {
-    const e = this.ctx.member.config?.effort;
-    return typeof e === "string" && e ? e : this.threadEffort ?? (typeof this.ctx.session.effort === "string" ? this.ctx.session.effort : null);
+    return this.memberEffort() ?? this.threadEffort;
   }
 
   /** Writes the helper role files (readable only by this user) and returns the Codex config that uses them. */
@@ -1012,6 +1069,11 @@ export class CodexDriver implements AgentDriver {
     writeFileSync(files.awaiter, text.awaiter, { mode: 0o600 });
     this.roleFiles = files;
     return codexRoles(files.general, files.awaiter);
+  }
+
+  /** See AgentDriver.setPermissions: every turn names them (turnPermissions). */
+  setPermissions(mode: PermissionMode) {
+    this.ctx.member = { ...this.ctx.member, permissionMode: mode };
   }
 
   async runTurn(input: TurnInput, sink: TurnSink): Promise<TurnResult> {
@@ -1033,7 +1095,7 @@ export class CodexDriver implements AgentDriver {
     try {
       await this.ensure(sink);
     } catch (e) {
-      return { ok: false, error: startFailed(e, "Codex didn't start") };
+      return { ok: false, error: startFailed(e, "Codex didn't start"), ...(e instanceof OriginalChanged ? { gone: "original" as const } : {}) };
     }
     if (sink.signal.aborted) return { ok: false, error: "stopped" };
     const rpc = this.rpc!;
@@ -1043,7 +1105,7 @@ export class CodexDriver implements AgentDriver {
       this.ownServerThread = null;
       sink.saveSession({ ownServerThread: null });
     }
-    const told = this.startedOver && input.forNew ? input.forNew() : input.systemNote;
+    const told = this.startedOver && input.forNew ? await input.forNew() : input.systemNote;
     this.startedOver = false;
     let text = told ? `${told}\n\n---\n\n${input.prompt}` : input.prompt;
     // A thread the Codex app already has loaded keeps its old instructions when resumed, so a chat's standing notes
@@ -1061,10 +1123,8 @@ export class CodexDriver implements AgentDriver {
       text = `${leftAnswersWords(this.leftAnswers.list)}\n\n${text}`;
       this.leftAnswers = { on: null, list: [] };
     }
-    const effort = this.memberEffort() ?? this.forkEffort;
-    if (input.prompt.trim() !== COMPACT_COMMAND) this.forkEffort = null;
     // The effort (or model) may have changed since the thread started: helpers started by role get this turn's.
-    if (this.roleFiles && !this.ctx.chat?.ephemeral) this.writeRoles(this.helperModel() ?? (this.ctx.member.model || this.threadModel), effort ?? this.chatEffort());
+    if (this.roleFiles && !this.ctx.chat?.ephemeral) this.writeRoles(this.helperModel() ?? (this.ctx.member.model || this.threadModel), this.chatEffort());
     // What its helpers had left on this app-server as the turn is asked for: that is what this turn takes in.
     const leftBefore = this.leftAnswers;
     return new Promise<TurnResult>((resolve) => {
@@ -1086,14 +1146,7 @@ export class CodexDriver implements AgentDriver {
         rpc.request<Json>("thread/compact/start", { threadId: this.threadId }).catch((e) => finish({ ok: false, error: e instanceof Error ? e.message : String(e) }));
         return;
       }
-      rpc
-        .request<Json>("turn/start", {
-          threadId: this.threadId,
-          input: [{ type: "text", text, text_elements: [] }],
-          clientUserMessageId: input.turnId,
-          turnTrigger: "crosstalk",
-          ...this.turnOptions(effort),
-        })
+      this.startTurn(rpc, text, input.turnId)
         .then((r) => {
           if (r?.turn?.id) {
             active.turnId = r.turn.id;
@@ -1157,17 +1210,58 @@ export class CodexDriver implements AgentDriver {
     return typeof e === "string" && e ? e : null;
   }
 
-  /** What every turn/start carries. */
-  private turnOptions(effort: string | null): Json {
-    const { model, config } = this.ctx.member;
-    return {
-      // Per-turn overrides, so a resumed thread follows the member's current settings.
+  /**
+   * Starts a turn on this chat's thread, naming all the chat is set to. A thread goes on as its last turn ran, whoever
+   * asked for that one (the Codex app, this chat before a change), and the Codex app's server keeps a thread it has loaded
+   * that way whatever a resume says.
+   */
+  private async startTurn(rpc: JsonRpc, text: string, clientUserMessageId: string): Promise<Json> {
+    const { member } = this.ctx;
+    const model = member.model || this.threadModel;
+    const effort = this.chatEffort();
+    const turn = {
+      threadId: this.threadId,
+      input: [{ type: "text", text, text_elements: [] }],
+      clientUserMessageId,
+      turnTrigger: "crosstalk",
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
       // Fast for this turn only, so the thread's own setting (seen in the Codex app) stays as it is.
-      serviceTierForTurn: config?.fast === true ? CODEX_FAST_TIER : "default",
+      serviceTierForTurn: member.config?.fast === true ? CODEX_FAST_TIER : "default",
       // Ask for readable reasoning summaries; Codex doesn't always send them by default.
       summary: "concise",
+    };
+    const { approvalPolicy, ...permissions } = await this.turnPermissions(rpc);
+    return rpc.request<Json>("turn/start", { ...turn, approvalPolicy, ...permissions }).catch((e) => {
+      // A company can rule some of it out on its computers: Codex starts a thread on what's allowed there instead, but
+      // refuses a turn that names what isn't. Asked again, the turn goes by what the thread has. Below Full access the
+      // sandbox is still named: the thread may have a wider one.
+      if (!codexRefused(e)) throw e;
+      log.info(`Codex refused a turn on what this chat may do, so it's asked again on what the thread has: ${e instanceof Error ? e.message : e}`);
+      return rpc.request<Json>("turn/start", member.permissionMode === "full" ? turn : { ...turn, ...permissions });
+    });
+  }
+
+  /**
+   * The chat's permission setting as a turn names it. Naming a sandbox replaces what the person's own Codex settings allow
+   * in it (network access, folders left out), so those go along, and it's named only when the thread has another: another
+   * kind, or, on the Codex app's server, one without them (in its ordinary mode that app names such a one with every message).
+   */
+  private async turnPermissions(rpc: JsonRpc): Promise<Json> {
+    const { approvalPolicy, sandbox } = policy(this.ctx.member.permissionMode);
+    const type = sandboxType(sandbox);
+    const workspace = type === "workspaceWrite";
+    const { sandbox: has, reviewer } = this.threadRuns;
+    const otherKind = has?.type !== type || (!workspace && has.networkAccess);
+    // What Codex asks is the person's to answer, unless their own settings leave it to a reviewer of Codex's.
+    const reviewed = !!reviewer && reviewer !== "user";
+    const own = (workspace && (otherKind || rpc instanceof SocketRpc)) || reviewed ? await ownSetup(rpc, this.ctx.room.cwd) : null;
+    const theirs = workspace ? own?.workspace ?? {} : {};
+    const other = otherKind || Object.entries(theirs).some(([what, on]) => on && !has[what]);
+    return {
+      approvalPolicy,
+      ...(other ? { sandboxPolicy: { type, ...theirs } } : {}),
+      ...(reviewed && reviewer !== own?.reviewer ? { approvalsReviewer: own?.reviewer ?? "user" } : {}),
     };
   }
 
@@ -1190,9 +1284,17 @@ export class CodexDriver implements AgentDriver {
     } else if (method === "turn/completed" && Array.isArray(p?.turn?.items)) {
       for (const it of p.turn.items) if (it?.type === "commandExecution" && typeof it.id === "string" && it.status && it.status !== "inProgress") this.terminals.delete(it.id);
     }
+    if (p?.item?.type === "fileChange" && typeof p.item.id === "string") {
+      if (method === "item/completed") this.edits.delete(p.item.id);
+      else if (method === "item/started" && Array.isArray(p.item.changes)) this.edits.set(p.item.id, p.item.changes);
+    }
     if (method === "serverRequest/resolved") {
       // Codex settled one of its requests some other way (answered in the Codex app, or its turn moved on): its card goes.
       this.openRequests.get(String(p?.requestId))?.abort();
+      return;
+    }
+    if (method === "thread/settings/updated" && this.threadId && p?.threadId === this.threadId) {
+      this.threadRuns = { sandbox: p.threadSettings?.sandboxPolicy ?? null, reviewer: p.threadSettings?.approvalsReviewer ?? null };
       return;
     }
     // An answer to questions Codex asked without waiting, said in this chat's thread in another app (the Codex app),
@@ -1213,6 +1315,7 @@ export class CodexDriver implements AgentDriver {
     // Events go by the thread they came from. This chat's own thread is never a helper's: what it sends is the reply's.
     const owner = p?.threadId && p.threadId !== this.threadId ? this.helperOwners.get(p.threadId) : undefined;
     if (owner) {
+      a?.sink.heartbeat?.(); // a reply that waits for a helper, in one go, isn't frozen while that works
       if (method === "thread/settings/updated") this.inspectHelper(owner, p.threadId, p.threadSettings);
       if (method === "item/started" || method === "item/completed") this.checkHelperItem(owner, p.item, method === "item/started");
       if (method === "model/rerouted") {
@@ -1346,7 +1449,11 @@ export class CodexDriver implements AgentDriver {
           // Its sign-in stopped working: the engine starts Codex again once (it reads auth.json afresh) and carries on. A
           // model server of your own has no ChatGPT sign-in to renew.
           const auth = limit || this.ctx.endpoint ? null : codexAuthHit(t?.error) ?? a.auth ?? null;
-          a.done({ ok: false, error: this.turnError(t?.error?.message ?? a.error ?? `Turn ${status ?? "failed"}`, sink), ...(limit ? { limit } : {}), ...(auth ? { auth } : {}) });
+          const why = String(t?.error?.message ?? a.error ?? `Turn ${status ?? "failed"}`);
+          const refused = !limit && !auth && !this.ctx.endpoint && !!t?.id && refusesConversation(why, isFreshCopy(this.ctx.latestSession?.() ?? this.ctx.session));
+          // (Shown only when it had begun already, as somebody signed in with another ChatGPT account: else the engine makes that copy at once.)
+          const error = refused ? "Part of this conversation can only be read by the ChatGPT account it was written on. Tap Try again to go on in a copy without that part." : this.turnError(why, sink);
+          a.done({ ok: false, error, ...(limit ? { limit } : {}), ...(auth ? { auth } : {}), ...(refused ? { refused: String(t.id) } : {}) });
         }
         break;
       }
@@ -1410,7 +1517,7 @@ export class CodexDriver implements AgentDriver {
         sink.status("Thinking", "thinking");
         break;
       case "subAgentActivity":
-        this.checkHelperItem(a, item);
+        this.checkHelperItem(a, item, true);
         break;
       case "collabAgentToolCall": {
         if (!/spawn/i.test(String(item.tool ?? ""))) break;
@@ -1427,7 +1534,8 @@ export class CodexDriver implements AgentDriver {
   }
 
   /**
-   * How a helper Codex is starting differs from the chat's model or effort (null when it doesn't, or Codex didn't say).
+   * How a helper Codex is starting differs from the chat's model or effort (null when it doesn't, or Codex didn't say, of
+   * the helper or of the chat: a model service of your own has no effort Codex knows of, and it says "medium" of a helper).
    * `asked`: the spawn as it starts, which says what the agent asked for, not what the helper got: a spawn that names no
    * effort is said to be at "medium" (Codex's default) though the helper inherits the chat's. Its effort then waits for
    * the finished call or the helper's own thread.
@@ -1438,68 +1546,74 @@ export class CodexDriver implements AgentDriver {
     const effort = !asked && typeof value === "string" && value ? value : null;
     // The model picked for helpers, else the chat's own.
     const chatModel = this.helperModel() ?? (this.ctx.member.model || this.threadModel);
-    const chatEffort = typeof this.ctx.member.config?.effort === "string" && this.ctx.member.config.effort ? this.ctx.member.config.effort : this.threadEffort;
+    const chatEffort = this.chatEffort();
     if (model && chatModel && !sameModel(model, chatModel)) return `on ${model} instead of ${chatModel}`;
-    if (effort && effort !== chatEffort) return `at ${effort} effort instead of ${chatEffort ?? "this chat's default effort"}`;
+    if (effort && chatEffort && effort !== chatEffort) return `at ${effort} effort instead of ${chatEffort}`;
     return null;
   }
 
   private checkHelperItem(a: ActiveTurn, item: Json, started = false) {
     if (!item || !(item.type === "subAgentActivity" || item.type === "collabAgentToolCall" && /spawn/i.test(String(item.tool)))) return;
+    const activity = item.type === "subAgentActivity";
+    // "interacted" is a message or more work for a helper it already has: an earlier reply's, perhaps from before Codex was
+    // started again. It counts once Codex has passed it on (item/completed): the helper's thread is loaded by then. The
+    // other kinds (completed, interrupted) say what became of a helper.
+    if (activity && (item.kind === "interacted" ? started : item.kind !== "started")) return;
     // A subAgentActivity names the agent a step was done to (agentThreadId), not the one doing it (the event's thread):
     // a helper that messages the agent it works for (Codex's newer helpers, send_message to /root) names this chat's
     // own thread, which is no helper.
-    const named: unknown[] = item.type === "subAgentActivity" ? [item.agentThreadId] : item.receiverThreadIds ?? [];
+    const named: unknown[] = activity ? [item.agentThreadId] : item.receiverThreadIds ?? [];
     const ids = named.filter((id): id is string => typeof id === "string" && !!id && id !== this.threadId);
-    const wrong = this.helperMismatch(item, started && item.type === "collabAgentToolCall");
-    if (item.type === "subAgentActivity") {
-      if (item.kind !== "started") return; // e.g. a message to the parent, not a new helper
-      // Codex 0.169 reports the resolved reasoning level (e.g. xhigh for Ultra) on this
-      // activity, but the selected effort on the helper thread. Compare like with like.
-      // Keep an explicit model mismatch fatal, and fall back to the activity if the
-      // thread cannot confirm its effort. Both item notifications can carry this field.
-      if (wrong && ids.length && !this.helperMismatch(item, true)) {
-        const id = ids[0];
-        if (!(a.verifiedActivities ??= new Set()).has(id)) {
-          a.verifiedActivities.add(id);
-          this.inspectHelper(a, id, undefined, wrong);
-        }
-        return;
-      }
-    }
-    for (const id of ids) if (!this.helperOwners.has(id)) this.inspectHelper(a, id);
+    // Codex 0.169 reports the reasoning level it worked out on an activity (xhigh for Ultra, say), and the effort the
+    // helper was given only on the helper's own thread, which is read for each (inspectHelper).
+    const wrong = this.helperMismatch(item, activity || started);
+    for (const id of ids) if (this.helperOwners.get(id) !== a) this.inspectHelper(a, id, undefined, item.kind === "interacted");
     if (wrong) {
       for (const id of ids) void this.stopHelper(a, id);
       this.stopForModel(a, this.helperError(wrong), a.turnId);
     }
   }
 
-  private helperError(wrong: string) {
+  private helperError(wrong: string, earlier = false) {
+    if (earlier) return `Codex gave more work to a helper agent from an earlier reply that runs ${wrong}, so Crosstalk stopped this reply. Ask it to start a new helper for that.`;
     return `Codex started a helper agent ${wrong}, so Crosstalk stopped this reply. Helpers use ${this.helperModel() ? "the model picked for them" : "this chat's model"} at this chat's effort; pick another model for helpers in Chat settings → Helpers.`;
   }
 
-  private inspectHelper(a: ActiveTurn, id: string, settings?: Json, effortFallback?: string) {
+  /**
+   * A helper of reply `a`'s: its events and requests are the reply's from here on, and its own thread is asked which
+   * model and effort it runs on, unless its events just said (`settings`). One on others than this chat's is stopped, with
+   * the reply. One whose thread can't be read (or not in time) isn't known to be on others: nothing stops for that, and
+   * it's asked again a few times. The reply's end waits for the first answer. `earlier`: it's an earlier reply's. The Codex
+   * app's server can have had its thread loaded since before this chat connected, and sends what such a thread does and
+   * asks only to those who joined it.
+   */
+  private inspectHelper(a: ActiveTurn, id: string, settings?: Json, earlier = false) {
     if (id === this.threadId) return; // the chat's own thread: its events are the reply's (onNotification)
     this.helperOwners.set(id, a);
     (a.helpers ??= new Set()).add(id);
-    const check = (async () => {
-      let wrong = effortFallback;
+    const check = async (tries: number): Promise<void> => {
+      let thread = settings;
       try {
-        const thread = settings ?? (await a.rpc.request<Json>("thread/read", { threadId: id, includeTurns: false }, 5000)).thread;
-        if (thread) {
-          const effort = thread.reasoningEffort ?? thread.reasoning_effort ?? thread.effort;
-          wrong = this.helperMismatch(thread) ?? (typeof effort === "string" && effort ? undefined : effortFallback);
-        }
-      } catch (e) { log.warn(`couldn't inspect helper ${id}: ${e}`); }
-      if (wrong) {
-        await this.stopHelper(a, id);
-        this.stopForModel(a, this.helperError(wrong), a.turnId);
+        if (earlier && a.rpc instanceof SocketRpc) thread = (await a.rpc.request<Json>("thread/resume", { threadId: id, excludeTurns: true }, 5000)).thread;
+        else if (!(thread?.reasoningEffort ?? thread?.effort)) thread = (await a.rpc.request<Json>("thread/read", { threadId: id, includeTurns: false }, 5000)).thread;
+      } catch (e) {
+        log.warn(`couldn't ask what helper ${id} runs on${tries ? ", trying again" : ""}: ${e instanceof Error ? e.message : e}`);
+        if (tries) setTimeout(() => { if (a.rpc.alive && this.helperOwners.get(id) === a) void check(tries - 1); }, CodexDriver.helperAgainMs).unref?.();
+        return;
       }
-    })();
-    (a.checks ??= []).push(check);
+      if (thread?.status?.type === "active") this.earlierStarted(id);
+      const wrong = this.helperMismatch(thread);
+      if (!wrong) return;
+      const listed = this.helperTasks.get(id);
+      if (listed) listed.error = `Stopped: it ran ${wrong}.`;
+      await this.stopHelper(a, id);
+      this.stopForModel(a, this.helperError(wrong, earlier), a.turnId);
+    };
+    (a.checks ??= []).push(check(3));
   }
 
   private async stopHelper(a: ActiveTurn, id: string) {
+    this.helperOwners.delete(id); // what it still asks before it stops isn't answered for it
     try {
       const { thread } = await a.rpc.request<Json>("thread/read", { threadId: id, includeTurns: true }, 5000);
       for (const turn of thread?.turns ?? []) {
@@ -1510,8 +1624,8 @@ export class CodexDriver implements AgentDriver {
 
   /** Stops the reply because something answered (or would) on a model or effort the user didn't pick. */
   private stopForModel(a: ActiveTurn, error: string, turnId: string | null) {
-    if (a.settled || a.stopping) return;
     log.warn(error);
+    if (a.settled || a.stopping) return;
     a.error = error;
     const id = turnId ?? a.turnId;
     if (id) this.retire(id);
@@ -1599,6 +1713,27 @@ export class CodexDriver implements AgentDriver {
     }
   }
 
+  /**
+   * Whether what the chat is set to already says yes to a request, so nobody is asked: a command or files always allowed,
+   * any plain command with "Auto-accept commands" on, an edit in the chat's folder unless it's on "Read-only". For the
+   * running reply, and for any helper of the chat's: those can work on after their reply, and ask under the permissions
+   * they were started with. Only this request is answered: Codex never gets a lasting grant.
+   */
+  private goesAhead(method: string, p: Json): boolean {
+    const a = this.active;
+    const ours = p.threadId === this.threadId ? !!a && !a.stopping && !a.sink.signal.aborted && (!a.turnId || p.turnId === a.turnId) : this.helperOwners.has(p.threadId);
+    if (!ours) return false;
+    if (method === "item/commandExecution/requestApproval") {
+      const key = plainCommand(p);
+      return !!key && (this.allowed("allowCommands").has(key) || !!this.ctx.autoAcceptCommands?.());
+    }
+    const files = method === "item/fileChange/requestApproval" ? plainEdits(p, this.edits.get(p.itemId)) : [];
+    if (!files.length) return false;
+    const always = this.allowed("allowFiles");
+    // With a reason, Codex asks for more than the edit: to make it outside its sandbox, which refused it, say.
+    return files.every((f) => always.has(f)) || (this.ctx.member.permissionMode !== "ask" && !p.reason && files.every((f) => inFolder(f, this.ctx.room.cwd)));
+  }
+
   private async onRequest(method: string, p: Json, id: number | string = ""): Promise<Json> {
     if (this.notOurs(method, p)) {
       // Left to the client it's for; let go once Codex says it's settled (what's sent then, Codex ignores). One of this
@@ -1617,7 +1752,13 @@ export class CodexDriver implements AgentDriver {
         }, { once: true });
       });
     }
-    const a = this.active;
+    // The reply a helper that asks works for: it can be over, and shows what the helper ran without asking all the same.
+    const owner = this.helperOwners.get(p.threadId);
+    if (this.goesAhead(method, p)) {
+      if (method === "item/commandExecution/requestApproval") owner?.sink.activity({ kind: "command", title: p.command, detail: "# Run by a helper, accepted automatically", status: "done" });
+      return { decision: "accept" };
+    }
+    const a = this.active ?? (method.endsWith("requestApproval") ? owner : undefined);
     if (!a) {
       if (method.endsWith("requestApproval")) return method === "item/permissions/requestApproval" ? { permissions: {}, scope: "turn" } : { decision: "cancel" };
       throw new Error(`no active turn for ${method}`);
@@ -1626,16 +1767,8 @@ export class CodexDriver implements AgentDriver {
     switch (method) {
       // "Always allow" covers exactly what its button says: that command, those files. Anything else is asked about.
       case "item/commandExecution/requestApproval": {
-        const command = typeof p.command === "string" ? p.command : null;
-        // Only a plain command: not input typed into a terminal that's running, network access, or more permissions.
-        const plain = !!command && (p.kind === undefined || p.kind === null || p.kind === "command") && !p.networkApprovalContext && !(Array.isArray(p.proposedNetworkPolicyAmendments) && p.proposedNetworkPolicyAmendments.length) && !p.additionalPermissions;
-        const key = plain ? codexCommandKey(command!, p.cwd, p.environmentId) : null;
-        // A running thread can still ask under its old policy after Full access was picked.
-        // Answer only this request. Never give the app-server a blanket or permanent grant.
-        const ours = p.threadId === this.threadId ? (!a.turnId || p.turnId === a.turnId) : this.helperOwners.get(p.threadId) === a;
-        if (plain && ours && !a.stopping && !sink.signal.aborted && this.ctx.autoAcceptCommands?.()) return { decision: "accept" };
-        if (key && this.allowed("allowCommands").has(key)) return { decision: "accept" };
-        const d = await this.askApproval(id, sink, {
+        const key = plainCommand(p);
+        const d = await this.askApproval(id, sink, owner, {
           kind: "command",
           title: p.command ?? "Run a command",
           detail: [p.reason, p.networkApprovalContext?.host ? `Network access to ${p.networkApprovalContext.host}` : null, p.cwd ? `in ${p.cwd}` : null, p.command].filter(Boolean).join("\n"),
@@ -1646,13 +1779,9 @@ export class CodexDriver implements AgentDriver {
         return { decision: decision(d) };
       }
       case "item/fileChange/requestApproval": {
-        const it = a.items.get(p.itemId);
-        const changes: Json[] | undefined = Array.isArray(it?.item?.changes) ? it.item.changes : undefined;
-        // Only edits to files and new files: never a delete, a move, or write access under a whole folder.
-        const plain = !!changes?.length && !p.grantRoot && changes.every((c) => typeof c?.path === "string" && (c.kind?.type === "add" || (c.kind?.type === "update" && !c.kind.move_path)));
-        const paths: string[] = plain ? changes!.map((c) => c.path as string) : [];
-        if (paths.length && paths.every((x) => this.allowed("allowFiles").has(x))) return { decision: "accept" };
-        const d = await this.askApproval(id, sink, {
+        const changes = this.edits.get(p.itemId);
+        const paths = plainEdits(p, changes);
+        const d = await this.askApproval(id, sink, owner, {
           kind: "file_change",
           title: changes?.length === 1 ? `Edit ${changes[0].path}` : changes?.length ? `Edit ${changes.length} files` : "Change files",
           detail: [p.reason, p.grantRoot ? `Wants write access under ${p.grantRoot}` : null, fileChangeDetail(changes)].filter(Boolean).join("\n\n"),
@@ -1663,7 +1792,7 @@ export class CodexDriver implements AgentDriver {
         return { decision: decision(d) };
       }
       case "item/permissions/requestApproval": {
-        const d = await this.askApproval(id, sink, {
+        const d = await this.askApproval(id, sink, owner, {
           kind: "permission",
           title: p.reason ?? "Grant extra permissions",
           detail: JSON.stringify(p.permissions ?? {}, null, 2),
@@ -1800,7 +1929,7 @@ export class CodexDriver implements AgentDriver {
     a.splitNext = true;
     a.sink.status("Reading your message", "thinking");
     try {
-      const r = await a.rpc.request<Json>("turn/start", { threadId: this.threadId, input: [{ type: "text", text, text_elements: [] }], clientUserMessageId: `crosstalk-${crypto.randomUUID()}`, turnTrigger: "crosstalk", ...this.turnOptions(this.memberEffort()) });
+      const r = await this.startTurn(a.rpc, text, `crosstalk-${crypto.randomUUID()}`);
       if (a.settled) return;
       if (r?.turn?.id) {
         a.turnId ??= r.turn.id;
@@ -1880,24 +2009,33 @@ export class CodexDriver implements AgentDriver {
       if (method === "item/completed" && item?.type === "collabAgentToolCall" && /spawn/i.test(String(item.tool)) && Array.isArray(item.receiverThreadIds)) {
         for (const id of item.receiverThreadIds) if (typeof id === "string" && id !== this.threadId) this.helperStarted(id, null);
       }
+      if (method === "item/completed" && item?.type === "subAgentActivity" && item.kind === "interacted" && typeof item.agentThreadId === "string" && item.agentThreadId !== this.threadId && !this.helperTasks.has(item.agentThreadId)) this.earlierHelpers.set(item.agentThreadId, item.agentPath ?? null);
       if (method === "turn/started") this.answersTaken(this.rpc);
       return;
     }
-    const h = thread ? this.helperTasks.get(thread) : undefined;
-    if (!h || !thread) return;
+    if (!thread) return;
+    if (method === "turn/started") this.earlierStarted(thread);
+    const h = this.helperTasks.get(thread);
+    if (!h) return;
     if (method === "turn/started" && h.status !== "running") {
-      Object.assign(h, { status: "running", endedAt: null });
+      Object.assign(h, { status: "running", endedAt: null, asked: [...h.asked, Date.now()] });
       this.tellTasks();
     } else if (method === "item/completed" && p?.item?.type === "agentMessage" && typeof p.item.text === "string" && p.item.text.trim()) {
       h.answer = p.item.text.trim();
     } else if (method === "turn/completed") this.helperEnded(thread, p?.turn?.status, null);
   }
 
+  /** A helper from before Codex was started again works on what the chat just gave it: it's listed from here on. */
+  private earlierStarted(id: string) {
+    const name = this.earlierHelpers.get(id);
+    if (name !== undefined && this.earlierHelpers.delete(id)) this.helperStarted(id, name);
+  }
+
   private helperStarted(id: string, name: string | null) {
     const h = this.helperTasks.get(id);
     if (h?.status === "running") return;
     const label = typeof name === "string" && name.trim() ? name.trim().slice(0, 80) : "Helper agent";
-    this.helperTasks.set(id, { id, kind: "local_agent", description: h?.description ?? label, agentType: null, workflow: null, background: true, status: "running", startedAt: h?.startedAt ?? Date.now(), endedAt: null, tokens: null, toolUses: null, lastTool: null, summary: null, error: null, model: null, effort: null, contextTokens: null, contextWindow: null, answer: h?.answer ?? null });
+    this.helperTasks.set(id, { id, kind: "local_agent", description: h?.description ?? label, agentType: null, workflow: null, background: true, status: "running", startedAt: h?.startedAt ?? Date.now(), endedAt: null, tokens: null, toolUses: null, lastTool: null, summary: null, error: null, model: null, effort: null, contextTokens: null, contextWindow: null, answer: h?.answer ?? null, asked: [...(h?.asked ?? []), Date.now()] });
     this.tellTasks();
   }
 
@@ -1912,7 +2050,7 @@ export class CodexDriver implements AgentDriver {
     if (h.status === "completed" && h.answer && !replying) {
       // A second answer from the same helper replaces its first in what's said (Codex queues both: the newest says more).
       const list = this.leftAnswers.list.filter((x) => x.thread !== id);
-      this.leftAnswers = { on: this.rpc, list: [...list, { thread: id, name: h.description, text: h.answer }] };
+      this.leftAnswers = { on: this.rpc, list: [...list, { thread: id, name: h.description, text: h.answer, asked: h.asked }] };
       log.info(`a helper of this chat's Codex thread finished with no reply running: its answer waits for the chat's next turn`);
     }
     this.tellTasks();
@@ -1929,7 +2067,7 @@ export class CodexDriver implements AgentDriver {
     for (const h of this.helperTasks.values()) {
       if (h.status !== "running") continue;
       Object.assign(h, { status: "stopped", endedAt: Date.now(), error: "Stopped when Codex's app-server ended." });
-      const { answer: _answer, ...task } = h;
+      const { answer: _answer, asked: _asked, ...task } = h;
       lost.push(task);
     }
     if (!lost.length) return;
@@ -1941,6 +2079,7 @@ export class CodexDriver implements AgentDriver {
   private letGo(rpc: JsonRpc) {
     if (this.rpc === rpc) {
       this.rpc = null;
+      this.settleOpenRequests();
       if (!(rpc instanceof SocketRpc)) this.helpersGone();
     }
     void rpc.kill();
@@ -1959,7 +2098,7 @@ export class CodexDriver implements AgentDriver {
   private tellTasks() {
     const cutoff = Date.now() - 30 * 60_000;
     for (const [id, t] of this.helperTasks) if (t.status !== "running" && (t.endedAt ?? 0) < cutoff) this.helperTasks.delete(id);
-    this.ctx.onTasks?.([...this.helperTasks.values()].map(({ answer: _answer, ...t }) => ({ ...t })));
+    this.ctx.onTasks?.([...this.helperTasks.values()].map(({ answer: _answer, asked: _asked, ...t }) => ({ ...t })));
     const working = [...this.helperTasks.values()].some((t) => t.status === "running");
     if (working && !this.helperPoll) {
       this.helperPoll = setInterval(() => void this.pollHelpers(), CodexDriver.helperPollMs);
@@ -1991,14 +2130,19 @@ export class CodexDriver implements AgentDriver {
 
   /**
    * What only this app-server holds that a process taking over must be told (AgentDriver.carryNote): its helpers' answers
-   * queued for the chat's next turn, as words for that turn. Never on the Codex app's server, which keeps them for
-   * whoever runs the thread's next turn there. `take`: handed over now, and forgotten here.
+   * queued for the chat's next turn, one at a time, as words for that turn. Never on the Codex app's server, which keeps
+   * them for whoever runs the thread's next turn there. `take`: handed over now, and forgotten here.
    */
   carryNote(take = false): string | null {
-    const left = this.leftAnswers.list;
-    if (!left.length || this.onShared) return null;
-    if (take) this.leftAnswers = { on: null, list: [] };
-    return leftAnswersWords(left);
+    const [next, ...rest] = this.leftAnswers.list;
+    if (!next || this.onShared) return null;
+    if (take) this.leftAnswers = { ...this.leftAnswers, list: rest };
+    return leftAnswersWords([next]);
+  }
+
+  /** When that helper was given its work, each time (AgentDriver.carriedSince). */
+  carriedSince(): number[] {
+    return this.leftAnswers.list[0]?.asked ?? [];
   }
 
   /**
@@ -2081,12 +2225,13 @@ export class CodexDriver implements AgentDriver {
   /**
    * An approval card for Codex's request `id`, until it's answered here or Codex settles the request some other way
    * (answered in the Codex app: serverRequest/resolved), which closes the card (null then: what's sent, Codex ignores).
+   * `owner`: the reply the helper that asks works for.
    */
-  private async askApproval(id: number | string, sink: TurnSink, req: ApprovalRequest): Promise<ApprovalDecision | null> {
+  private async askApproval(id: number | string, sink: TurnSink, owner: ActiveTurn | undefined, req: ApprovalRequest): Promise<ApprovalDecision | null> {
     const settled = this.openRequest(id);
     const elsewhere = new Promise<null>((done) => settled.signal.addEventListener("abort", () => done(null), { once: true }));
     try {
-      const d = await Promise.race([sink.approval(req, { signal: settled.signal }), elsewhere]);
+      const d = await Promise.race([(owner?.sink ?? sink).approval(req, { signal: settled.signal, helper: !!owner }), elsewhere]);
       return settled.signal.aborted ? null : d;
     } finally {
       if (this.openRequests.get(String(id)) === settled) this.openRequests.delete(String(id));
@@ -2156,6 +2301,11 @@ function refusal(method: string): Json {
 export function threadGone(why: string): boolean {
   return /\b(?:(?:thread|conversation|session|rollout) not found|no (?:such (?:thread|conversation|session)|rollout found|thread found)|(?:can't|cannot|couldn't|could not) (?:find|locate) (?:the |this )?(?:thread|conversation|rollout))\b/i.test(why);
 }
+
+const turnIds = (thread: Json): string[] => (Array.isArray(thread.turns) ? thread.turns : []).map((t: Json) => String(t?.id ?? "")).filter(Boolean);
+
+/** A copy's thread can't be made: the original's doesn't have the turn it was to end at any more, or is gone (TurnResult.gone). */
+class OriginalChanged extends Error {}
 
 /** A thread/resume that failed without saying the thread is gone: the chat keeps its thread, and the reply offers Try again. */
 class ResumeFailed extends Error {

@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import type { LoginFlow, ModelOption } from "@crosstalk/shared";
 import type { App } from "../app";
-import { CODEX_FAST_TIER, codexRefused, codexUsage, planName, startCodexServer } from "../agents/codex";
+import { CODEX_FAST_TIER, codexRefused, codexUsage, effortOnDefault, ownSetup, planName, startCodexServer, type OwnSetup } from "../agents/codex";
 import type { StdioRpc } from "../agents/jsonrpc";
 import { run, type ModelContextInfo, type ProviderModule } from "./index";
 import { logger } from "../util/log";
@@ -13,17 +13,14 @@ type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 /** One pending sign-in per account: signing in to Work must not cancel Personal's sign-in. */
 const loginServers = new Map<string, { rpc: StdioRpc; timeout?: ReturnType<typeof setTimeout>; loginId?: string }>();
 
-/**
- * Ends the device-code sign-in Settings started for this account, if one is waiting: a sign-in started for the same
- * account from the phone's sheet (signin.ts) takes over. Its dialog hears that it stopped.
- */
-function endCodexLogin(app: App, accountId: string) {
+/** Ends the device-code sign-in Settings started for this account, if one is waiting. Its dialog hears why, in `words`. */
+function endCodexLogin(app: App, accountId: string, words: string) {
   const attempt = loginServers.get(accountId);
   if (!attempt) return;
   loginServers.delete(accountId);
   clearTimeout(attempt.timeout);
   attempt.rpc.kill();
-  if (attempt.loginId) app.bus.emit({ t: "login", provider: "codex", accountId, loginId: attempt.loginId, flow: null, done: true, error: "Another sign-in for this account started, so this one stopped." });
+  if (attempt.loginId) app.bus.emit({ t: "login", provider: "codex", accountId, loginId: attempt.loginId, flow: null, done: true, error: words });
 }
 
 async function withServer<T>(app: App, bin: string, fn: (rpc: StdioRpc) => Promise<T>): Promise<T> {
@@ -35,9 +32,13 @@ async function withServer<T>(app: App, bin: string, fn: (rpc: StdioRpc) => Promi
   }
 }
 
-function saveUsage(app: App, rl: Json, account?: string | null) {
+/** Keeps what Codex said of an account's limits, unless `signIn`, the one it was asked on, has ended since (currentSignIn). */
+function saveUsage(app: App, signIn: AbortSignal, rl: Json, account: string | null) {
+  if (signIn.aborted) return;
   const accountId = app.providers.currentAccount("codex");
-  const prev = app.store.getUsage("codex", accountId);
+  const kept = app.store.getUsage("codex", accountId);
+  // What it doesn't say this time stays as it was, unless that was somebody else's.
+  const prev = kept?.account && account && kept.account !== account ? null : kept;
   const u = codexUsage(rl, prev);
   const snap = {
     provider: "codex" as const,
@@ -88,18 +89,20 @@ export function codexContextFrom(catalog: Json): Record<string, ModelContextInfo
 
 /**
  * Map Codex's `model/list` entries to picker options: its usual list in its own order, then the models it keeps out of
- * its picker (`hidden`, still taken by name), marked to go under More models.
+ * its picker (`hidden`, still taken by name), marked to go under More models. The default model and efforts are the ones a
+ * chat on Default gets: the person's own Codex settings (`own`) can name others than OpenAI's.
  */
-export function codexModelOptions(data: Json): ModelOption[] {
+export function codexModelOptions(data: Json, own: Pick<OwnSetup, "model" | "effort"> | null = null): ModelOption[] {
   const rows: Json[] = (Array.isArray(data) ? data : []).filter((m) => m);
+  const theirs = own?.model ? rows.find((m) => String(m.model ?? m.id) === own.model) : undefined;
   const option = (m: Json): ModelOption => ({
     id: String(m.model ?? m.id),
     label: String(m.displayName ?? m.model ?? m.id),
     description: m.description ? String(m.description) : null,
     efforts: Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts.map((o: Json) => String(o.reasoningEffort)) : [],
     fast: fastTier(m),
-    defaultEffort: m.defaultReasoningEffort ? String(m.defaultReasoningEffort) : null,
-    isDefault: !!m.isDefault,
+    defaultEffort: effortOnDefault(m, own),
+    isDefault: theirs ? m === theirs : !!m.isDefault,
   });
   return [...rows.filter((m) => !m.hidden).map(option), ...rows.filter((m) => m.hidden).map((m) => ({ ...option(m), more: true }))];
 }
@@ -125,6 +128,7 @@ export const codexProvider: ProviderModule = {
   ],
 
   async checkAuth(app, bin) {
+    const signIn = app.providers.currentSignIn("codex", app.providers.currentAccount("codex"));
     return withServer(app, bin, async (rpc) => {
       const res = await rpc.request<Json>("account/read", { refreshToken: false }, 20_000);
       const acct = res?.account;
@@ -132,7 +136,7 @@ export const codexProvider: ProviderModule = {
       let plan = acct.type === "chatgpt" ? planName(acct.planType) : "API key";
       try {
         const rl = await rpc.request<Json>("account/rateLimits/read", {}, 20_000);
-        saveUsage(app, rl.rateLimits, acct.email ?? null);
+        saveUsage(app, signIn, rl.rateLimits, acct.email ?? null);
         plan = planName(rl.rateLimits?.planType) ?? plan;
       } catch (e) {
         log.debug(`rate limits: ${e}`);
@@ -189,7 +193,7 @@ export const codexProvider: ProviderModule = {
       if (p.success) app.bus.emit({ t: "login", provider: "codex", accountId, loginId: flow.loginId, flow: null, done: true });
       else app.bus.emit({ t: "login", provider: "codex", accountId, loginId: flow.loginId, flow: null, done: true, error: p.error ?? "Codex sign-in failed" });
       finished();
-      void app.providers.refreshAccount("codex", accountId);
+      void app.providers.refreshAccount("codex", accountId).catch(() => {}); // Account removed meanwhile.
     });
     return flow;
   },
@@ -219,7 +223,7 @@ export const codexProvider: ProviderModule = {
         log.debug(`model/list with hidden models: ${e instanceof Error ? e.message : e}`);
         return list(false);
       });
-      return codexModelOptions(all);
+      return codexModelOptions(all, await ownSetup(rpc));
     });
     // model/list doesn't say what a model can hold; Codex's model catalog does (after model/list refreshed it).
     const sizes = await codexModelContext(bin, app.providers.agentEnv()).catch((e) => {
@@ -230,11 +234,12 @@ export const codexProvider: ProviderModule = {
   },
 
   async refreshUsage(app, bin) {
+    const signIn = app.providers.currentSignIn("codex", app.providers.currentAccount("codex"));
     await withServer(app, bin, async (rpc) => {
       const acct = await rpc.request<Json>("account/read", { refreshToken: false }, 20_000).catch(() => null);
       if (!acct?.account) return;
       const rl = await rpc.request<Json>("account/rateLimits/read", {}, 20_000);
-      saveUsage(app, rl.rateLimits, acct.account.email ?? null);
+      saveUsage(app, signIn, rl.rateLimits, acct.account.email ?? null);
     });
   },
 };

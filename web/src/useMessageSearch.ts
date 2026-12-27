@@ -12,8 +12,8 @@ const TRYING_MS = 2000;
 /**
  * The messages that match `term` (null: nothing to search for), from every machine, one request each after a 300 ms pause
  * in typing. Each machine answers on its own: one that fails says so and never holds back the others, and an answer to
- * words that have since changed is dropped. `retry` asks one machine again (a machine that isn't answering is told to
- * reconnect, and is asked once it has).
+ * words that have since changed is dropped (until the new answer is there, the hits that fit the new words too stay).
+ * `retry` asks one machine again (a machine that isn't answering is told to reconnect, and is asked once it has).
  */
 export function useMessageSearch(term: string | null, machines: Machine[]) {
   const [slots, setSlots] = useState<Record<string, SearchSlot>>({});
@@ -31,7 +31,8 @@ export function useMessageSearch(term: string | null, machines: Machine[]) {
   const ask = useCallback((m: Machine, q: string, round: number) => {
     const request = { conn: m.conn, term: q };
     const done = (slot: Slot) => latest.current.round === round && setSlots((s) => ({ ...s, [m.key]: { ...request, ...slot } }));
-    setSlots((s) => ({ ...s, [m.key]: { ...(currentSearch(s[m.key], q, m.conn) ?? NONE), ...request, busy: true } }));
+    // Asked these words before: what it said stays meanwhile.
+    setSlots((s) => (currentSearch(s[m.key], q, m.conn) ? { ...s, [m.key]: { ...s[m.key], busy: true } } : s));
     searchMachine(m.conn, q).then(
       (res) => done({ answer: { query: q, ...res }, busy: false, problem: null }),
       (e) => done({ answer: null, busy: false, problem: searchProblem(e) }),
@@ -73,7 +74,7 @@ export function useMessageSearch(term: string | null, machines: Machine[]) {
     () =>
       machines.map((m): MachineHits => {
         // Still connecting: it's asked once it's up. Down: say so, with Try again (reconnect), which says it's trying.
-        const { answer, busy, problem } = currentSearch(slots[m.key], term, m.conn) ?? NONE;
+        const { answer, busy, problem } = currentSearch(slots[m.key], term, m.conn, m.downSince === null) ?? NONE;
         if (m.status !== "open") return { key: m.key, name: m.name, answer, busy: trying.has(m.key) || m.downSince === null, problem: m.downSince !== null ? "It isn't answering." : null };
         return { key: m.key, name: m.name, answer, busy, problem };
       }),

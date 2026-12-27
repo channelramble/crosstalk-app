@@ -4,14 +4,15 @@
  * miniature counterparts in the picker share a finish. No change to hit areas or motion.
  */
 
-/* A neutral outline around the memory indicator. Its fill still reports usage,
-   including orange and red when the chat is almost full. */
-:root[data-era="material-you"] .ring-track { stroke: #a695c0; }
-:root[data-era="material-expressive"] .ring-track { stroke: #baa5d1; }
-:root:is([data-era="material-1"], [data-era="material-2"]) .ring-track { stroke: #a7adbf; }
-:root[data-era="kitkat"] .ring-track { stroke: #848484; }
-:root[data-era="honeycomb"] .ring-track { stroke: #487f9f; }
-:root[data-era="android-classic"] .ring-track { stroke: #738066; }
+/* The memory ring's empty part: there on the button's face, and well behind the part that's full (also when that turns
+   orange, then red). */
+:root[data-era="material-you"] .ring-track { stroke: #bfb1d5; }
+:root[data-era="material-expressive"] .ring-track { stroke: #645076; }
+:root[data-era="material-1"] .ring-track { stroke: #b6b9ca; }
+:root[data-era="material-2"] .ring-track { stroke: #c0c5d1; }
+:root[data-era="kitkat"] .ring-track { stroke: #514c57; }
+:root[data-era="honeycomb"] .ring-track { stroke: #244161; }
+:root[data-era="android-classic"] .ring-track { stroke: #3f483a; }
 
 /* Material You. Soft tonal containers, fully rounded actions and secondary lavender selections.
    The small rose and blue surfaces pick up the other petals in this colour scheme. */
@@ -45,7 +46,7 @@
   stroke-width: 1.85;
   stroke-linejoin: round;
 }
-:root[data-era="material-you"]:not(#flat) :is(.btn:where(:not(.ghost):not(.danger):not(.primary):not(.csb-new)), .chat-controls .ctl:where(:not(.danger)), .csb-chat.active, .csb-tab.active, .cs-card.on:where(:not(.danger)), .cs-step.on, .seg button.on) {
+:root[data-era="material-you"]:not(#flat) :is(.btn:where(:not(.ghost):not(.solid):not(.primary):not(.csb-new)), .chat-controls .ctl:where(:not(.danger)), .csb-chat.active, .csb-tab.active, .cs-card.on:where(:not(.danger)), .cs-step.on, .seg button.on) {
   border-color: transparent;
   background: #e8def8;
   border-radius: 999px;
@@ -67,6 +68,8 @@
 :root[data-era="material-you"]:not(#flat) :is(.cs-card, .cs-step, .csb-chat, .csb-tab, .codeblock, .activity) {
   border-radius: 16px;
 }
+/* A chosen card holds lines of words, which a pill's round ends would cut into. */
+:root[data-era="material-you"]:not(#flat) .cs-card.on:not(.danger) { border-radius: 16px; }
 :root[data-era="material-you"]:not(#flat) .msg.human .bubble,
 [data-theme-tile="material-you"] .tp-you {
   border-radius: 22px 22px 5px 22px;
@@ -81,12 +84,13 @@
   border-color: transparent;
   box-shadow: none;
 }
-:root[data-era="material-you"]:not(#flat) :is(.composer, .settings-search, .csb-search):focus-within {
-  box-shadow: inset 0 0 0 2px var(--accent);
-}
 :root[data-era="material-you"] :is(.input, .textarea, .select) {
   border-color: #79747e;
   border-radius: 6px;
+}
+:root[data-era="material-you"]:not(#flat) :is(.composer, .settings-search, .csb-search, .input, .textarea, .select):focus-within {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 :root[data-era="material-you"] .switch span {
   background: #e7e0ec;
@@ -133,7 +137,7 @@
   color: #301358;
   border-radius: 50% 15% 50% 15%;
 }
-:root[data-era="material-expressive"]:not(#flat) :is(.btn:where(:not(.danger):not(.ghost):not(.primary)), .chat-controls .ctl:where(:not(.danger)), .csb-tab.active) {
+:root[data-era="material-expressive"]:not(#flat) :is(.btn:where(:not(.solid):not(.ghost):not(.primary)), .chat-controls .ctl:where(:not(.danger)), .csb-tab.active) {
   background: #443050;
   border-color: transparent;
   box-shadow: none;
@@ -268,7 +272,7 @@
   stroke-width: 2;
   stroke-linejoin: round;
 }
-:root[data-era="material-2"]:not(#flat) :is(.btn:where(:not(.primary):not(.danger):not(.ghost):not(.csb-new)), .input, .textarea, .select, .cs-step:not(.on), .cs-card:not(.on)) {
+:root[data-era="material-2"]:not(#flat) :is(.btn:where(:not(.primary):not(.solid):not(.ghost):not(.csb-new)), .input, .textarea, .select, .cs-step:not(.on), .cs-card:not(.on)) {
   background: white;
   border-color: #bdc1c6;
   border-radius: 4px;
@@ -346,7 +350,7 @@
 }
 [data-theme-tile="material-1"] .tp-dot { background: white; border-radius: 1px; }
 :root[data-era="material-1"]:not(#flat) .chat-sidebar { --csb-bg: white; background: var(--csb-bg); }
-:root[data-era="material-1"]:not(#flat) :is(.card, .agent-card, .agent-hero, .list-group, .choice-card:where(:not(.on)), .cs-fold, .composer, .chat-status, .helpers, .codeblock, .btn:where(:not(.ghost):not(.danger):not(.primary):not(.csb-new))),
+:root[data-era="material-1"]:not(#flat) :is(.card, .agent-card, .agent-hero, .list-group, .choice-card:where(:not(.on)), .cs-fold, .composer, .chat-status, .helpers, .codeblock, .btn:where(:not(.ghost):not(.solid):not(.primary):not(.csb-new))),
 [data-theme-tile="material-1"] .tp-box {
   background: white;
   border-color: transparent;
@@ -448,7 +452,7 @@
 :root:is([data-era="kitkat"], [data-era="honeycomb"]):not(#flat) :is(.settings-page-row, .list-row, .cs-fold-head) {
   border-color: var(--holo-divider);
 }
-:root:is([data-era="kitkat"], [data-era="honeycomb"]):not(#flat) :is(.btn:not(.ghost):not(.danger), .chat-controls .ctl:not(.ring-btn):not(.danger), .cs-card:not(.on), .cs-step:not(.on)) {
+:root:is([data-era="kitkat"], [data-era="honeycomb"]):not(#flat) :is(.btn:not(.ghost):not(.solid), .chat-controls .ctl:not(.ring-btn):not(.danger), .cs-card:not(.on), .cs-step:not(.on)) {
   background: var(--holo-button);
   border-radius: 2px;
   border-color: var(--holo-divider);
@@ -465,6 +469,11 @@
 }
 :root:is([data-era="kitkat"], [data-era="honeycomb"]):not(#flat) :is(.composer, .settings-search, .csb-search, .input, .textarea, .select) {
   --holo-line: linear-gradient(var(--holo-field), var(--holo-field));
+  /* A drop-down has no end stops: its line runs into a small triangle in the corner. */
+  --era-field: linear-gradient(to top, var(--holo-field) 1px, transparent 1px);
+  --era-arrow: linear-gradient(-45deg, var(--holo-field) 50%, transparent 50%);
+  --era-arrow-at: right bottom;
+  --era-arrow-size: 11px 11px;
   background:
     var(--holo-line) left bottom / 1px 6px no-repeat,
     var(--holo-line) right bottom / 1px 6px no-repeat,
@@ -615,7 +624,7 @@
   stroke-width: 2.2;
   filter: drop-shadow(0 1px 0 #000c);
 }
-:root[data-era="android-classic"]:not(#flat) :is(.btn:not(.ghost):not(.danger), .chat-controls .ctl:not(.ring-btn):not(.danger), .cs-card:not(.on), .cs-step:not(.on)) {
+:root[data-era="android-classic"]:not(#flat) :is(.btn:not(.ghost):not(.solid), .chat-controls .ctl:not(.ring-btn):not(.danger), .cs-card:not(.on), .cs-step:not(.on)) {
   border-radius: 5px;
   border-color: #606060;
   background: linear-gradient(#404040, #343434 48%, #292929 51%, #252525);
@@ -630,6 +639,8 @@
 }
 :root[data-era="android-classic"]:not(#flat) :is(.composer, .csb-search, .settings-search, .input, .select, .textarea),
 [data-theme-tile="android-classic"] .tp-box {
+  --era-field: linear-gradient(to right, transparent calc(100% - 31px), #000 0 calc(100% - 30px), #4a4a4a 0 calc(100% - 29px), transparent 0);
+  --era-arrow: conic-gradient(from -45deg at bottom, #cfcfcf 90deg, transparent 0);
   border-radius: 5px;
   background: #101010;
   border-color: #666;
@@ -649,7 +660,7 @@
   box-shadow: inset 0 1px #efffd1, inset 0 -1px #5d742c, 0 1px 2px black;
   text-shadow: 0 1px #e7ffad;
 }
-:root[data-era="android-classic"]:not(#flat) :is(.btn:not(.danger), .composer .send:not(.stop), .icon-btn, .csb-chat, .csb-tab):not(:disabled):active {
+:root[data-era="android-classic"]:not(#flat) :is(.btn, .composer .send:not(.stop), .icon-btn, .csb-chat, .csb-tab):not(:disabled):active {
   color: #1a1104;
   background: linear-gradient(#f9b429, #f1840f);
   border-color: #ffd777;

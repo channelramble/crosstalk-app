@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Copy, ShieldAlert, Square } from "lucide-react";
-import { CHAT_PROVIDERS, DEFAULT_ACCOUNT, PROVIDER_INFO, type AgentAccount, type ChatExport, type ChatProvider, type Member, type Room, type RoomDefaults } from "@crosstalk/shared";
+import { CHAT_PROVIDERS, DEFAULT_ACCOUNT, PROVIDER_INFO, accountToStartOn, isPlan, type AgentAccount, type ChatExport, type ChatProvider, type Member, type Room, type RoomDefaults } from "@crosstalk/shared";
 import { api, ApiError } from "../api";
 import { accountKey, memberAccount } from "../accounts";
+import { accountState } from "../accountsList";
 import { hubStore, machineOfRoom, pendingApprovals, useMachines, useStore, type Machine } from "../store";
+import { accountOut, outWords } from "../switchAgent";
 import { ChoiceCards, Dialog, ProviderAvatar } from "../ui";
 import { AgentOptions, cleanChoice, type AgentChoice } from "./AgentOptions";
 import { GroupAvatar } from "./GroupAvatar";
@@ -26,29 +28,30 @@ export interface Destination {
   why: string | null;
 }
 
-const KIND_ORDER: Record<string, number> = { endpoint: 0, apikey: 1, signin: 2 };
+const KIND_ORDER: Record<string, number> = { signin: 0, endpoint: 1, apikey: 2 };
 
 /**
- * Every agent and account a copy can go to, machine by machine: each agent's own sign-in, then custom models, then
- * its other accounts. Ones that aren't installed or signed in are listed, with why they can't be picked.
+ * Every agent and account a copy can go to, machine by machine: each agent's own sign-in, then its other plans, your
+ * own models and API keys. Ones that aren't installed or signed in are listed, with why they can't be picked.
  */
 export function destinations(machines: Machine[]): Destination[] {
   const out: Destination[] = [];
   for (const m of machines) {
     const away = m.status !== "open" || !m.hub ? "Not connected" : null;
     const missing = (p: ChatProvider) => away ?? (m.providers[p]?.installed ? null : "Not installed");
+    const about = (p: ChatProvider, id: string, detail: string) => [detail, outWords(accountOut(p, id, m))].filter(Boolean).join(" · ");
     for (const p of CHAT_PROVIDERS) {
       const own = m.accounts[accountKey(p, DEFAULT_ACCOUNT)];
       const signedIn = own ? own.signedIn : m.providers[p]?.signedIn;
-      out.push({ key: `${m.key}|${p}|${DEFAULT_ACCOUNT}`, machine: m, provider: p, account: DEFAULT_ACCOUNT, label: PROVIDER_INFO[p].name, detail: own?.account ?? PROVIDER_INFO[p].vendor, why: missing(p) ?? (signedIn === false ? "Not signed in" : null) });
+      out.push({ key: `${m.key}|${p}|${DEFAULT_ACCOUNT}`, machine: m, provider: p, account: DEFAULT_ACCOUNT, label: PROVIDER_INFO[p].name, detail: about(p, DEFAULT_ACCOUNT, own?.account ?? PROVIDER_INFO[p].vendor), why: missing(p) ?? (signedIn === false ? "Not signed in" : null) });
     }
     const others = Object.values(m.accounts)
       .filter((a): a is AgentAccount & { provider: ChatProvider } => CHAT_PROVIDERS.includes(a.provider as ChatProvider) && a.id !== DEFAULT_ACCOUNT)
-      .sort((a, b) => (KIND_ORDER[a.kind ?? "signin"] ?? 2) - (KIND_ORDER[b.kind ?? "signin"] ?? 2) || a.label.localeCompare(b.label));
+      .sort((a, b) => KIND_ORDER[a.kind ?? "signin"] - KIND_ORDER[b.kind ?? "signin"] || a.label.localeCompare(b.label));
     for (const a of others) {
       const name = PROVIDER_INFO[a.provider].name;
       const detail = a.kind === "endpoint" ? `Your own model · ${name}` : a.kind === "apikey" ? `API key, billed per use · ${name}` : `${name}${a.account ? ` · ${a.account}` : ""}`;
-      out.push({ key: `${m.key}|${a.provider}|${a.id}`, machine: m, provider: a.provider, account: a.id, label: a.label, detail, why: missing(a.provider) ?? (a.signedIn === false ? "Not signed in" : null) });
+      out.push({ key: `${m.key}|${a.provider}|${a.id}`, machine: m, provider: a.provider, account: a.id, label: a.label, detail: about(a.provider, a.id, detail), why: missing(a.provider) ?? (a.signedIn === false ? accountState(a, null, null).text : null) });
     }
   }
   return out;
@@ -68,7 +71,8 @@ const older = (machine: string) => (e: unknown): never => {
 /**
  * Duplicate chat: where the copy goes (any agent or account, on any machine), how its agent runs (the same as this
  * chat for the same agent and account, otherwise that agent's defaults, always shown), its folder and its name.
- * The same agent and account on this machine remember what this chat's agent remembers; any other reads it first.
+ * The same agent and account on this machine remember what this chat's agent remembers, and so do Claude Code and Codex
+ * on another of their own accounts here; any other reads it first.
  * Waits for the agent to finish a reply it's writing; one waiting for your answer to a request needs that answer first.
  * A group chat (`members`) is copied with all its agents on this machine (each remembers what it remembers), or to one
  * agent anywhere, which reads it first.
@@ -85,15 +89,25 @@ export function DuplicateDialog({ room, member, members, onClose }: { room: Room
   const list = useMemo(() => destinations([...machines].sort((a, b) => Number(b.key === sourceKey) - Number(a.key === sourceKey))), [machines, sourceKey]);
   const group = !!members;
   // A group chat's copy: these agents, on this machine (GROUP), unless one agent is picked.
-  const [pick, setPick] = useState(() => (group ? GROUP : (list.find((d) => d.key === ownKey && !d.why) ?? list.find((d) => !d.why))?.key ?? ownKey));
+  const [pick, setPick] = useState(() => {
+    if (group) return GROUP;
+    // The same account; while it can't answer, another of this agent's plans here, then the first place that can.
+    const mine = Object.values(source?.accounts ?? {}).filter((a) => a.provider === own.provider && (a.id === own.account || isPlan(a)));
+    const to = accountToStartOn(mine, own.account, (a) => accountOut(a.provider, a.id, source!) !== undefined)?.id ?? own.account;
+    return (list.find((d) => d.key === `${sourceKey}|${own.provider}|${to}` && !d.why) ?? list.find((d) => !d.why))?.key ?? ownKey;
+  });
   const asGroup = group && pick === GROUP;
   const target = asGroup ? undefined : list.find((d) => d.key === pick);
   const sameMachine = asGroup || (!!target && target.machine.key === sourceKey);
-  const sameAgent = !group && sameMachine && !!target && target.provider === own.provider && target.account === own.account;
+  const sameAccount = !group && sameMachine && !!target && target.provider === own.provider && target.account === own.account;
+  const itsOwn = (account: string) => target?.machine.accounts[accountKey(own.provider, account)]?.kind !== "endpoint";
+  const sameAgent = sameAccount || (!group && sameMachine && target?.provider === own.provider && (own.provider === "claude" || own.provider === "codex") && itsOwn(own.account) && itsOwn(target.account));
+  // A machine on an older Crosstalk would show other models there what's hidden from them here: it doesn't get it.
+  const hiddenStay = !!target && !sameMachine && !!source?.hub?.hides && !target.machine.hub?.hides;
   const agentName = target ? (target.account === DEFAULT_ACCOUNT ? PROVIDER_INFO[target.provider].name : target.label) : "";
   const ownName = group ? "An agent here" : PROVIDER_INFO[own.provider].name;
 
-  // How its agent runs: this chat's settings for the same agent and account, else that agent's defaults there.
+  // How its agent runs: this chat's settings when it goes on with what this one remembers, else that agent's defaults there.
   const [choice, setChoice] = useState<{ key: string; value: AgentChoice; note?: string } | null>(null);
   const [catalog, setCatalog] = useState<string | null>(null);
   useEffect(() => {
@@ -101,7 +115,7 @@ export function DuplicateDialog({ room, member, members, onClose }: { room: Room
     if (!target) return setChoice(null);
     const str = (v: unknown) => (typeof v === "string" ? v : "");
     if (sameAgent) {
-      setChoice({ key: target.key, value: { account: own.account, model: member.model ?? "", effort: str(member.config?.effort), helperModel: str(member.config?.helperModel), permissionMode: member.permissionMode } });
+      setChoice({ key: target.key, value: { account: target.account, model: member.model ?? "", effort: str(member.config?.effort), helperModel: str(member.config?.helperModel), permissionMode: member.permissionMode } });
       return;
     }
     let live = true;
@@ -153,8 +167,9 @@ export function DuplicateDialog({ room, member, members, onClose }: { room: Room
       let copy: Room;
       if (sameMachine) copy = await api<Room>("POST", `/api/chats/${room.id}/duplicate`, body, source?.conn).catch(older(source?.name ?? "This machine"));
       else {
-        // Another machine: read this chat here, have that machine's hub make the copy, then link to it from here.
-        const from = await api<ChatExport>("GET", `/api/chats/${room.id}/export`, undefined, source?.conn).catch(older(source?.name ?? "This machine"));
+        // Another machine: read this chat here, have that machine's hub make the copy, then link to it from here. What's
+        // hidden from other models goes only to one that keeps it hidden there.
+        const from = await api<ChatExport>("GET", `/api/chats/${room.id}/export${target.machine.hub?.hides ? "?hidden=1" : ""}`, undefined, source?.conn).catch(older(source?.name ?? "This machine"));
         // The source hub removes a title that quotes a hidden prompt. Don't restore it in the new folder's name.
         if (body.name === defaultName) body.name = `${from.chat.name.slice(0, 73)} (copy)`;
         copy = await api<Room>("POST", "/api/chats/duplicate", { ...body, from }, target.machine.conn).catch(older(target.machine.name));
@@ -351,7 +366,7 @@ export function DuplicateDialog({ room, member, members, onClose }: { room: Room
             ]}
           />
         ) : (
-          <ChoiceCards label="Folder" value="new" onChange={() => {}} options={[{ id: "new", label: "A new empty folder", help: `On ${target?.machine.name ?? "that machine"}. The files stay on ${source?.name ?? "this machine"}.` }]} />
+          <ChoiceCards label="Folder" value="new" onChange={() => {}} options={[{ id: "new", label: "A new empty folder", help: `On ${target?.machine.name ?? "that machine"}. The files stay on ${source?.name ?? "this machine"}.${hiddenStay ? ` So do messages hidden from other models: update Crosstalk on ${target.machine.name} to bring them.` : ""}` }]} />
         )}
       </div>
 

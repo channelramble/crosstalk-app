@@ -1,4 +1,4 @@
-import type { APIRequestContext, Page, WebSocketRoute } from "@playwright/test";
+import type { APIRequestContext, Locator, Page, WebSocketRoute } from "@playwright/test";
 import type { Member, Message, Room } from "@crosstalk/shared";
 import { test, expect, noHorizontalOverflow } from "./fixtures";
 
@@ -91,6 +91,51 @@ test("Top, beside Copy under a long message, goes to the message's first line; a
     await expect.poll(() => fromTop(page, "tm-3")).toBeLessThanOrEqual(24);
     await expect(page.getByText("My long message, paragraph 1.", { exact: false })).toBeInViewport();
     await noHorizontalOverflow(page);
+  } finally {
+    await s.cleanup();
+  }
+});
+
+/** How many rows an element's buttons stand in. */
+const rowsOf = (row: Locator) => row.getByRole("button").evaluateAll((all) => new Set(all.filter((b) => b.getClientRects().length).map((b) => Math.round(b.getBoundingClientRect().top))).size);
+
+test("on a phone, hiding a long reply takes no row of its own over it", async ({ page, request, token }) => {
+  const s = await chat(page, request, token, "A reply's actions");
+  try {
+    s.history.messages.push(s.message("human", "A short question."), s.message("agent", paragraphs("The long reply", 40)), s.message("human", "And more."));
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 740 });
+      await s.open();
+      const row = await openActions(page, "tm-2");
+      const hide = row.getByRole("button", { name: "Hide from other models", exact: true });
+      await expect(hide).toHaveText("Hide", { useInnerText: true });
+      expect((await hide.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await expect(row.getByRole("button", { name: "Rewind to here" })).toBeVisible();
+      await expect(row.getByRole("button", { name: TOP })).toBeVisible();
+      const rows = await rowsOf(row);
+      await hide.evaluate((b) => (b.style.display = "none"));
+      expect(rows).toBe(await rowsOf(row));
+      await page.reload();
+    }
+  } finally {
+    await s.cleanup();
+  }
+});
+
+test("a message from another chat has its actions in one level row", async ({ page, request, token }) => {
+  const s = await chat(page, request, token, "From another chat");
+  try {
+    s.history.messages.push(s.message("human", "The tests pass now.", { via: { hubId: "h", machine: "Mac mini", chatId: "r_other", chatName: "Release notes", agent: "Codex", hop: 1, kind: "message" } }));
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({ width, height: 740 });
+      await s.open();
+      // From a computer's width to a phone's in one step: the docked list goes a frame later.
+      if (width < 1000) await expect(page.locator(".app.docked")).toHaveCount(0);
+      const row = page.locator(".relay-actions");
+      await expect(row.getByRole("button")).toHaveCount(2);
+      expect(await rowsOf(row)).toBe(1);
+      await noHorizontalOverflow(page);
+    }
   } finally {
     await s.cleanup();
   }

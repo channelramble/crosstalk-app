@@ -416,7 +416,7 @@ describe("a settings change waiting for an agent's background job", () => {
     const [, second] = h.starts();
     expect(flag(second, "--model")).toBe("claude-opus-5-5");
     expect(flag(second, "--resume")).toBe(h.app.store.getMemberSession(h.member.id).sessionId as string);
-    expect(h.inputs().at(-1)).toStartWith("(Crosstalk waited for your 5-hour usage limit to reset, and the user asked you to carry on now. What you were taking up when the limit stopped you (your background work reporting back, say) is above");
+    expect(h.inputs().at(-1)).toStartWith("(Crosstalk waited for your 5-hour usage limit to reset, and the user asked you to carry on now. What you were taking up (your background work reporting back, say) is above: carry on with it");
     expect(h.app.store.getTurn(own.id)?.status).toBe("stopped");
   });
 });

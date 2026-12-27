@@ -1,10 +1,12 @@
 // "Hide from other models" (POST /api/messages/:id/hide): the person keeps a message, or an answer, from every model but
 // the one it was said to (or that wrote it). It stays in the chat, for them. A model that hasn't read it never gets it:
 // not when the chat is switched to it (switchAgent.ts), not in a group chat, a copy of the chat or Ask others, nor
-// through another chat's agent. What a model has read it can't unread, so hiding says who has it already.
+// through another chat's agent. What a model has read it can't unread, so hiding says who has it already, and the agent it
+// was said to is told to keep it to itself (engine/hidden.ts).
 //
 // One of the person's messages goes with what was answered to it: an answer gives away what was asked. An answer goes
-// alone. All that was hidden with one tap shares its time (Message.hiddenAt), so showing the message again shows the same.
+// alone, but for what quotes it. All that was hidden with one tap shares its time (Message.hiddenAt), so showing the
+// message again shows the same.
 
 import { lstatSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -20,24 +22,13 @@ const log = logger("hide");
 
 type Seen = Message & { seq: number };
 
-/**
- * A group copy starts with a "from" banner and ends its copied history at the last finished reply. Copied replies
- * have no turn. Use the sequence, as copying and posting a live message can happen in the same millisecond.
- */
-function copiedThrough(app: App, room: Room): number {
-  if (!room.chat?.group) return 0;
-  const row = app.store.db.query(`SELECT MAX(seq) AS last FROM messages
-    WHERE room_id = $room AND author_kind = 'agent' AND turn_id IS NULL
-      AND (SELECT json_extract(copy, '$.kind') FROM messages WHERE room_id = $room ORDER BY seq LIMIT 1) = 'from'
-      AND seq < COALESCE((SELECT MIN(seq) FROM messages WHERE room_id = $room AND turn_id IS NOT NULL), $end)`)
-    .get({ room: room.id, end: app.store.maxSeq(room.id) + 1 }) as { last: number | null };
-  return row.last ?? 0;
-}
-
 /** In a group, use who actually answered at the time. The lead may have changed or left the chat. */
-function originalTargets(app: App, m: Pick<Message, "roomId" | "mentions" | "id">) {
+function originalTargets(app: App, m: Pick<Message, "roomId" | "mentions" | "id" | "turnId">) {
   if (app.store.getRoom(m.roomId)?.chat?.group) {
     if (m.mentions.length) return m.mentions;
+    // An answer to what an agent asked on a card.
+    const asked = m.turnId ? app.store.getTurn(m.turnId) : null;
+    if (asked) return [asked.memberId];
     const ids = app.store.turnsFor(m.id).filter((t) => !t.origin || t.origin === "human").map((t) => t.memberId);
     if (ids.length) return [...new Set(ids)];
   }
@@ -47,12 +38,15 @@ function originalTargets(app: App, m: Pick<Message, "roomId" | "mentions" | "id"
 /**
  * What was answered to one of the person's messages: for each agent it was said to, its replies after it, up to the
  * person's next message for that agent (messages sent one after another are answered together), with the later parts of
- * those same replies; and in a group chat what other agents wrote in the same round (a review, a hand-off).
+ * those same replies; and in a group chat what other agents wrote in the same round (a review, a hand-off). And what came
+ * of those: replies that take their work up again (Turn.continues), the person's answers to what they asked on a card,
+ * and Crosstalk's lines about them.
  */
 function answersTo(app: App, m: Seen, copiedEnd: number) {
   const { store } = app;
   const after = store.afterForHide(m.roomId, m.seq);
-  const out = new Map<string, (typeof after)[number]>();
+  type Row = (typeof after)[number];
+  const out = new Map<string, Row>();
   const solo = !store.getRoom(m.roomId)?.chat?.group;
   // A group copy brings neither turns nor addressees. Its answers can be from a non-lead, a whole review
   // round or an agent that left. Follow the copied replies up to the next question, never into a live turn.
@@ -63,26 +57,44 @@ function answersTo(app: App, m: Seen, copiedEnd: number) {
     }
     return [...out.values()];
   }
-  // An answer copied from another agent has no member id. It still answers the prompt in the copy.
-  for (const id of m.hiddenFor?.length ? m.hiddenFor : originalTargets(app, m)) {
-    let answered = false;
-    for (const x of after) {
-      if (x.authorKind === "human") {
-        if (answered && (solo || originalTargets(app, x).includes(id))) break;
-      } else if (solo || x.memberId === id) {
-        answered = true;
-        out.set(x.id, x);
+  const turns = new Set<string>();
+  const rounds = new Set<string>();
+  const take = (x: Row) => {
+    out.set(x.id, x);
+    if (x.authorKind !== "agent") return;
+    if (x.turnId) turns.add(x.turnId);
+    if (x.chainId) rounds.add(x.chainId);
+  };
+  const answers = (seq: number, to: string[]) => {
+    // An answer copied from another agent has no member id. It still answers the prompt in the copy.
+    for (const id of to) {
+      let answered = false;
+      for (const x of after) {
+        if (x.seq <= seq) continue;
+        if (x.authorKind === "human") {
+          if (answered && (solo || originalTargets(app, x).includes(id))) break;
+        } else if (x.authorKind === "agent" && (solo || x.memberId === id)) {
+          // Once it's answered, a reply that takes up other work again isn't part of the answer.
+          if (answered && x.continues.length && !x.continues.some((t) => turns.has(t))) continue;
+          answered = true;
+          take(x);
+        }
       }
     }
-  }
-  const turns = new Set([...out.values()].map((x) => x.turnId).filter((t): t is string => !!t));
-  const rounds = new Set([...out.values()].map((x) => x.chainId).filter((c): c is string => !!c));
+  };
+  answers(m.seq, m.hiddenFor?.length ? m.hiddenFor : originalTargets(app, m));
+  // What goes on from a reply comes after it, so one look in order follows it all.
   for (const x of after) {
-    if (x.authorKind !== "agent" || !x.turnId || out.has(x.id)) continue;
-    if (turns.has(x.turnId) || rounds.has(x.chainId ?? "")) out.set(x.id, x);
+    if (!x.turnId || out.has(x.id)) continue;
+    if (!turns.has(x.turnId) && !x.continues.some((t) => turns.has(t)) && !(x.authorKind === "agent" && rounds.has(x.chainId ?? ""))) continue;
+    take(x);
+    if (x.authorKind === "human") answers(x.seq, originalTargets(app, x));
   }
   return [...out.values()];
 }
+
+/** Whether something quotes a reply: a line of Crosstalk's about its work, or the person's answer to what it asked on a card. */
+const quotes = (x: Pick<Message, "turnId" | "authorKind">, reply: Message) => !!reply.turnId && x.turnId === reply.turnId && x.authorKind !== "agent";
 
 /** Who has a message already though it wasn't said to them (nor by them), by the names the person knows them by. */
 function whoKnows(app: App, room: Room, m: Seen): string[] {
@@ -128,9 +140,10 @@ export function hideMessage(app: App, messageId: string, body: unknown): HideRes
   if (typeof hidden !== "boolean") throw new HttpError(400, "Say whether to hide it");
   if (!room.chat || found.authorKind === "system") throw new HttpError(400, "Only a message or an answer in a chat can be hidden");
   const m: Seen = { ...found, seq: store.messageSeq(found.id) };
-  const copiedEnd = copiedThrough(app, room);
-  const its = m.authorKind === "human" ? answersTo(app, m, copiedEnd) : [];
-  // When several prompts share one reply, keep it linked to a still-hidden prompt.
+  // The messages of a group chat's copy have no addressees here. (In a copy with one agent they're that agent's.)
+  const copiedEnd = room.chat.group ? store.copiedThrough(room.id) : 0;
+  const its = m.authorKind === "human" ? answersTo(app, m, copiedEnd) : store.afterForHide(room.id, 0).filter((x) => quotes(x, m));
+  // What goes with another message that stays hidden too (two prompts can share one reply) stays linked to that one.
   const shared = new Map<number, string[]>();
   let ids: string[];
   let at: number | null = null;
@@ -141,12 +154,17 @@ export function hideMessage(app: App, messageId: string, body: unknown): HideRes
     at = store.hiddenMessages(room.id).reduce((max, x) => Math.max(max, (x.hiddenAt ?? 0) + 1), Date.now());
   } else {
     ids = m.hiddenAt ? [m.id] : [];
-    // Only replies hidden by this tap are ours to show. A reply hidden separately stays hidden.
-    const own = new Set(its.filter((x) => m.hiddenAt && x.hiddenAt === m.hiddenAt).map((x) => x.id));
+    // Only what this tap hid is ours to show: all of it from its first message, else that message's own answers. (A copy
+    // has no turns to follow.) A reply hidden separately stays hidden.
+    const kept = store.hiddenMessages(room.id);
+    const tap = kept.filter((x) => x.hiddenAt === m.hiddenAt);
+    const same = tap[0]?.id === m.id ? tap.slice(1) : its.filter((x) => m.hiddenAt && x.hiddenAt === m.hiddenAt);
+    const own = new Set(same.map((x) => x.id));
+    const going = new Set(own);
     if (own.size) {
-      for (const other of store.hiddenMessages(room.id)) {
-        if (other.authorKind !== "human" || other.id === m.id || !other.hiddenAt) continue;
-        const keep = answersTo(app, other, copiedEnd).filter((x) => own.delete(x.id));
+      for (const other of kept) {
+        if (other.authorKind === "system" || other.id === m.id || going.has(other.id) || !other.hiddenAt) continue;
+        const keep = (other.authorKind === "human" ? answersTo(app, other, copiedEnd) : same.filter((x) => quotes(x, other))).filter((x) => own.delete(x.id));
         if (keep.length) shared.set(other.hiddenAt, [...(shared.get(other.hiddenAt) ?? []), ...keep.map((x) => x.id)]);
         if (!own.size) break;
       }
@@ -157,8 +175,9 @@ export function hideMessage(app: App, messageId: string, body: unknown): HideRes
     // A copied group's new members are not the original addressees. As for messages already hidden when
     // duplicated, none should get this on catching up, even if the lead or the member's handle matches.
     const copied = m.seq <= copiedEnd;
+    const asked = new Map([m, ...its].filter((x) => x.authorKind === "human").map((x) => [x.id, x]));
     store.db.transaction(() => {
-      store.hideMessages(ids, at, (id) => (copied ? [] : id === m.id && m.authorKind === "human" ? originalTargets(app, m) : null));
+      store.hideMessages(ids, at, (id) => (copied ? [] : asked.has(id) ? originalTargets(app, asked.get(id)!) : null));
       // Only change the link. Keep the original audience, including the empty audience of a copy.
       for (const [time, replies] of shared) {
         for (const id of replies) store.db.query("UPDATE messages SET hidden_at = ?, updated_at = ? WHERE id = ?").run(time, Date.now(), id);
@@ -172,29 +191,8 @@ export function hideMessage(app: App, messageId: string, body: unknown): HideRes
       if (hidden) void app.switches.records.refresh(x.id);
       else if (app.switches.records.path(x.id)) void app.switches.records.write(x.id);
     }
-    if (hidden) {
-      for (const id of ids) dropTextFile(room, id);
-      if (!copied) tellThose(app, room, m);
-    }
+    if (hidden) for (const id of ids) dropTextFile(room, id);
   }
   const messages = (ids.length ? ids : [m.id]).map((id) => store.getMessage(id)).filter((x): x is Message => !!x);
   return { messages, knows: whoKnows(app, room, m.seq <= copiedEnd ? { ...m, hiddenFor: [] } : m) };
-}
-
-/**
- * The agent that has it is told to keep it to itself: it could pass it on in a question to another agent, a helper's task, a
- * message to another chat, or a group chat's next reply. Said with its next turn.
- */
-function tellThose(app: App, room: Room, m: Seen) {
-  const { store, engine } = app;
-  const its = m.authorKind === "human" ? originalTargets(app, m) : m.memberId ? [m.memberId] : [];
-  for (const x of store.listMembers(room.id)) {
-    if (!its.includes(x.id) || m.seq > store.getLastSeen(x.id).seq) continue;
-    // It was said to the agent that was here before.
-    const list = takeoversOf(store.getMemberSession(x.id));
-    if (list.length && !knows(list, store.getLastSeen(x.id).seq, m)) continue;
-    // A carried reminder can itself be handed to another agent on a switch. It must never quote the hidden text.
-    const what = m.authorKind === "human" ? "their message" : "your answer";
-    engine.carry(x.id, `(The user keeps ${what} #${m.seq}${m.authorKind === "human" ? ", and what you answered to it," : ""} from other models. You may use it, but don't repeat or pass on what it says to anyone else: not to another agent or helper, not in a message to another chat${room.chat?.group ? ", and not in your replies here, which the other agents read" : ""}. No need to mention this.)`);
-  }
 }

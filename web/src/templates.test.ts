@@ -75,58 +75,52 @@ test("a template's row says what it sets, in a few words", () => {
   expect(templateLine(template())).toBe("Any agent");
   expect(templateLine(template({ agent: "codex", model: "gpt-5.5", effort: "xhigh", folder: "/Users/me/Projects/site/" }))).toBe("Codex · gpt-5.5 · Extra high · in site");
   expect(templateLine(template({ agent: "claude", effort: "weird" }))).toBe("Claude Code · weird");
+  expect(templateLine(template({ agent: "claude", model: "opus" }), "Work")).toBe("Claude Code (Work) · opus");
   // A folder without an agent; a model without one is never shown (the hub doesn't keep it).
   expect(templateLine(template({ folder: "~/notes", model: "x" }))).toBe("Any agent · in notes");
   expect(templatePreview("  Line one\n\nline   two ")).toBe("Line one line two");
   expect(templatePreview("a".repeat(130))).toBe(`${"a".repeat(119)}…`);
 });
 
-test("a template sets New chat's account, model and effort only as far as they fit there", () => {
-  const base = { account: "default", model: "claude-opus-5-5", effort: "high", permissionMode: "ask" as const, helperModel: "claude-sonnet-5" };
-  const here = { ownMachine: true, hasAccount: (id: string) => id === "work", mainReady: true };
+/** New chat on the template's own machine, with a second plan ("Work"), an API key and a model server. */
+const here = { ownMachine: true, account: (id: string) => ({ default: { label: "Main" }, work: { label: "Work" }, api: { label: "API key", kind: "apikey" as const }, qwen: { label: "Qwen local", kind: "endpoint" as const } })[id] };
+
+test("a template keeps the account ticked in New chat, unless it names one", () => {
+  const base = { account: "work", model: "claude-opus-5-5", effort: "high", permissionMode: "ask" as const, helperModel: "claude-sonnet-5" };
   // No agent: nothing of New chat's changes.
   expect(withTemplate(template({ model: "x" }), base, here)).toBe(base);
-  // Only a model: on the account New chat has, effort kept.
+  // Only a model, or an effort: on the account ticked, the rest kept.
   expect(withTemplate(template({ agent: "claude", model: "claude-sonnet-5" }), base, here)).toEqual({ ...base, model: "claude-sonnet-5" });
-  // Only an effort.
   expect(withTemplate(template({ agent: "claude", effort: "low" }), base, here)).toEqual({ ...base, effort: "low" });
   // An agent and nothing else: what New chat has.
   expect(withTemplate(template({ agent: "claude" }), base, here)).toEqual(base);
-  // Its own account, on its own machine: that account, and the base's choices for the other account go.
-  expect(withTemplate(template({ agent: "claude", account: "work" }), base, here)).toEqual({ ...base, account: "work", model: "", effort: "", helperModel: "" });
-  expect(withTemplate(template({ agent: "claude", account: "work", model: "m", effort: "low" }), base, here)).toEqual({ ...base, account: "work", model: "m", effort: "low", helperModel: "" });
-  // Once its account is gone, a model goes with the main sign-in, whose list it came from…
-  const onApiKey = { ...base, account: "api" };
-  expect(withTemplate(template({ agent: "claude", account: "gone", model: "m" }), onApiKey, here)).toEqual({ ...onApiKey, account: "default", model: "m", effort: "", helperModel: "" });
-  // …and without a model, New chat's own account and model stay: an effort alone doesn't need another account.
-  expect(withTemplate(template({ agent: "claude", account: "gone" }), onApiKey, here)).toEqual(onApiKey);
-  expect(withTemplate(template({ agent: "claude", effort: "low" }), onApiKey, here)).toEqual({ ...onApiKey, effort: "low" });
-  // The main sign-in isn't signed in: a chat there couldn't answer, so yours stay, with the template's effort.
-  const signedOut = { ...here, mainReady: false };
-  expect(withTemplate(template({ agent: "claude", model: "m", effort: "low" }), onApiKey, signedOut)).toEqual({ ...onApiKey, effort: "low" });
-  expect(withTemplate(template({ agent: "claude", account: "work", model: "m" }), onApiKey, signedOut)).toMatchObject({ account: "work", model: "m" });
-  // On another machine, its account and model are that machine's: yours stay, with its effort.
-  const elsewhere = { ...here, ownMachine: false };
-  expect(withTemplate(template({ agent: "claude", account: "work", model: "m" }), onApiKey, elsewhere)).toEqual(onApiKey);
-  expect(withTemplate(template({ agent: "claude", model: "m", effort: "low" }), base, elsewhere)).toEqual({ ...base, effort: "low" });
+  // It names one, Main too: that account, and what was picked for the other one goes.
+  expect(withTemplate(template({ agent: "claude", account: "default" }), base, here)).toEqual({ ...base, account: "default", model: "", effort: "", helperModel: "" });
+  expect(withTemplate(template({ agent: "claude", account: "api", model: "m", effort: "low" }), base, here)).toEqual({ ...base, account: "api", model: "m", effort: "low", helperModel: "" });
+  expect(withTemplate(template({ agent: "claude", account: "work", model: "m" }), base, here)).toEqual({ ...base, model: "m" });
   // New chat without helper models (none to clear).
   const plain = { account: "api", model: "a", effort: "b" };
-  expect(withTemplate(template({ agent: "codex", model: "gpt-5.5" }), plain, here)).toEqual({ account: "default", model: "gpt-5.5", effort: "" });
+  expect(withTemplate(template({ agent: "codex", account: "work", model: "gpt-5.5" }), plain, here)).toEqual({ account: "work", model: "gpt-5.5", effort: "" });
 });
 
-test("New chat says what of a picked template it doesn't use, and why", () => {
-  const here = { ownMachine: true, hasAccount: (id: string) => id === "work", mainReady: true };
-  const deploy = template({ agent: "codex", model: "gpt-linux", folder: "/home/me/site" });
+test("a template's model that can't be used leaves yours, with its effort, and New chat says why", () => {
+  const base = { account: "work", model: "claude-opus-5-5", effort: "high" };
+  const kept = { ...base, effort: "low" };
+  const used = (t: PromptTemplate, on = base, at = here) => ({ choice: withTemplate(t, on, at), note: templateNote(t, on.account, at, "Linux box") });
   // All of it is used: nothing to say.
-  expect(templateNote(deploy, here, "Linux box")).toBeNull();
-  expect(templateNote(template(), { ...here, ownMachine: false }, "Linux box")).toBeNull();
-  // On another machine.
-  expect(templateNote(deploy, { ...here, ownMachine: false }, "Linux box")).toBe("Its model and folder are for Linux box, so yours are used here.");
-  expect(templateNote(template({ agent: "codex", model: "gpt-linux" }), { ...here, ownMachine: false }, "Linux box")).toBe("Its model is for Linux box, so yours is used here.");
-  expect(templateNote(template({ folder: "/home/me/site" }), { ...here, ownMachine: false }, "Linux box")).toBe("Its folder is for Linux box, so yours is used here.");
-  // Its model needs the main sign-in, which isn't signed in; with its own account, it doesn't.
-  expect(templateNote(deploy, { ...here, mainReady: false }, "Mac mini")).toBe("Its model is for Codex's main account, which isn't signed in here, so yours is used.");
-  expect(templateNote(template({ agent: "codex", account: "work", model: "m" }), { ...here, mainReady: false }, "Mac mini")).toBeNull();
+  expect(used(template({ agent: "claude", model: "m", effort: "low", folder: "/home/me/site" }))).toEqual({ choice: { ...kept, model: "m" }, note: null });
+  // The account it was for is gone.
+  expect(used(template({ agent: "claude", account: "gone", model: "m", effort: "low" }))).toEqual({ choice: kept, note: "Its model was for an account that isn't on this machine anymore, so yours is used." });
+  expect(used(template({ agent: "claude", account: "gone", effort: "low" }))).toEqual({ choice: kept, note: null });
+  // The account ticked is a model server, with models of its own.
+  const server = { account: "qwen", model: "qwen3", effort: "" };
+  expect(used(template({ agent: "claude", model: "m" }), server)).toEqual({ choice: server, note: "Its model isn't one of Qwen local's, so yours is used." });
+  // On another machine, its account, model and folder are that machine's.
+  const elsewhere = { ...here, ownMachine: false };
+  expect(used(template({ agent: "claude", account: "api", model: "m", effort: "low" }), base, elsewhere)).toEqual({ choice: kept, note: "Its model is for Linux box, so yours is used here." });
+  expect(used(template({ agent: "claude", model: "m", folder: "/home/me/site" }), base, elsewhere).note).toBe("Its model and folder are for Linux box, so yours are used here.");
+  expect(used(template({ folder: "/home/me/site" }), base, elsewhere)).toEqual({ choice: base, note: "Its folder is for Linux box, so yours is used here." });
+  expect(used(template(), base, elsewhere).note).toBeNull();
 });
 
 test("an edit saves only what it changed; the agent goes with its account, model and effort", () => {

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { limitResetTime } from "@crosstalk/shared";
-import { usageResetLine, usageShareText } from "./usageWords";
+import { timeUntil, usageCards, usageResetLine, usageShareText } from "./usageWords";
 
 const NOW = new Date(2026, 9, 31, 10, 0).getTime();
 const MIN = 60_000;
@@ -17,6 +17,16 @@ test("a window's reset counts down in minutes, hours and days", () => {
   expect(usageResetLine(NOW + 24 * 60 * MIN - 1000, NOW)).toBe("Resets in 1 d");
   expect(usageResetLine(NOW + (3 * 24 * 60 - 20) * MIN, NOW)).toBe("Resets in 3 d");
   expect(usageResetLine(NOW + (2 * 24 * 60 + 5 * 60 - 20) * MIN, NOW)).toBe("Resets in 2 d 5 h");
+  // The short one beside a meter (an account's row, the agent's page) counts the same way.
+  expect(timeUntil(NOW + 2 * 60 * MIN - 1000, NOW)).toBe("2 h");
+  expect(timeUntil(NOW + (3 * 24 * 60 - 20) * MIN, NOW)).toBe("3 d");
+  expect(timeUntil(NOW, NOW)).toBe("now");
+});
+
+test("an account that's signed out has no card, whatever is still there of its figures", () => {
+  const usage = { claude: { provider: "claude" as const }, "claude:work": { provider: "claude" as const } };
+  const accounts = { claude: { provider: "claude" as const, id: "default", signedIn: false }, "claude:work": { provider: "claude" as const, id: "work", signedIn: true } };
+  expect(usageCards(usage, accounts, { claude: { signedIn: false } }).map((c) => c.key)).toEqual(["claude:work"]);
 });
 
 test("a reset that has gone by says when it was and how to see the share now, never \"Resets in now\"", () => {
