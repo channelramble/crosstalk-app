@@ -44,7 +44,7 @@
   --p-sh: 20px;
   --p-stroke: 1px;
 
-  --p-pad: 16px; --p-btn-pad: 4px 14px; --p-weight: 400; --p-button: var(--surface);
+  --p-pad: 16px; --p-btn-y: 4px; --p-btn-x: 14px; --p-weight: 400; --p-button: var(--surface);
   --p-bubble: var(--accent-2); --p-bubble-ink: var(--text);
   .settings-heading { color: var(--text); font-size: 20px; font-weight: 600; text-transform: none; letter-spacing: normal; }
   .settings-page-row { background: var(--surface); min-height: 62px; }

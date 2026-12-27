@@ -44,7 +44,7 @@
   --p-sh: 19px;
   --p-stroke: 0.5px;
 
-  --p-pad: 12px; --p-btn-pad: 3px 12px; --p-weight: 500;
+  --p-pad: 12px; --p-btn-y: 3px; --p-btn-x: 12px; --p-weight: 500;
   --p-shadow: 0 .5px 1.5px #0001; --p-button: var(--surface);
   --p-bubble: #0064cc; --p-bubble-ink: white; --p-bubble-code: #0004; --p-bubble-pad: 6px 12px;
   * { scrollbar-width: thin; scrollbar-color: var(--sep-strong) transparent; }

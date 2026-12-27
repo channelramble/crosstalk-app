@@ -47,13 +47,14 @@ targets:
   CrosstalkKitiOS:
     templates: [Kit, Device]
     platform: iOS
+    sources: [PrivacyInfo.xcprivacy]
   CrosstalkKitMac:
     templates: [Kit]
     platform: macOS
   CrosstalkiOS:
     templates: [Client, Device]
     platform: iOS
-    sources: [iOS, Extensions/Common, iOSIcons.xcassets]
+    sources: [iOS, Extensions/Common, iOSIcons.xcassets, PrivacyInfo.xcprivacy]
     dependencies:
       - target: CrosstalkKitiOS
       - target: CrosstalkWidgets
@@ -73,7 +74,7 @@ targets:
     templates: [Device]
     type: app-extension
     platform: iOS
-    sources: [Extensions/Share, Extensions/Common/Inbox.swift]
+    sources: [Extensions/Share, Extensions/Common/Inbox.swift, PrivacyInfo.xcprivacy]
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: app.crosstalk.ios$(CT_BUNDLE_SUFFIX).share
       INFOPLIST_FILE: Extensions/Share/Info.plist
@@ -85,7 +86,7 @@ targets:
     templates: [Device]
     type: app-extension
     platform: iOS
-    sources: [Extensions/Widgets, Extensions/Common]
+    sources: [Extensions/Widgets, Extensions/Common, PrivacyInfo.xcprivacy]
     settings:
       # A Live Activity works without an App Group. The optional groups.yml enables the other widgets.
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) CT_STANDALONE"

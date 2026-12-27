@@ -64,7 +64,7 @@
   .approval .a-head { color: var(--text); }
   .approval :is(.small, .help) { color: var(--text-2); }
   :is(.btn, .theme-collections button) {
-    min-height: var(--p-height); border-radius: var(--p-control); padding: var(--p-btn-pad); font-size: var(--p-label);
+    min-height: var(--p-height); border-radius: var(--p-control); padding: var(--p-btn-y) var(--p-btn-x); font-size: var(--p-label);
     border: var(--p-stroke) solid var(--p-border, var(--sep)); color: var(--text);
     background: var(--p-button, var(--surface-2)); font-weight: var(--p-weight, 550);
   }
@@ -72,6 +72,8 @@
     color: var(--accent-text); background: var(--accent); border-color: transparent;
   }
   .btn.ghost { background: transparent; border-color: transparent; color: var(--accent); }
+  /* A row that is only a text button: its words start where the other rows' do. */
+  .list-row > .btn.ghost:only-child { margin-inline-start: calc(-1 * var(--p-btn-x)); }
   .btn.danger { color: var(--red); background: var(--surface); }
   .btn.danger.solid { color: var(--surface); background: var(--red); }
   :is(.seg, .settings-tabs-row) { background: var(--surface-2); border-radius: var(--p-field); }

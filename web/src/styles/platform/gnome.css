@@ -44,7 +44,7 @@
   --p-sh: 26px;
   --p-stroke: 1px;
 
-  --p-pad: 16px; --p-btn-pad: 5px 16px; --p-weight: 650;
+  --p-pad: 16px; --p-btn-y: 5px; --p-btn-x: 16px; --p-weight: 650;
   --p-shadow: 0 1px 3px #0001; --p-bubble: var(--accent-2); --p-bubble-ink: var(--text);
   .settings-heading { color: var(--text); text-transform: none; letter-spacing: 0; font-size: 15px; font-weight: 700; }
   .list-group { overflow: hidden; }

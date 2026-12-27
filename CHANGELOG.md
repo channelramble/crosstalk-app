@@ -1,11 +1,20 @@
 # Changelog
 
+## 0.17.1
+
+- **The iPhone app through TestFlight.** With a paid developer account of your own, one command uploads the app for your own
+  devices: no cable, no 7 days, and with notifications at once, Crosstalk in the Share menu, widgets and a button for
+  Control Center. [The guide](https://github.com/channelramble/crosstalk-app/blob/main/docs/APPS.md#testflight) has the steps.
+- **The iPhone app has its icon.** It was a black square.
+- **An app's update** says what's new in plain, formatted words under its Update button.
+
 ## 0.17.0
 
 - **Crosstalk as an app of its own** on Mac, Windows, Linux, Android, iPhone and iPad, next to the web app: with your
   system's own chat list, menus, share sheet, files and notifications, in its look or in your theme. Get it in **Settings →
   This device → Get the app**. New features reach it with the web app, when your computer updates. When the app itself has
-  an update, Settings offers it. [The guide](docs/APPS.md) has the steps for each system.
+  an update, Settings offers it. [The guide](https://github.com/channelramble/crosstalk-app/blob/main/docs/APPS.md)
+  has the steps for each system.
 - **Notifications in the apps** offer Approve and Deny only when they show the whole request. A longer one opens its chat.
   One from another of your computers says which, and goes away once you've answered.
 - **The system's text size** counts in the apps too, up to the largest accessibility sizes.

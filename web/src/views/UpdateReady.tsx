@@ -8,7 +8,7 @@ import { ArrowUpCircle, X } from "lucide-react";
 import { installWords, updateWords, type HubUpdate, type UpdateInstall } from "@crosstalk/shared";
 import { api, type Connection } from "../api";
 import { machineName, useMachines, useStore } from "../store";
-import { Dialog } from "../ui";
+import { Dialog, Markdown } from "../ui";
 import { saidLater, sayLater, useUpdate } from "../updates";
 
 export function UpdateReady() {
@@ -72,6 +72,20 @@ export function UpdateReady() {
         </button>
       </span>
     </section>
+  );
+}
+
+const NO_HANDLES: string[] = [];
+
+/** What's new in the version on offer, of Crosstalk or of an app: its release notes, in a box that scrolls by itself. */
+export function WhatsNew({ version, notes }: { version: string; notes: string }) {
+  return (
+    <div className="machine-update-notes">
+      <div className="machine-update-notes-title">What's new in {version}</div>
+      <div className="machine-update-notes-text" tabIndex={0} role="group" aria-label={`What's new in ${version}`}>
+        <Markdown text={notes} handles={NO_HANDLES} />
+      </div>
+    </div>
   );
 }
 

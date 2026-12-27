@@ -159,6 +159,14 @@ test("exercise the release collector, final checksums, signing and verified carr
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("the newest release notes only have whole addresses in their links", () => {
+  // Crosstalk shows them too, and there a path is a file in the chat's folder.
+  const [, ...sections] = readFileSync(join(root, "CHANGELOG.md"), "utf8").split(/^## /m);
+  for (const section of sections.slice(0, 2)) {
+    for (const [, link] of section.matchAll(/\]\(([^)]+)\)/g)) expect(link).toMatch(/^https:/);
+  }
+});
+
 test("absent signed APK and partial platform results never promote a raw build", async () => {
   const dir = mkdtempSync(join(tmpdir(), "partial-apps-"));
   try {

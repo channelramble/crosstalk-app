@@ -31,6 +31,7 @@ test("the owner opts into Apple delivery, each device registers itself, and no m
     const api = (method: string, body?: object) => fetch(endpoint,{method,headers:{authorization:"Bearer "+token,
       "content-type":"application/json"},body:body ? JSON.stringify(body) : undefined});
     expect((await fetch(endpoint)).status).toBe(401);
+    await app.push.init();
     expect(await (await api("GET")).json()).toEqual({configured:false,subscribed:false});
     expect((await api("PUT",{keys,deviceToken})).status).toBe(409);
     writeFileSync(file,JSON.stringify({keyId:"A".repeat(10),teamId:"B".repeat(10),topic:"invalid.sample",
@@ -39,9 +40,11 @@ test("the owner opts into Apple delivery, each device registers itself, and no m
     if (process.platform !== "win32") {
       chmodSync(file,0o644);
       expect(() => ApplePush.load(file)).toThrow("Restrict");
+      expect(await (await api("GET")).json()).toEqual({configured:false,subscribed:false});
       chmodSync(file,0o600);
     }
-    await app.push.init();
+    // The hub that was running all along reads it.
+    expect(await (await api("GET")).json()).toEqual({configured:true,subscribed:false});
     expect((await api("PUT",{keys,deviceToken:"bad"})).status).toBe(400);
     expect(await (await api("PUT",{keys,deviceToken})).json()).toEqual({configured:true,subscribed:true});
     const note = {title:"Herbs",body:"Plant basil",url:"./#/room/garden",room:"garden",tag:"task_plant"};

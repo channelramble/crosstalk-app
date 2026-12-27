@@ -1,7 +1,7 @@
 import { ApplePush } from "./applePush";
 import { pushPayload, type SubscriptionKeys } from "./pushPayload";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Store } from "./db";
 import { HOME } from "./config";
@@ -136,8 +136,22 @@ export class Push {
   }
 
   private apple: ApplePush | null = null;
+  private appleRead = 0;
+
+  /** The owner's key for the iPhone app. One that's put in, replaced or removed later counts without a restart. */
+  private loadApple() {
+    const file = join(HOME, "apple-push.json");
+    const changed = statSync(file, { throwIfNoEntry: false })?.ctimeMs ?? 0;
+    if (changed === this.appleRead) return;
+    this.appleRead = changed;
+    this.apple = null;
+    if (!changed) return;
+    try { this.apple = ApplePush.load(file); }
+    catch { log.warn("Apple push is off. Check the configuration and restrict its permissions to the owner."); }
+  }
 
   appleStatus(deviceId: string) {
+    this.loadApple();
     const row = this.store.db.query("SELECT 1 FROM push_subs WHERE device_id=? AND endpoint LIKE 'apns:%'").get(deviceId);
     return {configured: !!this.apple, subscribed: !!row};
   }
@@ -158,11 +172,7 @@ export class Push {
   }
 
   async init() {
-    const appleFile = join(HOME, "apple-push.json");
-    if (existsSync(appleFile)) {
-      try { this.apple = ApplePush.load(appleFile); }
-      catch { log.warn("Apple push is off. Check the configuration and restrict its permissions to the owner."); }
-    }
+    this.loadApple();
     const path = join(HOME, "vapid.json");
     if (existsSync(path)) {
       this.keys = JSON.parse(readFileSync(path, "utf8"));

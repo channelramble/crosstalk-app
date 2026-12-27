@@ -5540,6 +5540,14 @@ a.get-repo {
   padding-top: 10px;
   border-top: 1px solid var(--sep);
 }
+/* An app's update: the version beside its button, and the notes under both. */
+.app-update {
+  flex-wrap: wrap;
+}
+.app-update .machine-update-notes {
+  flex: 0 0 100%;
+  margin-top: 0;
+}
 .machine-update-notes-title {
   font-size: 12px;
   font-weight: 600;

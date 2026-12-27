@@ -89,6 +89,8 @@ For a paid team, choose one of these optional configurations in `native/apple` b
 
 To run on your own device, follow [the steps for iPhone and iPad](APPS.md#iphone-and-ipad). `CT_NAME` gives the app and its extensions identifiers of your own, `app.crosstalk.ios.yourname` and below. `Scripts/prepare.sh` keeps this name and the team you choose in Xcode in `Version.xcconfig`, which Git ignores, so the project can be generated again.
 
+`Scripts/testflight.py` builds the `push.yml` configuration for [TestFlight](APPS.md#testflight) from the current commit and uploads it, for testers inside your own team. With `--check` it stops before the upload. It passes the App Group, the Keychain group and `CT_UPDATES=testflight`, which makes the app leave its updates to TestFlight.
+
 The downloadable IPA is unsigned. Opening it in Safari does not install it. When signing an existing IPA, provide matching profiles for the app and embedded Live Activities extension. Sign frameworks and the extension before the containing app. Keep bundle identifiers stable across updates.
 
 Run these development checks from the repository root.

@@ -6,11 +6,9 @@ import { useEffect, useState } from "react";
 import { installWords, updateWords, type UpdateStatus } from "@crosstalk/shared";
 import { api, ApiError } from "../api";
 import { useMachines, type Machine } from "../store";
-import { Markdown, timeAgo } from "../ui";
+import { timeAgo } from "../ui";
 import { noteUpdate, useUpdate } from "../updates";
-import { InstallProgress, RestartNow } from "./UpdateReady";
-
-const NO_HANDLES: string[] = [];
+import { InstallProgress, RestartNow, WhatsNew } from "./UpdateReady";
 
 export function MachineUpdates() {
   const machines = useMachines((m) => m.list);
@@ -120,14 +118,7 @@ function MachineUpdate({ machine: m, named }: { machine: Machine; named: boolean
           </div>
         )}
       </div>
-      {open && available && status?.notes && (
-        <div className="machine-update-notes">
-          <div className="machine-update-notes-title">What's new in {available}</div>
-          <div className="machine-update-notes-text" tabIndex={0} role="group" aria-label={`What's new in ${available}`}>
-            <Markdown text={status.notes} handles={NO_HANDLES} />
-          </div>
-        </div>
-      )}
+      {open && available && status?.notes && <WhatsNew version={available} notes={status.notes} />}
     </section>
   );
 }

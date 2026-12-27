@@ -73,6 +73,34 @@ With a free Apple ID the app stops opening after 7 days, until you press **Run**
 `xcodegen generate` in the same folder, then press **Run**: your name and team are kept. If you already have a way to sign
 apps, each release also has an unsigned `.ipa`.
 
+#### TestFlight
+
+With a paid developer account the app installs and updates like any other, without a cable or the 7 days. It also has
+everything: notifications at once, Crosstalk in the Share menu, widgets and a button for Control Center. Only people in your
+own developer team can install it.
+
+1. Add your Apple ID in Xcode's settings, under the accounts.
+2. In the folder `native/apple`, with a word of your own and the team ID that
+   [your developer account](https://developer.apple.com/account) shows under Membership:
+
+   ```sh
+   CT_NAME=yourname CT_TEAM=ABCDE12345 python3 Scripts/testflight.py
+   ```
+
+   The first time it stops twice, and says what to add on Apple's website: the App Group, then the app in App Store Connect.
+   Run it again after each.
+3. In [App Store Connect](https://appstoreconnect.apple.com), open the app's **TestFlight** page, add a group under
+   **Internal Testing** with automatic distribution, and add yourself to it.
+4. On the iPhone, get **TestFlight** from the App Store, accept the invitation and install Crosstalk.
+5. For notifications at once, add a key for the Apple Push Notifications service (APNs) under **Keys** in your developer
+   account and download it. Then, on the computer Crosstalk runs on:
+
+   ```sh
+   CT_NAME=yourname CT_TEAM=ABCDE12345 python3 Scripts/testflight.py --push-key ~/Downloads/AuthKey_ABC123DEFG.p8
+   ```
+
+A build works for 90 days. To update, run `git pull` and the command from step 2 again.
+
 ## Pair it
 
 1. On your computer, open Crosstalk in the browser: **Settings → This device → Paired devices → Pair a new device**. Or run
@@ -93,7 +121,7 @@ turn them off there, or each one comes twice.
 | Windows | At once, from the system tray | None |
 | Linux | At once. With all its windows closed, only if you allow it there | None |
 | Android | At once, through your phone's push service or a background connection you can turn on | The same |
-| iPhone, iPad | Now and then, when iOS lets it look, and only for requests | The same. The web app gets them at once |
+| iPhone, iPad | Now and then, when iOS lets it look, and only for requests. At once from [TestFlight](#testflight) with a push key | The same. The web app gets them at once |
 
 A request that fits into the notification can be approved or denied right there. A longer one opens its chat.
 
@@ -105,7 +133,8 @@ app takes over its colours, and themes with a style of their own draw the whole 
 ## Updates
 
 **Settings → This device → This app** shows the installed version and offers a newer one. The app downloads it, checks its
-signature and hands it to your system. You confirm the installation there. Afterwards, quit Crosstalk and open it again.
+signature and hands it to your system. You confirm the installation there. Afterwards, quit Crosstalk and open it again. An
+app from TestFlight gets its updates there.
 
 ## If something doesn't work
 

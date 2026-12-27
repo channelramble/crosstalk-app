@@ -10,7 +10,7 @@ for (const [platform, target] of targets) test("manual app update for " + target
   test.skip(!/-390$/.test(test.info().project.name), "Once per engine at phone width");
   const version = "1.1.0";
   const file = { name: appFiles(version)[target], size: 300, sha256: "a".repeat(64) };
-  const offer = { version, minHub: "0.1.0", tag: "v0.19.2", notes: "Faster startup.", files: { [target]: file } };
+  const offer = { version, minHub: "0.1.0", tag: "v0.19.2", notes: "- **Faster startup.** [The guide](https://example.com/guide)\n  has the steps.", files: { [target]: file } };
   let response = { ...offer, version: "1.0.0", files: {} };
   let refresh = false;
   await page.route("**/api/native*", async route => {
@@ -49,11 +49,54 @@ for (const [platform, target] of targets) test("manual app update for " + target
   await expect(area.getByRole("status")).toContainText("Couldn't look for a newer app.");
   response = offer;
   await check.click();
-  await expect(area.getByRole("status")).toContainText(offer.notes);
+  await expect(area.getByRole("status")).toContainText("Crosstalk 1.1.0");
+  // The notes read like the hub's own, without their formatting marks.
+  const notes = area.getByRole("group", { name: "What's new in 1.1.0" });
+  await expect(notes).toContainText("Faster startup. The guide has the steps.");
+  await expect(notes.getByRole("link", { name: "The guide" })).toHaveAttribute("href", "https://example.com/guide");
+  // They run under the button, as wide as the row, and the words of the last row line up with the others'.
+  const place = await area.evaluate((el) => {
+    const words = (text: string) => {
+      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let node = walk.nextNode(); node; node = walk.nextNode()) if (node.textContent === text) {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getBoundingClientRect();
+      }
+      throw Error("No " + text);
+    };
+    const [box, button] = [".machine-update-notes", ".btn.primary"].map((s) => el.querySelector(s)!.getBoundingClientRect());
+    return { below: box.top - button.bottom, right: box.right - button.right, indent: words("Sign out of this app").left - words("Crosstalk").left };
+  });
+  expect(place.below).toBeGreaterThanOrEqual(0);
+  expect(Math.abs(place.right)).toBeLessThanOrEqual(1);
+  expect(Math.abs(place.indent)).toBeLessThanOrEqual(2);
   const actions = () => page.evaluate(() => Reflect.get(window, "updateActions"));
   expect(await actions()).toEqual([]);
   await area.getByRole("button", { name: "Update", exact: true }).click();
   expect(await actions()).toEqual([{ t: "setting", act: "native.update", value: offer.tag }]);
+});
+
+test("an app from TestFlight leaves its updates to TestFlight", async ({ page, token }) => {
+  test.skip(!/-390$/.test(test.info().project.name), "Once per engine at phone width");
+  let asked = 0;
+  await page.route("**/api/native*", (route) => (asked++, route.fulfill({ status: 503, json: { error: "offline" } })));
+  await page.addInitScript((token) => {
+    Object.defineProperty(window, "crosstalkNative", { value: {
+      platform: "ios", protocol: 1, draws: ["bar", "list", "tabs"], can: ["update.testflight"],
+      app: { version: "1.0.1", build: 1 }, device: { name: "Phone", os: "Test" },
+      look: { scheme: "light", textScale: 1, contrast: false, reduceMotion: true, reduceTransparency: false }, post() {},
+    } });
+    window.crosstalkNativeSession = { t: "session", machines: [{ key: "", url: location.origin, token, name: "Studio", home: true }] };
+  }, token);
+  await page.goto("/");
+  await page.waitForFunction(() => !!window.crosstalkNativeReceive);
+  await page.evaluate(() => window.crosstalkNativeReceive!(JSON.stringify({ t: "go", url: "#/settings/device" })));
+  const area = page.locator("#this-app + .list-group");
+  await expect(area).toContainText("Version 1.0.1");
+  await expect(area).toContainText("Updates come through TestFlight.");
+  await expect(area.getByRole("button", { name: "Check now" })).toHaveCount(0);
+  expect(asked).toBe(0);
 });
 
 const browsers = {

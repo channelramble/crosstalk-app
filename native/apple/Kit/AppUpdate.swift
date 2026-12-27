@@ -8,7 +8,9 @@ struct AppUpdate: Sendable {
     static let target = "macos"
     static let name = "Crosstalk-macos.zip"
     #else
-    static let target = "ios-unsigned"
+    /// A build uploaded with Scripts/testflight.py gets its updates there. No release has a file for it.
+    static let target = Bundle.main.object(forInfoDictionaryKey: "CTUpdates") as? String == "testflight"
+        ? "testflight" : "ios-unsigned"
     static let name = "Crosstalk-ios-unsigned.ipa"
     #endif
     enum Failure: Error { case invalid }

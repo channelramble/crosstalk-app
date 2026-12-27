@@ -56,7 +56,7 @@ def mac_icons(project):
     (app / "Contents.json").write_text(json.dumps({"images": images, "info": info}))
 
 
-def stage(work, platform, revision):
+def stage(work, platform, revision, spec="project.yml", env=None):
     # No local projects, profiles, derived data, untracked resources or personal IDE state.
     snapshot = work / "sources.zip"
     subprocess.run(["git", "archive", "--format=zip", "-o", snapshot, revision,
@@ -66,8 +66,8 @@ def stage(work, platform, revision):
         archive.extractall(work)
     project = work / "native/apple"
     if platform == "ios":
-        # Use exactly the default project, including its generated iOS artwork.
-        subprocess.run(["xcodegen", "generate", "--no-env"], cwd=project, check=True)
+        # Use exactly the project in the repository, including its generated iOS artwork.
+        subprocess.run(["xcodegen", "generate", "--no-env", "--spec", spec], cwd=project, check=True, env=env)
         return project
     mac_icons(project)
     spec = json.loads(subprocess.check_output(["xcodegen", "dump", "--type", "json", "--no-env"], cwd=project))
@@ -143,8 +143,11 @@ def validate(app, platform, version, number):
             require(not mac or info.get("LSFileQuarantineEnabled") is True, "Missing macOS quarantine")
             require(info["CFBundleIdentifier"] == "app.crosstalk." + platform, "Unexpected application identifier")
             require("CFBundleIconFile" in info if mac else "CFBundleIcons" in info, "Missing application icon")
+            # A single colour takes a few hundred bytes.
+            require(mac or (app / "AppIcon60x60@2x.png").stat().st_size > 3000, "Blank application icon")
             if not mac:
                 require(set(info["UIDeviceFamily"]) == {1, 2}, "Missing phone or tablet support")
+                require(info.get("CTUpdates") == "", "This archive's updates don't come from TestFlight")
         binary = (base / "MacOS" if mac else base) / info["CFBundleExecutable"]
         check_arches(binary)
     if mac:

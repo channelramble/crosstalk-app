@@ -44,7 +44,7 @@
   --p-sh: 32px;
   --p-stroke: 1px;
 
-  --p-pad: 18px; --p-btn-pad: 10px 20px; --p-border: transparent;
+  --p-pad: 18px; --p-btn-y: 10px; --p-btn-x: 20px; --p-border: transparent;
   --p-sheet: var(--surface); --p-button: var(--accent-2);
   --p-bubble: var(--accent-2); --p-bubble-ink: var(--text);
   .msg.human .bubble { border-end-end-radius: 6px; }

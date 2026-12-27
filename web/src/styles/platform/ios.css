@@ -44,7 +44,7 @@
   --p-sh: 31px;
   --p-stroke: 0.5px;
 
-  --p-pad: 16px; --p-btn-pad: 8px 18px; --p-switch: #248a3d;
+  --p-pad: 16px; --p-btn-y: 8px; --p-btn-x: 18px; --p-switch: #248a3d;
   --p-sheet: var(--surface-2); --p-border: transparent; --p-weight: 600;
   --p-bubble: #0062cf; --p-bubble-ink: white; --p-bubble-code: #0004; --p-bubble-pad: 9px 14px;
   .btn:not(.primary,.danger,.ghost) { color: var(--accent); background-color: var(--accent-2); }
