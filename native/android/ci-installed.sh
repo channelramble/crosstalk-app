@@ -44,5 +44,6 @@ for attempt in {1..10}; do
         exit 0
     fi
 done
-echo 'The installed app did not reach the pairing form.' >&2
+echo 'The installed app did not reach the pairing form. On the screen:' >&2
+grep -oE 'text="[^"]+"' "$scratch/window" >&2 || echo 'nothing with words' >&2
 exit 1

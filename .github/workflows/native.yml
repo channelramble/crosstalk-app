@@ -138,19 +138,9 @@ jobs:
           test -s build/outputs/apk/release/Crosstalk-release-unsigned.apk
       - name: Prepare the disposable Android emulator
         id: avd
-        run: |
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-          # The emulator wants over 7 GB free for the phone's storage, whatever size it's given. None of this is used here.
-          sudo rm -rf "$ANDROID_HOME/ndk" /usr/share/dotnet /opt/hostedtoolcache/CodeQL /opt/ghc /usr/local/.ghcup
-          df -h "$HOME"
-          # avdmanager and the emulator look for it in different folders here unless they're told.
-          export ANDROID_AVD_HOME="$HOME/.android/avd"
-          mkdir -p "$ANDROID_AVD_HOME"
-          sdkmanager 'emulator' 'system-images;android-35;google_apis;x86_64'
-          echo no | avdmanager create avd -n preview -k 'system-images;android-35;google_apis;x86_64' --device pixel_6
-          # Keep phone-sized layout with less work for the software renderer.
-          sed -i -E 's/^hw.lcd.width *=.*/hw.lcd.width=720/;s/^hw.lcd.height *=.*/hw.lcd.height=1560/;s/^hw.lcd.density *=.*/hw.lcd.density=300/;s/^skin.name *=.*/skin.name=720x1560/' "$ANDROID_AVD_HOME/preview.avd/config.ini"
-        shell: bash
+        env:
+          CT_ANDROID_RUNNER: ${{ runner.environment }}
+        run: bash native/android/ci-avd.sh
       - name: Test pairing, notifications, restart and sign-out
         env:
           CT_ANDROID_RUNNER: ${{ runner.environment }}

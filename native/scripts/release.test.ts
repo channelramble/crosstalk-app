@@ -185,6 +185,10 @@ test("optional jobs are bounded and only started desktop packages can be collect
   for (const kind of ["deb", "flatpak"]) {
     expect(commands("linux")).toMatch(new RegExp("package-smoke[.]sh " + kind + "[^\\n]*\\nmv stage-" + kind));
   }
-  expect(commands("android")).toContain("ci-emulator.sh release");
+  expect(commands("android")).toMatch(/ci-avd[.]sh\nbash \S+ci-emulator[.]sh release/);
+  // One emulator for the previews and the release. The release's own once had a narrower screen, with the code's field below it.
+  for (const file of ["native.yml", "release.yml"]) {
+    expect(readFileSync(join(root, ".github/workflows", file), "utf8")).not.toContain("avdmanager");
+  }
   expect(commands("android-sign")).not.toContain("ci-emulator");
 });
