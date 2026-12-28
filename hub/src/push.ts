@@ -1,4 +1,5 @@
 import { ApplePush } from "./applePush";
+import { WorkActivities } from "./workActivity";
 import { pushPayload, type SubscriptionKeys } from "./pushPayload";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -36,6 +37,10 @@ export interface PushNote {
 
 export type NoteEvent = { t: "note"; note: PushNote } | { t: "withdraw"; tag: string };
 export type PushPayload = PushNote | Extract<NoteEvent, { t: "withdraw" }>;
+/** How a device of Apple's is kept among the subscriptions: its token, after what it is. */
+const APPLE = "apns:";
+const APPLE_WATCH = "apns.watch:";
+const APPLE_ROW = `(endpoint LIKE '${APPLE}%' OR endpoint LIKE '${APPLE_WATCH}%')`;
 type Tally = { sent: number; failed: number };
 type Subscription = { endpoint: string; device_id: string };
 type Finish = (outcome: "got" | "push" | "cancel") => void;
@@ -133,10 +138,13 @@ export class Push {
       heard_at INTEGER NOT NULL,
       last_ok_at INTEGER
     )`);
+    this.work = new WorkActivities(store, () => this.apple);
   }
 
   private apple: ApplePush | null = null;
   private appleRead = 0;
+  /** The iPhone apps' Live Activities. */
+  readonly work: WorkActivities;
 
   /** The owner's key for the iPhone app. One that's put in, replaced or removed later counts without a restart. */
   private loadApple() {
@@ -152,18 +160,19 @@ export class Push {
 
   appleStatus(deviceId: string) {
     this.loadApple();
-    const row = this.store.db.query("SELECT 1 FROM push_subs WHERE device_id=? AND endpoint LIKE 'apns:%'").get(deviceId);
+    const row = this.store.db.query(`SELECT 1 FROM push_subs WHERE device_id=? AND ${APPLE_ROW}`).get(deviceId);
     return {configured: !!this.apple, subscribed: !!row};
   }
 
   unregisterApple(deviceId: string) {
-    const rows = this.store.db.query("SELECT endpoint FROM push_subs WHERE device_id=? AND endpoint LIKE 'apns:%'").all(deviceId) as {endpoint:string}[];
+    const rows = this.store.db.query(`SELECT endpoint FROM push_subs WHERE device_id=? AND ${APPLE_ROW}`).all(deviceId) as {endpoint:string}[];
     for (const row of rows) this.unsubscribe(row.endpoint);
   }
 
-  registerApple(deviceId: string, token: string, keys: SubscriptionKeys) {
+  /** `watch`: Apple knows the watch's app by a name of its own. */
+  registerApple(deviceId: string, token: string, keys: SubscriptionKeys, watch = false) {
     if (!this.apple || !this.store.getDevice(deviceId) || !/^(?:[a-fA-F0-9]{2}){16,256}$/.test(token)) return false;
-    const endpoint = "apns:" + token.toLowerCase();
+    const endpoint = (watch ? APPLE_WATCH : APPLE) + token.toLowerCase();
     const old = this.store.db.query("SELECT device_id,subscription_keys FROM push_subs WHERE endpoint=?").get(endpoint) as {device_id:string;subscription_keys:string} | null;
     if (old && old.device_id === deviceId && old.subscription_keys === JSON.stringify(keys)) return true;
     this.unregisterApple(deviceId);
@@ -213,6 +222,7 @@ export class Push {
     this.store.db.query("DELETE FROM push_notes WHERE endpoint IN (SELECT endpoint FROM push_subs WHERE device_id = ?)").run(deviceId);
     this.store.db.query("DELETE FROM push_subs WHERE device_id = ?").run(deviceId);
     this.store.db.query("DELETE FROM push_listeners WHERE device_id = ?").run(deviceId);
+    this.work.unfollow(deviceId);
     this.visible.delete(deviceId);
     this.streams.delete(deviceId);
     for (const finish of this.waiting.get(deviceId)?.values() ?? []) finish("cancel");
@@ -395,7 +405,8 @@ export class Push {
    */
   private async post(s: Subscription, note: PushPayload, noteId: number): Promise<"sent" | "gone" | "again" | "failed"> {
     try {
-      const apple = s.endpoint.startsWith("apns:");
+      const watch = s.endpoint.startsWith(APPLE_WATCH);
+      const apple = watch || s.endpoint.startsWith(APPLE);
       if (apple && !this.apple) return "gone";
       const jwt = apple ? null : await this.jwt(new URL(s.endpoint).origin);
       // A sign-out can happen while signing the request.
@@ -406,7 +417,7 @@ export class Push {
       const keys: SubscriptionKeys | null = row.keys && JSON.parse(row.keys);
       if (apple && !keys) return "gone";
       const body = keys && !apple ? pushPayload(note, keys) : undefined;
-      const res = apple ? await this.apple!.send(s.endpoint.slice(5), keys!, note, pushTopic(note.tag)) : await fetch(s.endpoint, {
+      const res = apple ? await this.apple!.send(s.endpoint.slice(s.endpoint.indexOf(":") + 1), keys!, note, pushTopic(note.tag), watch) : await fetch(s.endpoint, {
         redirect: "error",
         signal: AbortSignal.timeout(30_000),
         body,
@@ -459,6 +470,7 @@ export class Push {
 
   /** No more tries (the hub is stopping, or a test is done). */
   stopRetries() {
+    this.work.stop();
     for (const device of this.waiting.values()) for (const finish of device.values()) finish("cancel");
     for (const t of this.retries) clearTimeout(t);
     this.retries.clear();

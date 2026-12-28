@@ -21,5 +21,8 @@ native/linux/shell.py usr/lib/crosstalk/linux
 native/linux/debian/app.crosstalk.Linux.search-provider.ini usr/share/gnome-shell/search-providers
 web/public/icon.svg usr/share/crosstalk
 native/linux/updates.py usr/lib/crosstalk/linux
+native/linux/selfupdate.py usr/lib/crosstalk/linux
+native/linux/start.py usr/lib/crosstalk/linux
+native/linux/NEEDS usr/lib/crosstalk
 native/linux/debian/app.crosstalk.Linux.service usr/share/dbus-1/services
 native/linux/debian/app.crosstalk.Linux.metainfo.xml usr/share/metainfo

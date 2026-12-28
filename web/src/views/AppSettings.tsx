@@ -41,6 +41,7 @@ import { TipHeading } from "./Tip";
 import { AgentSetupSection } from "./AgentSetupSection";
 import { TemplatesSection } from "./TemplatesSection";
 import { ThemeSection } from "./ThemeSection";
+import { WatchSection } from "./WatchSection";
 import { SettingsIndex } from "./SettingsIndex";
 import { NameDialog } from "./SmallDialogs";
 import { choiceWords } from "../chatSettings";
@@ -354,7 +355,7 @@ function DevicePage() {
   return (
     <>
       {native && <AppPreferences />}
-      <GetApp />
+      <GetApp card />
       <h2 className="settings-heading" id="notifications">
         Notifications
       </h2>
@@ -384,6 +385,7 @@ function DevicePage() {
         Paired devices
       </h2>
       <DevicesSection />
+      <WatchSection />
     </>
   );
 }

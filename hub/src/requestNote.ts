@@ -38,4 +38,4 @@ export function requestNote(lead: string, a: Pick<Approval, "kind" | "title" | "
 }
 
 /** Characters that aren't seen, or turn around what's written after them: words with those can't be trusted at a glance. */
-const UNSEEN = /[\p{C}\u2028\u2029]/u;
+export const UNSEEN = /[\p{C}\u2028\u2029]/u;

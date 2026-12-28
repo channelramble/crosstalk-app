@@ -4,6 +4,13 @@ import SwiftUI
 import WebKit
 
 @main
+enum Start {
+    @MainActor static func main() {
+        if SelfUpdate.takesOver() { return }
+        CrosstalkApp.main()
+    }
+}
+
 struct CrosstalkApp: App {
     @NSApplicationDelegateAdaptor(MacDesktop.self) private var desktop
 
@@ -140,7 +147,7 @@ private struct Workspace: View {
                 updateChat()
             }
         })
-        .modifier(ConnectionPanel(hub))
+        .modifier(ConnectionPanel(hub, notes: false))
         .sheet(item: $files.preview) { item in
             MacPreview(item: item).onDisappear { item.finish() }
         }
@@ -225,7 +232,9 @@ private struct Workspace: View {
     }
 
     private var conversation: some View {
+        // Over the page, under the window's bar: an inset round the whole window would lie over the bar's buttons.
         WebPane(webView: hub.webView)
+            .overlay(alignment: .top) { ConnectionNotes(hub).allowsHitTesting(!inSheet).padding(.top, isWeb ? 44 : 0) }
     }
 
     private func updateChat() {
@@ -325,6 +334,20 @@ private struct PairView: View {
 extension Hub {
     func color(_ key: String) -> Color? {
         look?.mode == "theme" ? Color(rgb: look?.colors[key]) : nil
+    }
+
+    /// A state in words has the state's colour, as on the web: orange for what waits for the person, red for what failed.
+    /// The system's own orange is too light to read on a light sidebar.
+    func stateColor(_ state: String) -> Color? {
+        switch state {
+        case "waiting": color("warn") ?? Color(nsColor: Self.waits)
+        case "error": color("danger") ?? Color(nsColor: .systemRed)
+        default: nil
+        }
+    }
+    private static let waits = NSColor(name: nil) {
+        $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(srgbRed: 1, green: 0.7, blue: 0.36, alpha: 1)
+            : NSColor(srgbRed: 0.62, green: 0.29, blue: 0, alpha: 1)
     }
 }
 

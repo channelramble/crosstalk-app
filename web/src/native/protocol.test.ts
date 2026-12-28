@@ -6,7 +6,8 @@ import { fromApp, fromPage, isHost } from "@crosstalk/shared/native";
 const examples = join(import.meta.dir, "../../../native/protocol/fixtures");
 test("both endpoints recognize the shared examples, tolerate future fields and ignore unknown messages", () => {
   const app = new Set<string>(), page = new Set<string>();
-  for (const file of readdirSync(examples).filter(n => n.endsWith(".json"))) {
+  // (seal.json is no message: the keys and the sealed text that the watch and the hub are both tested with.)
+  for (const file of readdirSync(examples).filter(n => n.endsWith(".json") && n !== "seal.json")) {
     const example = JSON.parse(readFileSync(join(examples, file), "utf8"));
     if (fromApp(example)) app.add(example.t);
     if (fromPage(example)) page.add(example.t);

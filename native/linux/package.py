@@ -68,7 +68,8 @@ def deb(output, scratch):
     root = scratch / "deb"
     stage(root)
     dest = output / f"crosstalk_{VERSION}_all.deb"
-    subprocess.run(["dpkg-deb", "--root-owner-group", "--build", root, dest], check=True)
+    # The app unpacks its next version itself, and Python can read xz everywhere.
+    subprocess.run(["dpkg-deb", "-Zxz", "--root-owner-group", "--build", root, dest], check=True)
     subprocess.run(["dpkg-deb", "--info", dest], check=True)
     return dest
 

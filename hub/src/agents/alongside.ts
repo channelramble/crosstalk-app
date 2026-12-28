@@ -40,6 +40,8 @@ export const ALONGSIDE = {
   opencode: "Subagents run inside your reply. Give each its own files, so they can't collide with each other, you or the user, who may be working here too.",
   // No helpers, no jobs it hears back from, and no turn of its own. What's left: a message reaches it between steps (builtin.ts).
   builtin: "A message from the user can reach you between steps, and may be new work: answer it now, then carry on with what's left. Their newest instruction wins.",
+  // Its jobs say how it works (duet/turn.ts), and a message written meanwhile comes with its next call's answer.
+  duet: null,
   // The hub gives these no standing instructions at all (a group chat's briefing aside), and starts them on no background
   // work it knows of; only an older room can still hold one (Chats.provider).
   muse: null,

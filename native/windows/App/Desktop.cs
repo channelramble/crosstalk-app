@@ -44,20 +44,95 @@ internal static class Desktop
         }
         Installer.Listen(dispatcher);
         owner.Activated += (_, e) => dispatcher.TryEnqueue(() => Activate(e));
-        Shell.DiscardInstallers();
         Shell.DiscardShares();
         Preferences.Apply();
+        SelfUpdate.Launched(dispatcher);
         try { current = new SessionStore(new CredentialStore(Diagnostics.Folder)).Restore(); }
         catch { /* The visible window presents recovery for unreadable profiles. */ }
-        if (current != null && Preferences.Current.Notes) Notifications.Start(current, dispatcher);
+        string? how = Environment.GetCommandLineArgs() is [_, "--updated", var word] ? word : null;
+        trial = how == "none";
+        if (current != null && Preferences.Current.Notes && !trial) Notifications.Start(current, dispatcher);
         var primary = Open(show: false);
         try { ActivationRegistrationManager.RegisterForProtocolActivation("crosstalk", "", "Crosstalk", ""); }
         catch { /* A managed machine may disallow per-user protocol registration. */ }
+        if (!trial) Settle(primary);
+        NetworkChange.NetworkAddressChanged += NetworkChanged;
+        if (trial) return;
+        if (how != null) Reappear(primary, how);
+        else if (args.Kind != ExtendedActivationKind.StartupTask || tray?.Visible != true) Activate(args);
+    }
+
+    /// Setup opens a version that went in while the person quit, only to see that it starts. It shows nothing and closes again.
+    static bool trial;
+    internal static void EndTrial()
+    {
+        if (trial) Quit();
+    }
+
+    static void Settle(Shell primary)
+    {
         try { tray = new Tray(WindowNative.GetWindowHandle(primary)); }
         catch { tray = null; }
         RefreshOptions();
-        NetworkChange.NetworkAddressChanged += NetworkChanged;
-        if (args.Kind != ExtendedActivationKind.StartupTask || tray?.Visible != true) Activate(args);
+    }
+
+    /// Right after an update the app stands where it stood. Unless it was in front, it doesn't push itself there now.
+    static void Reappear(Shell shell, string how)
+    {
+        if (how == "hidden" && tray?.Visible == true) return;
+        if (how == "front") { Show(); return; }
+        var handle = WindowNative.GetWindowHandle(shell);
+        bool large = Preferences.Current.Maximized;
+        if (how == "small" || large)
+        {
+            // Windows can't open a full-size window without putting it in front: it waits in the taskbar.
+            var place = new Placement { Length = Marshal.SizeOf<Placement>() };
+            if (!GetWindowPlacement(handle, ref place)) { Show(); return; }
+            place.Flags = large ? 2 : 0; // WPF_RESTORETOMAXIMIZED
+            place.Show = 7; // SW_SHOWMINNOACTIVE
+            SetWindowPlacement(handle, ref place);
+            firstShow = false;
+            return;
+        }
+        shell.AppWindow.Show(false);
+        shell.AppWindow.MoveInZOrderAtBottom();
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Placement
+    {
+        public int Length, Flags, Show, MinX, MinY, MaxX, MaxY, Left, Top, Right, Bottom;
+    }
+    [DllImport("user32")] static extern bool GetWindowPlacement(nint handle, ref Placement place);
+    [DllImport("user32")] static extern bool SetWindowPlacement(nint handle, ref Placement place);
+
+    /// How the app's window stands, for the version that takes over.
+    internal static string Standing() => windows.FirstOrDefault() is not { AppWindow.IsVisible: true } shell ? "hidden"
+        : shell.InFront ? "front"
+        : shell.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized } ? "small"
+        : "behind";
+
+    /// Whether anyone would notice if the app closed for a moment, as far as its windows know. The pages are asked as well.
+    internal static bool OutOfUse() => !quitting && windows is [{ OutOfUse: true }];
+
+    internal static async Task<bool> Busy()
+    {
+        foreach (var window in windows.ToArray())
+            if (await window.Busy()) return true;
+        return !OutOfUse();
+    }
+
+    internal static void TellUpdate()
+    {
+        foreach (var window in windows.ToArray()) window.TellUpdate();
+    }
+
+    /// The person quits, from the tray or the menu. A newer version that waits for a quiet moment has it now.
+    internal static async void Leave()
+    {
+        try { await SelfUpdate.Leaving(); }
+        catch (Exception error) { Diagnostics.Failure(error); }
+        Quit();
     }
 
     static void NetworkChanged(object? sender, EventArgs args) => dispatcher?.TryEnqueue(() =>
@@ -81,7 +156,7 @@ internal static class Desktop
         try { ActivationRegistrationManager.UnregisterForStartupActivation("Crosstalk"); } catch { }
         try { Explorer.SetEnabled(false); } catch { }
         try { Microsoft.Windows.AppNotifications.AppNotificationManager.Default.UnregisterAll(); } catch { }
-        Shell.DiscardInstallers();
+        SelfUpdate.Discard();
         Shell.DiscardShares();
     }
 
@@ -167,6 +242,12 @@ internal static class Desktop
     public static void Show(Destination? target = null)
     {
         if (windows.FirstOrDefault() is not { } shell) return;
+        if (trial)
+        {
+            // The person opened it just then: it stays.
+            trial = false;
+            Settle(shell);
+        }
         shell.AppWindow.Show();
         shell.Activate();
         if (firstShow && Preferences.Current.Maximized && shell.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter size)
@@ -349,7 +430,7 @@ internal sealed partial class Shell
         if (!await Ask("Windows preferences", panel, "Save")) return;
         try
         {
-            Preferences.Save(p with { Notes = notices.IsOn, Startup = startup.IsOn, Shortcut = shortcut.IsOn, SendTo = sendTo.IsOn });
+            Preferences.Save(Preferences.Current with { Notes = notices.IsOn, Startup = startup.IsOn, Shortcut = shortcut.IsOn, SendTo = sendTo.IsOn });
             Desktop.RefreshOptions();
             if (notices.IsOn && !Notifications.Available)
                 await Ask("Notifications unavailable", Bridge.NoteHint(Notifications.Permission));

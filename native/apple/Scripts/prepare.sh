@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs in native/apple before every `xcodegen generate`: the version all apps share, and the iOS icon.
+# Runs in native/apple before every `xcodegen generate`: the version all apps share, and the icon of the iPhone and its watch.
 # For a build on your own device (docs/APPS.md) also the name from CT_NAME and the team you chose in Xcode.
 # Both are kept for the next time, in a file Git ignores.
 set -e
@@ -18,3 +18,4 @@ team=$(cat Crosstalk.xcodeproj/project.pbxproj Version.xcconfig 2>/dev/null |
 } > Version.xcconfig.new
 mv Version.xcconfig.new Version.xcconfig
 xcrun swift Scripts/icon.swift ../../web/public/icon-square-1024.png iOSIcons.xcassets/AppIcon.appiconset/icon.png
+cp iOSIcons.xcassets/AppIcon.appiconset/icon.png Watch/Assets.xcassets/AppIcon.appiconset/icon.png

@@ -2,11 +2,12 @@
 // limits is used, what the one that goes on is told of the chat, and which model it starts on. The switch itself is the
 // hub's (hub/src/switchAgent.ts).
 
-import { DEFAULT_ACCOUNT, PROVIDER_INFO, SERVICE_AGENTS, accountBeside, isPlan, isServiceOnlyAgent, limitModelScope, limitResetTime, limitsAll, outUntil, type AccountSpend, type AgentAccount, type AgentDefaults, type Member, type Message, type ModelOption, type Provider, type ServiceAgent, type SwitchPlan, type Unfinished, type UsageWindow } from "@crosstalk/shared";
+import { DEFAULT_ACCOUNT, PROVIDER_INFO, SERVICE_AGENTS, accountBeside, isDuet, isPlan, isServiceOnlyAgent, limitModelScope, limitResetTime, limitsAll, outUntil, type AccountSpend, type AgentAccount, type AgentDefaults, type Member, type Message, type ModelOption, type Provider, type ServiceAgent, type SwitchPlan, type Unfinished, type UsageWindow } from "@crosstalk/shared";
 import { accountKey, memberAccount } from "./accounts";
 import { accountState } from "./accountsList";
 import { ApiError } from "./api";
 import { serviceWhere, serviceWhereWords, type ServiceWhere } from "./chatIdentity";
+import { DUET_HELP } from "./duet";
 import { groupAgentOptions } from "./groupChat";
 import { listedModel } from "./models";
 import { usedOfLimit } from "./spend";
@@ -94,6 +95,10 @@ export function switchRows(input: SwitchInput): SwitchTo[] {
     for (const a of accounts) {
       if (!isServiceOnlyAgent(a.provider) || a.kind !== "endpoint" || !a.endpoint || (a.provider !== "builtin" && input.providers[a.provider]?.installed === false)) continue;
       const model = a.endpoint.models[0] ?? null;
+      if (isDuet(a.provider)) {
+        rows.push({ provider: a.provider, account: a.id, title: PROVIDER_INFO.duet.name, help: DUET_HELP, where: null, model, why: null });
+        continue;
+      }
       rows.push({ provider: a.provider, account: a.id, title: a.label, help: [model ?? "No model yet", serviceWhereWords(a, machine), `with ${PROVIDER_INFO[a.provider].name}`].join(" · "), where: serviceWhere(a), model, why: !model ? "No model yet" : a.signedIn === false ? accountState(a, null, null).text : null });
     }
   const own = rows.filter((r) => !r.where);
@@ -110,7 +115,7 @@ export function switchRows(input: SwitchInput): SwitchTo[] {
       ...r,
       id: `${r.provider}:${r.account}`,
       title: namedMain ? `${kind} · ${a.label}` : r.title,
-      name: r.where ? (twin ? `${r.title} (${kind})` : r.title) : a && (namedMain || r.account !== DEFAULT_ACCOUNT) ? `${kind} (${a.label})` : kind,
+      name: isDuet(r.provider) ? kind : r.where ? (twin ? `${r.title} (${kind})` : r.title) : a && (namedMain || r.account !== DEFAULT_ACCOUNT) ? `${kind} (${a.label})` : kind,
       signIn: !!r.why && !r.where && (!a || isPlan(a)) && !!input.providers[r.provider]?.installed,
       goesTo: r.where === "local" ? null : r.where === "web" && a ? serviceWhereWords(a) : PROVIDER_INFO[r.provider].vendor,
       out,

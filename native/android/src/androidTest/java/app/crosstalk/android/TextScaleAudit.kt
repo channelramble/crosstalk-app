@@ -21,7 +21,11 @@ class TextScaleAudit {
         check(Vault(context).load()?.home == "http://127.0.0.1:8451")
         val expected = checkNotNull(InstrumentationRegistry.getArguments().getString("scale")).toFloat()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            scenario.waitForPage("Show a chat for the text size check") { "return window.ctPreview?.('chat','dark') === true;" }
+            // The list scene picks Android's own look. The app starts in Crosstalk's, whose sizes aren't Android's.
+            for (scene in listOf("list", "chat")) {
+                // The way there leads through Settings, which a hosted emulator with software graphics can take 20 seconds to draw.
+                scenario.waitForPage("Show the $scene for the text size check", timeout = 150_000) { "return window.ctPreview?.('$scene','dark') === true;" }
+            }
             scenario.checkMessageScale(expected)
         }
     }

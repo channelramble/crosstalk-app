@@ -6,10 +6,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         #if !CT_PREVIEW
         Notifications.start()
+        WatchLink.shared.start()
         BGTaskScheduler.shared.register(forTaskWithIdentifier: "app.crosstalk.ios.refresh", using: .main) { task in
             let worker = Task { @MainActor in
                 await Notifications.refresh()
-                await Extensions.refreshActivities()
+                await WorkStatus.shared.refresh()
                 task.setTaskCompleted(success: !Task.isCancelled)
             }
             task.expirationHandler = { worker.cancel() }

@@ -87,7 +87,6 @@ internal fun DeviceControls(host: Browser, link: AppLink?, dismiss: () -> Unit) 
     }
     val copy = copies.firstOrNull()
     val pairSource = host.pairSource
-    val updateTag = host.updateTag
     val voice = files.voice
     val preview = files.preview
     val draft = files.draft
@@ -112,7 +111,6 @@ internal fun DeviceControls(host: Browser, link: AppLink?, dismiss: () -> Unit) 
             title = { Text("Saving the share on this phone…") },
             text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
             confirmButton = { TextButton(onClick = files::cancelPreparation) { Text("Cancel") } })
-        updateTag != null -> UpdatePrompt(host, updateTag)
         voice != null -> AlertDialog(
             onDismissRequest = { files.finishVoice(false) },
             title = { Text("Allow dictation?") },

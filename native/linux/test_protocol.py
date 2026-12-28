@@ -134,7 +134,8 @@ class Protocol(unittest.TestCase):
                     self.assertIn("python3-cryptography", control)
 
     def test_every_example(self):
-        files = list(FIXTURES.glob("*.json"))
+        # seal.json is for the watch: it isn't a message.
+        files = [path for path in FIXTURES.glob("*.json") if path.stem != "seal"]
         self.assertGreaterEqual(len(files), 26)
         for path in files:
             with self.subTest(name=path.name):

@@ -3,6 +3,9 @@ import { PAGE_FOR_VIEW, SETTINGS_INDEX, settingsAddress, settingsPlace, type Set
 
 const guards = new Set<() => boolean>();
 
+/** Whether something on screen would ask before it's left (settings changed and not saved). Asks nothing itself. */
+export const guarded = () => guards.size > 0;
+
 /** Screen-level editors must get the same protection as dialog editors. */
 export function canNavigate(): boolean {
   return [...guards].every((guard) => guard());

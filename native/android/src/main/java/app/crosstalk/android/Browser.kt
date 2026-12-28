@@ -96,7 +96,6 @@ internal class Browser(
         pairSource = null
         afterPairing = null
     }
-    var updateTag by mutableStateOf<String?>(null)
     var searchRequest by mutableStateOf(false)
     var demoList by mutableStateOf(true)
     val showList get() = if (demo) demoList else chrome?.inbox ?: true
@@ -133,7 +132,7 @@ internal class Browser(
                 .put("settings", settings().getJSONArray("items")))
             .put("previews", JSONArray(previewExtensions))
             .put("device", JSONObject().put("name", deviceName).put("os", "Android ${Build.VERSION.RELEASE}"))
-            .put("can", JSONArray(listOf("haptics", "resizes", "listOutlines", "share", "save", "preview", "notes", "update.android", "folder.zip")))
+            .put("can", JSONArray(listOf("haptics", "resizes", "listOutlines", "share", "save", "preview", "notes", "update.android", "update.self", "folder.zip")))
             .put("draws", JSONArray(listOf("list", "bar", "tabs", "menus", "alerts")))
             .put("look", appearance)
         val js = """
@@ -248,7 +247,6 @@ internal class Browser(
                 previousBar = null
                 chats = null
                 prompt = null
-                updateTag = null
                 menu = null
                 if (!HubAddress.application(url, home)) view.stopLoading()
             }
@@ -487,6 +485,7 @@ internal class Browser(
                 displayed()
                 state(active, viewport)
                 refreshSettings()
+                send(SelfUpdate.of(context).message())
                 val destination = afterPairing
                 afterPairing = null
                 destination?.take(ready, session)?.let(::send)
@@ -562,9 +561,10 @@ internal class Browser(
             }
             "setting" -> when (message.text("act")) {
                 "android.preferences" -> preferences = true
-                "native.update" -> if (active && updateTag == null && prompt == null && menu == null) {
-                    updateTag = message.text("value").takeIf(::validRelease)
-                }
+                "native.update.found" -> SelfUpdate.of(context).offered(message.text("value"), now = false)
+                "native.update" -> if (active) SelfUpdate.of(context).offered(message.text("value"), now = true)
+                "native.update.now" -> if (active) SelfUpdate.of(context).install(asked = true)
+                "native.update.auto" -> (message.opt("value") as? Boolean)?.let { SelfUpdate.of(context).automatic(it) }
             }
             "share", "preview", "save" -> context.transfers.offer(this, message)
             "seen" -> session?.byKey(message.text("machine"))?.let { context.withdraw(it, message.text("tag")) }
@@ -576,6 +576,13 @@ internal class Browser(
                 else send(reply(incoming.id, null))
             }
         }
+    }
+
+    /** Whether closing the page would take away what it has: files on their way, a dialog, dictation, a terminal. */
+    fun busy(answer: (Boolean) -> Unit) {
+        val web = view
+        if (web == null || !ready || !matches(web)) return answer(false)
+        web.evaluateJavascript("window.crosstalkNativeBusy?.() === true") { answer(it != "false") }
     }
 
     private fun external(url: String) {

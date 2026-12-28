@@ -59,7 +59,7 @@ The isolated hub test now enables notifications only on its disposable emulator.
 
 Download `Crosstalk-android.apk` from the project's release. Open it on your phone. If Android asks, enable **Install unknown apps** for the browser or Files app you used, then confirm the installation. You can switch that permission off again afterwards.
 
-Open **Settings → This device → This app** for updates. Tapping Update offers a native confirmation. The first time you may need to allow installs from Crosstalk, then tap Download again. Android checks the APK’s signing certificates. The app requires the installed signer set, package name, a newer build and the version, size and SHA-256 digest listed in the release’s `apps.json`. Downloads go directly to the project's GitHub release. The hub only supplies the release tag. The installer asks for your confirmation.
+The app updates itself. The hub only names a release. The app gets the package straight from the project's GitHub release and requires the installed signer set, package name, a newer build and the version, size and SHA-256 digest listed in the release's `apps.json`. By itself it does so on a connection that isn't metered, and puts the new version in once the app has been left for two minutes and nothing is on its way (`SelfUpdate.kt`). Android 12 and later allow that without a question if Crosstalk may install apps. **Settings → This device → This app** shows how it stands, switches it off, and has **Install now**: the first time Android asks for that permission. Before Android 12 its own installer asks each time. Android keeps no older version, so a version that doesn't start can't be taken back. `ci-update.sh` has a disposable emulator do both ways with made-up newer builds.
 
 ## Distribution build
 

@@ -6,9 +6,12 @@ public struct Icon: Decodable, Sendable {
 }
 
 public struct Mark: Decodable, Sendable {
+    /// The colours the page draws this agent's picture in, in the look that's on.
+    public struct Tile: Decodable, Sendable { public let ink, fill, edge: String }
     public let name: String
     public let label: String
     public let color, path, box: String?
+    public var tile: Tile?
 }
 
 public struct Item: Decodable, Identifiable, Sendable {
@@ -33,6 +36,9 @@ public struct Item: Decodable, Identifiable, Sendable {
         case "trash", "delete": "trash"
         case "bookmark", "bookmarks": "bookmark"
         case "share": "square.and.arrow.up"
+        case "download": "square.and.arrow.down"
+        case "open": "eye"
+        case "group": "person.2"
         case "back": "chevron.backward"
         case "close": "xmark"
         case "computer", "machine": "desktopcomputer"
@@ -87,7 +93,9 @@ public struct Row: Decodable, Identifiable, Sendable {
     public let id, title, line, time, state, stateWords, act: String
     public let room, machine: String?
     public fileprivate(set) var mark: Mark?
-    public let marks: [Mark]?
+    public fileprivate(set) var marks: [Mark]?
+    /// Since when its reply runs, or since its newest request came (ms).
+    public let since: Double?
     public let unread, pinned, selected: Bool
     public let count: Int
     public let menu: [Item]
@@ -99,12 +107,28 @@ public struct Row: Decodable, Identifiable, Sendable {
 
 public struct ChatSection: Decodable, Identifiable, Sendable {
     public let id, title: String
+    /// The chats in it, folded or not.
+    public let count: Int?
     public let folded: Bool
     public let act: String?
     public fileprivate(set) var rows: [Row]
 }
 
+/// An agent to work with, above the chats: what it's doing and how much of its plan is used.
+public struct AgentCard: Decodable, Identifiable, Sendable {
+    public struct Limit: Decodable, Sendable {
+        public let label, level, line: String
+        public let percent: Int
+    }
+    public var id: String { act }
+    public let act, title, line: String
+    public fileprivate(set) var mark: Mark
+    public let note, busy: String?
+    public let limits: [Limit]
+}
+
 public struct ChatList: Decodable, Sendable {
+    public fileprivate(set) var agents: [AgentCard]?
     public let rev: Int
     public let search: Search?
     public let new, machines, foot: [Item]
@@ -189,7 +213,8 @@ enum PageMessage: Decodable {
     case menu(MenuRequest), alert(AlertRequest), session(Session)
     case open(String), haptic(String), badge(Int), seen(String, String?)
     case file(ResourceAction, FileRequest), connection(Connection)
-    case update(AppUpdate)
+    /// A release with a newer app: the person wants it now, or the page noticed it.
+    case update(AppUpdate, now: Bool)
     case composed(String, Bool)
     case setting(String, Bool?)
     case window(String)
@@ -222,14 +247,17 @@ enum PageMessage: Decodable {
         case "list":
             var list = try parse(ChatList.self)
             if let outlines = list.outlines {
+                func whole(_ mark: Mark) -> Mark {
+                    guard mark.path == nil, let shared = outlines[mark.name] else { return mark }
+                    return Mark(name: mark.name, label: mark.label, color: mark.color, path: shared.path, box: shared.box, tile: mark.tile)
+                }
                 for i in list.sections.indices {
                     for j in list.sections[i].rows.indices {
-                        guard let mark = list.sections[i].rows[j].mark, mark.path == nil,
-                              let shared = outlines[mark.name] else { continue }
-                        list.sections[i].rows[j].mark = Mark(name: mark.name, label: mark.label, color: mark.color,
-                                                            path: shared.path, box: shared.box)
+                        list.sections[i].rows[j].mark = list.sections[i].rows[j].mark.map(whole)
+                        list.sections[i].rows[j].marks = list.sections[i].rows[j].marks?.map(whole)
                     }
                 }
+                for i in (list.agents ?? []).indices { list.agents![i].mark = whole(list.agents![i].mark) }
             }
             return .list(list)
         case "look":
@@ -255,10 +283,11 @@ enum PageMessage: Decodable {
             return .seen(note.tag, note.machine)
         case "setting":
             struct Action: Decodable { let act: String }
-            if try parse(Action.self).act == "native.update" {
+            let act = try parse(Action.self).act
+            if act == "native.update" || act == "native.update.found" {
                 struct Update: Decodable { let value: String }
                 guard let update = AppUpdate(try parse(Update.self).value) else { return .unknown }
-                return .update(update)
+                return .update(update, now: act == "native.update")
             }
             struct Setting: Decodable { let act: String; let value: Bool? }
             let setting = try parse(Setting.self)

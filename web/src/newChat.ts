@@ -2,8 +2,9 @@
 // then the AI services you've added, then the model servers running on this machine that aren't added yet, so starting
 // a chat with a model of your own is one tap, like starting one with Claude Code.
 
-import { CHAT_PROVIDERS, PROVIDER_INFO, SERVICE_AGENTS, accountToStartOn, isServiceAgent, serviceAgentFor, serviceModelPick, serviceModelsKept, serviceWorks, type AgentAccount, type ChatProvider, type ServiceAgent, type LocalServer, type ModelOption } from "@crosstalk/shared";
+import { CHAT_PROVIDERS, PROVIDER_INFO, SERVICE_AGENTS, accountToStartOn, isDuet, runsServices, serviceAgentFor, serviceModelPick, serviceModelsKept, serviceWorks, type AgentAccount, type ChatProvider, type ServiceAgent, type LocalServer, type ModelOption } from "@crosstalk/shared";
 import { serviceWhere, serviceWhereWords, type ServiceWhere } from "./chatIdentity";
+import { DUET_HELP } from "./duet";
 import type { Choice } from "./templates";
 
 /** What a New chat dialog opens for: an agent, a service of yours, a server to add first, or a group chat. */
@@ -89,12 +90,16 @@ export function chatStarters(input: StarterInput): Starters {
     noTools: false,
   }));
 
+  // Claude Duet, where its connector is on: an agent like them, that works in Claude (hub/src/duet).
+  const duet = input.accounts.find((a) => isDuet(a.provider) && a.signedIn !== false && input.installed?.duet !== false);
+  if (duet) agents.push({ id: "agent:duet", target: { kind: "service", provider: "duet", account: duet.id, model: duet.endpoint?.models[0] ?? null, label: duet.label }, title: PROVIDER_INFO.duet.name, help: DUET_HELP, provider: "duet", where: null, noTools: false });
+
   const services = input.accounts
     // A service runs on its agent's program, so one whose agent isn't on this machine isn't offered: the chat would be
     // made and then have nothing to answer with. (Unknown counts as installed: nothing is hidden while the hub is still
     // being asked.) An agent's own sign-in isn't needed — a service is its own.
     // Crosstalk's own agent is built in, so a service it runs is always offered.
-    .filter((a) => a.kind === "endpoint" && isServiceAgent(a.provider) && !!a.endpoint && (a.provider === "builtin" || input.installed?.[a.provider] !== false))
+    .filter((a) => a.kind === "endpoint" && runsServices(a.provider) && !!a.endpoint && (a.provider === "builtin" || input.installed?.[a.provider] !== false))
     .map((a) => {
       const live = input.models?.(a) ?? null;
       const saved = a.endpoint?.models ?? [];

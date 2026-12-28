@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.roundToInt
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -46,6 +47,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -620,10 +622,18 @@ private fun Inbox(browser: Browser, list: Chats, position: LazyListState, expand
                                     ) {
                                         if (browser.demo) folded = if (section.folded) folded - section.id else folded + section.id
                                         else browser.send(action(section.act))
-                                    }).padding(horizontal = 10.dp).heightIn(min = 48.dp),
+                                    }).padding(start = 14.dp, end = 10.dp).heightIn(min = 48.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(section.title, style = MaterialTheme.typography.labelLarge, color = colors.headingColor(), modifier = Modifier.weight(1f))
+                                // Needs you is the one in colour: the same orange its chats' words have.
+                                val needs = section.id == "needs"
+                                val ink = if (needs) colors.tertiary else colors.onSurfaceVariant
+                                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (section.id == "pinned") Symbol("pin", tint = ink, size = 16)
+                                    Text(section.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = ink)
+                                    Text(section.count.toString(), style = MaterialTheme.typography.titleSmall,
+                                        color = if (needs) ink else ink.copy(alpha = .8f))
+                                }
                                 if (section.act.isNotBlank()) Symbol(if (section.folded) "right" else "down", tint = colors.onSurfaceVariant, size = 20)
                             }
                         }
@@ -669,6 +679,7 @@ private fun RefreshChats(browser: Browser, revision: Long, content: @Composable 
     }) { content() }
 }
 
+/** A chat: its agent's picture, its name (bold with a reply no one has read) and its state in words, in the state's colour. */
 @Composable
 private fun ChatRow(chat: Chat, expanded: Boolean, first: Boolean, last: Boolean, open: () -> Unit, menu: () -> Unit, swipe: (List<Item>) -> Unit) {
     val colors = MaterialTheme.colorScheme
@@ -682,68 +693,77 @@ private fun ChatRow(chat: Chat, expanded: Boolean, first: Boolean, last: Boolean
                 if (kotlin.math.abs(distance) >= 48.dp.toPx() && side.isNotEmpty()) swipe(side)
             }) { change, delta -> change.consume(); distance += delta }
         }
-    val detail = chat.line.ifBlank { chat.statusText }
-    val showTime = chat.time.isNotBlank() && chat.time !in detail.split(" · ")
-    val top = if (first) 24.dp else 5.dp
-    val bottom = if (last) 24.dp else 5.dp
+    val detail = chat.line.ifBlank { chat.statusText.ifBlank { chat.time } }
+    val lines = if (LocalDensity.current.fontScale > 1.4f) 2 else 1
+    val top = if (first) 22.dp else 5.dp
+    val bottom = if (last) 22.dp else 5.dp
     val shape = RoundedCornerShape(top, top, bottom, bottom)
-    val stateColor = when (chat.status) {
-        "working" -> colors.primary
-        "waiting" -> colors.tertiary
-        "error" -> colors.error
-        else -> colors.onSurfaceVariant
-    }
+    val tint = color(chat.marks.firstOrNull()?.color.orEmpty(), colors.primary)
+    // The open chat, tinted in its agent's colour: the list stays beside it.
+    val ground = if (!selected) SolidColor(colors.surfaceContainerLow) else Brush.horizontalGradient(
+        listOf(lerp(colors.surfaceContainerLow, tint, .30f), lerp(colors.surfaceContainerLow, tint, .12f)).let { if (rtl) it.reversed() else it })
     Row(
-        Modifier.fillMaxWidth().padding(bottom = 2.dp).clip(shape)
-            .background(if (selected) colors.secondaryContainer else colors.surfaceContainerLow)
+        Modifier.fillMaxWidth().padding(bottom = 2.dp).clip(shape).background(ground)
             .then(actions).combinedClickable(role = Role.Button, onClick = open, onLongClick = menu, onLongClickLabel = "Chat actions")
             .semantics(mergeDescendants = true) {
-                if (chat.statusText.isNotBlank() && !detail.contains(chat.statusText)) stateDescription = chat.statusText
+                val words = listOfNotNull("Unread".takeIf { chat.unread }, chat.statusText.takeIf { it.isNotBlank() && !detail.contains(it) })
+                if (words.isNotEmpty()) stateDescription = words.joinToString()
                 this.selected = selected
             }
-            .padding(horizontal = 14.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .heightIn(min = 68.dp).padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Box {
-            Avatar(chat.marks.firstOrNull(), 46)
-            if (chat.status != "idle") {
-                Box(
-                    Modifier.align(Alignment.BottomEnd).size(17.dp).background(colors.surface, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (chat.status == "working") CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 2.dp, color = stateColor)
-                    else Symbol(if (chat.status == "queued") "queued" else "waiting", tint = stateColor, size = 15)
-                }
+        Avatars(chat.marks, 42)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(chat.title, style = MaterialTheme.typography.titleMedium, fontWeight = if (chat.unread) FontWeight.Bold else FontWeight.Medium,
+                maxLines = lines, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                StateMark(chat.status)
+                Text(detail, style = MaterialTheme.typography.bodyMedium, color = colors.stateColor(chat.status),
+                    maxLines = lines, overflow = TextOverflow.Ellipsis)
             }
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(chat.title, style = MaterialTheme.typography.titleMedium, fontWeight = if (chat.unread) FontWeight.Bold else FontWeight.Medium,
-                    modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (showTime) Text(chat.time, style = MaterialTheme.typography.labelSmall, color = if (chat.unread) colors.primary else colors.onSurfaceVariant)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(detail, style = MaterialTheme.typography.bodyMedium,
-                    color = stateColor, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                if (chat.pinned) Symbol("pin", tint = colors.onSurfaceVariant, size = 16)
-                if (chat.count > 0) {
-                    Badge(containerColor = colors.primary, contentColor = colors.onPrimary) { Text(chat.count.toString()) }
-                } else if (chat.unread) {
-                    Badge(Modifier.semantics { contentDescription = "Unread" }, containerColor = colors.primary)
-                }
-            }
-        }
+        if (chat.unread) Box(Modifier.size(10.dp).background(colors.primary, CircleShape))
     }
 }
 
+/** The state's colour beside its words: a dot, or a ring for an agent that's working (it turns) or waits for a limit. */
+@Composable
+private fun StateMark(state: String) {
+    val colors = MaterialTheme.colorScheme
+    when (state) {
+        "working" -> CircularProgressIndicator(Modifier.size(11.dp).clearAndSetSemantics {}, strokeWidth = 2.dp, color = colors.primary)
+        "queued" -> Box(Modifier.size(10.dp).border(2.dp, colors.onSurfaceVariant, CircleShape))
+        "waiting", "error" -> Box(Modifier.size(8.dp).background(colors.stateColor(state), CircleShape))
+    }
+}
+
+/** A chat's picture. A group chat shows its first two agents, one over the other. */
+@Composable
+private fun Avatars(marks: List<Mark>, size: Int) {
+    if (marks.size < 2) return Avatar(marks.firstOrNull(), size)
+    val each = (size * .7f).roundToInt()
+    Box(Modifier.size(size.dp)) {
+        Box(Modifier.align(Alignment.TopEnd)) { Avatar(marks[1], each) }
+        // A thin gap in the row's colour keeps the two apart.
+        Box(Modifier.align(Alignment.BottomStart).offset((-2).dp, 2.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape((each * .3f + 2).dp)).padding(2.dp)) { Avatar(marks[0], each) }
+    }
+}
+
+/** An agent's picture as the web app has it: its mark in its own colour, on a tile with a trace of that colour. */
 @Composable
 private fun Avatar(mark: Mark?, size: Int) {
     val colors = MaterialTheme.colorScheme
     val tint = color(mark?.color.orEmpty(), colors.primary)
+    val ground = colors.surfaceContainerLow
+    val shape = RoundedCornerShape((size * .3f).dp)
     Box(
-        Modifier.size(size.dp).background(tint, CircleShape).semantics { contentDescription = mark?.label.orEmpty() },
+        Modifier.size(size.dp).background(color(mark?.tile?.fill.orEmpty(), lerp(ground, tint, .12f)), shape)
+            .border(maxOf(1f, size / 22f).dp, color(mark?.tile?.edge.orEmpty(), lerp(ground, tint, .56f)), shape)
+            .semantics { contentDescription = mark?.label.orEmpty() },
         contentAlignment = Alignment.Center,
     ) {
-        AgentGlyph(mark, (size * if (mark?.name == "builtin") .79 else .56).roundToInt(), Color.White)
+        AgentGlyph(mark, (size * if (mark?.name == "builtin") .74 else .56).roundToInt(), color(mark?.tile?.ink.orEmpty(), tint))
     }
 }

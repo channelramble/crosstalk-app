@@ -3,7 +3,7 @@ import { ScreenBar } from "../ScreenBar";
 import { useEffect, useState } from "react";
 import { ComputersCard } from "./ComputersCard";
 import QRCode from "qrcode";
-import { ChevronLeft, Laptop, Monitor, Plus, Smartphone, Tablet } from "lucide-react";
+import { ChevronLeft, Laptop, Monitor, Plus, Smartphone, Tablet, Watch } from "lucide-react";
 import { settingsPath, type Device, type MachineInfo } from "@crosstalk/shared";
 import { api, currentConnection, isNative } from "../api";
 import { pushSupported, rememberPushOff, subscribe } from "../push";
@@ -11,7 +11,8 @@ import { useMachines, useStore } from "../store";
 import { Dialog, copyText, thisDevice, timeAgo, useIsMobile } from "../ui";
 
 export function DeviceIcon({ platform }: { platform: string }) {
-  if (/iPhone|Android phone|Android/.test(platform)) return <Smartphone size={20} />;
+  if (/Watch/.test(platform)) return <Watch size={20} />;
+  if (/iPhone|iOS|Android phone|Android/.test(platform)) return <Smartphone size={20} />;
   if (/iPad|tablet/.test(platform)) return <Tablet size={20} />;
   if (/Macintosh|Mac/.test(platform)) return <Laptop size={20} />;
   return <Monitor size={20} />;

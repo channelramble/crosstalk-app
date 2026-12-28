@@ -7,8 +7,8 @@ import { formatBytes } from "../ui";
 
 const releases = "https://github.com/channelramble/crosstalk-app/releases/";
 
-/** "Get the app for Mac", folded: a download that comes from the newest release, never from an address in a pairing link. */
-export function GetApp() {
+/** "Get the app for Mac", folded: a download that comes from the newest release, never from an address in a pairing link. `card`: as one of a page's cards. */
+export function GetApp({ card }: { card?: boolean }) {
   const [open, setOpen] = useState(false);
   const [apps, setApps] = useState<PublishedApps | null>();
   useEffect(() => {
@@ -26,7 +26,7 @@ export function GetApp() {
     return file ? [{ file, kind }] : [];
   });
   return (
-    <details className="field-details get-app small" onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details className={`field-details get-app small${card ? " list-group" : ""}`} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>Get the app for {offer.device}</summary>
       {open && apps === undefined ? (
         <p role="status">Looking for the newest version…</p>

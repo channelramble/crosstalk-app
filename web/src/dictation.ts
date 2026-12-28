@@ -17,6 +17,10 @@ type RecognitionCtor = new () => Recognition;
 const Ctor: RecognitionCtor | undefined =
   typeof window === "undefined" ? undefined : ((window as unknown as Record<string, RecognitionCtor | undefined>).SpeechRecognition ?? (window as unknown as Record<string, RecognitionCtor | undefined>).webkitSpeechRecognition);
 
+let heard = 0;
+/** Whether someone is dictating right now. */
+export const dictating = () => heard > 0;
+
 /** Speech to text for the message box. `onText` gets each finished phrase; nothing is shown where the browser can't do it. */
 export function useDictation(onText: (said: string) => void, onError: (message: string) => void) {
   const [listening, setListening] = useState(false);
@@ -44,12 +48,14 @@ export function useDictation(onText: (said: string) => void, onError: (message: 
       handlers.current.onError(e.error === "not-allowed" || e.error === "service-not-allowed" ? "Dictation needs microphone permission for this site." : `Dictation stopped (${e.error}).`);
     };
     r.onend = () => {
+      if (rec.current) heard--;
       rec.current = null;
       setListening(false);
     };
     try {
       r.start();
       rec.current = r;
+      heard++;
       setListening(true);
     } catch (e) {
       handlers.current.onError(e instanceof Error ? e.message : "Dictation couldn't start.");

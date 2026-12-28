@@ -264,7 +264,6 @@
   padding-top: 4px;
 }
 .as-byhand > summary {
-  cursor: pointer;
   font-weight: 600;
   padding: 10px 0;
 }
@@ -397,4 +396,140 @@
 /* Found on this machine, under Your own models. */
 .acct-group .svc-found {
   margin-top: 14px;
+}
+
+/* ---- Claude Duet (views/DuetSection.tsx): its switch, then one step at a time ---- */
+
+.duet-card {
+  padding: 14px 16px;
+}
+.duet-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.duet-top-text {
+  flex: 1;
+  min-width: 0;
+}
+.duet-title {
+  font-weight: 600;
+}
+ol.duet-steps,
+ol.duet-form {
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.duet-steps > li {
+  display: flex;
+  gap: 10px;
+  padding: 7px 0;
+}
+.duet-steps > li:not(.now) .duet-title {
+  color: var(--text-2);
+  font-weight: 500;
+}
+.duet-num {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--accent-2);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+}
+.duet-steps > li.later .duet-num {
+  background: var(--surface-3);
+  color: var(--text-2);
+}
+.duet-step {
+  flex: 1;
+  min-width: 0;
+}
+.duet-step p,
+.duet-card > p {
+  margin: 6px 0 10px;
+  overflow-wrap: anywhere;
+}
+.duet-card > .duet-line {
+  margin: 14px 0 0;
+  font-weight: 600;
+}
+.duet-line.bad,
+.duet-problem {
+  color: var(--red);
+}
+/* Claude's own form, in its order. */
+.duet-form {
+  margin-top: 8px;
+  counter-reset: field;
+}
+.duet-form > li {
+  position: relative;
+  padding: 0 0 14px 20px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  counter-increment: field;
+}
+.duet-form > li::before {
+  content: counter(field, lower-alpha) ".";
+  position: absolute;
+  left: 0;
+  color: var(--text-2);
+}
+.duet-form > li:last-child {
+  padding-bottom: 0;
+}
+.duet-form .btn.primary {
+  display: flex;
+  width: fit-content;
+  margin-top: 8px;
+}
+.duet-form .duet-other {
+  margin: 4px 0 0 -10px;
+}
+.duet-copy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 4px 4px 4px 12px;
+  border-radius: 10px;
+  background: var(--code-bg);
+  border: 0.5px solid var(--sep);
+}
+.duet-copy > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.duet-copy.text {
+  align-items: flex-end;
+}
+.duet-copy.text > span,
+.duet-copy.whole > span {
+  padding: 6px 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.duet-actions {
+  gap: 8px;
+  margin-top: 10px;
+}
+.duet-more {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 0.5px dashed var(--sep);
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .duet-card .btn {
+    min-height: 44px;
+  }
 }

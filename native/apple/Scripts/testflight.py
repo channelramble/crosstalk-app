@@ -1,4 +1,4 @@
-"""Build the iPhone and iPad app with your own paid team and upload it to TestFlight, for testers inside your team only.
+"""Build the iPhone and iPad app, and with it the Apple Watch app, with your own paid team and upload it to TestFlight, for testers inside your team only.
 
 CT_NAME=yourname CT_TEAM=ABCDE12345 python3 Scripts/testflight.py
 The steps around it are in docs/APPS.md, under "TestFlight". After a build in Xcode it knows both from there.
@@ -50,8 +50,30 @@ def rights(item):
     return plistlib.loads(subprocess.check_output(["codesign", "-d", "--entitlements", "-", "--xml", item], stderr=subprocess.DEVNULL))
 
 
-def check(bundle, app, version, number):
+def has_watch():
+    """Xcode's watchOS part is a download of its own."""
+    return "watchos" in subprocess.run(["xcodebuild", "-showsdks"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
+
+
+def check_watch(bundle, app, version, number):
+    parts = {"": bundle, ".widgets": bundle / "PlugIns/CrosstalkWatchWidgets.appex", ".notifications": bundle / "PlugIns/CrosstalkWatchNotifications.appex"}
+    require({*(bundle / "PlugIns").iterdir()} == {*parts.values()} - {bundle}, "Unexpected parts in the watch app")
+    for suffix, item in parts.items():
+        info, may = plistlib.loads((item / "Info.plist").read_bytes()), rights(item)
+        require(info["CFBundleIdentifier"] == app + ".watchkitapp" + suffix, f"Unexpected identifier {info['CFBundleIdentifier']}")
+        require((info["CFBundleShortVersionString"], info["CFBundleVersion"]) == (version, number), f"Wrong version of the watch's {item.name}")
+        require(suffix == ".notifications" or (item / "PrivacyInfo.xcprivacy").is_file(), f"No privacy declaration in the watch's {item.name}")
+        require(may["keychain-access-groups"][-1] == info["CTPushGroup"], f"The watch's {item.name} can't read its keys")
+        if not suffix:
+            require(info["WKCompanionAppBundleIdentifier"] == app and may["aps-environment"], "The watch app doesn't belong to this iPhone app")
+
+
+def check(bundle, app, version, number, watch):
     """Every part has its version, its rights and what Apple asks an upload to declare."""
+    watches = [*(bundle / "Watch").glob("*.app")]
+    require(len(watches) == watch, "The watch app is missing" if watch else "Unexpected watch app")
+    for item in watches:
+        check_watch(item, app, version, number)
     parts = {"": bundle, ".widgets": bundle / "PlugIns/CrosstalkWidgets.appex", ".share": bundle / "PlugIns/CrosstalkShare.appex",
              ".notifications": bundle / "PlugIns/CrosstalkNotificationService.appex"}
     require({*(bundle / "PlugIns").iterdir()} == {*parts.values()} - {bundle}, "Unexpected parts in the app")
@@ -79,16 +101,19 @@ def upload(name, team, send):
     settings = {"MARKETING_VERSION": version, "CURRENT_PROJECT_VERSION": number, "DEVELOPMENT_TEAM": team, "CT_APP_GROUP": "group." + app,
                 "CT_PUSH_GROUP": f"{team}.{app}.push", "CT_APNS_ENVIRONMENT": "development", "CT_UPDATES": "testflight",
                 "COMPILER_INDEX_STORE_ENABLE": "NO"}
+    watch = has_watch()
+    if not watch:
+        print("Without the Apple Watch app: Xcode hasn't got its watchOS part. This gets it: xcodebuild -downloadPlatform watchOS")
     with package.locks(), tempfile.TemporaryDirectory(prefix="ct-testflight-", dir="/tmp") as temp:
         package.space(5.5)
         work = Path(temp)
-        project = package.stage(work, "ios", revision, "push.yml", dict(os.environ, CT_NAME=name))
+        project = package.stage(work, "ios", revision, "watch.yml" if watch else "push.yml", dict(os.environ, CT_NAME=name))
         archive = work / "Crosstalk.xcarchive"
         print(f"Building Crosstalk {version} ({number}) as {app}.", flush=True)
         xcodebuild(["-quiet", "-project", "Crosstalk.xcodeproj", "-scheme", "CrosstalkiOS", "-configuration", "Release",
                     "-destination", "generic/platform=iOS", "-archivePath", archive, "-derivedDataPath", work / "build",
                     "-jobs", "4", *map("=".join, settings.items()), "archive"], project, app)
-        check(archive / "Products/Applications/Crosstalk.app", app, version, number)
+        check(archive / "Products/Applications/Crosstalk.app", app, version, number, watch)
         options = work / "options.plist"
         # If this build number was used before, Xcode takes the next free one.
         options.write_bytes(plistlib.dumps({"method": "app-store-connect", "destination": "upload" if send else "export", "teamID": team,

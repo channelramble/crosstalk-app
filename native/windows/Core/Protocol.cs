@@ -3,7 +3,9 @@ using System.Text.Json.Serialization;
 
 namespace Crosstalk;
 
-public sealed record Mark(string Name, string Label, string? Color, string? Path = null, string? Box = null);
+/// An agent's picture as the page draws it: its mark's colour, the tile's behind it and the line's round it.
+public sealed record Tile(string? Ink, string? Fill, string? Edge);
+public sealed record Mark(string Name, string Label, string? Color, string? Path = null, string? Box = null, Tile? Tile = null);
 public sealed record Icon(string Name, string? Path);
 public sealed record Item(string Act, string Label, Icon? Icon = null, string? Key = null, string? Role = null,
     bool? On = null, bool? Off = null, int? Count = null, string? Hint = null, Item[]? Items = null, string? About = null);
@@ -16,14 +18,18 @@ public sealed record Swipe(Item[] Start, Item[] End);
 public sealed record Row(string Id, string Title, string? Line, string? Time, Mark? Mark, Mark[]? Marks, string State,
     string? StateWords, bool Unread, int Count, bool Pinned, bool Selected, string Act, Item[] Menu, Swipe? Swipe, string? Room = null, string? Machine = null)
 {
-    // Idle rows use the timestamp as their subtitle, optionally followed by the machine.
+    // Idle rows use the timestamp as their subtitle, optionally followed by the machine. The others say it only aloud.
     bool InSubtitle(string? value) => value == Line || value != null && Line?.StartsWith(value + " · ", StringComparison.Ordinal) == true;
-    internal string? TrailingTime => InSubtitle(Time) ? null : Time;
     internal string AccessibleName(string? agent) => string.Join(", ",
-        new[] { Title, Line, agent, Unread ? (Count > 0 ? $"{Count} unread" : "New reply") : null, InSubtitle(StateWords) ? null : StateWords, TrailingTime }
+        new[] { Title, Line, agent, Unread ? (Count > 0 ? $"{Count} unread" : "New reply") : null, InSubtitle(StateWords) ? null : StateWords, InSubtitle(Time) ? null : Time }
             .Where(s => !string.IsNullOrWhiteSpace(s)).Distinct());
 }
-public sealed record Section(string Id, string Title, bool Folded, string? Act, Row[] Rows);
+/// `Count`: the chats in it, folded or not.
+public sealed record Section(string Id, string Title, bool Folded, string? Act, Row[] Rows, int? Count = null)
+{
+    internal int Size => Count is >= 0 ? Count.Value : Rows.Length;
+    internal string Spoken => $"{Title}, {Size} {(Size == 1 ? "chat" : "chats")}";
+}
 public sealed record Outline(string Path, string Box);
 public sealed record Chats(int Rev, Search? Search, Item[] New, Item[] Machines, Section[] Sections, string? Empty, Item[] Foot,
     Dictionary<string, Outline>? Outlines = null)
@@ -143,8 +149,10 @@ public static class Bridge
 
     static ActionMessage? ValidSetting(ActionMessage? setting) => setting switch
     {
-        { T: "setting", Act: "native.update", Value.ValueKind: JsonValueKind.String } update
+        { T: "setting", Act: "native.update" or "native.update.found", Value.ValueKind: JsonValueKind.String } update
             when WindowsUpdate.ValidTag(update.Value.GetString()) => update,
+        { T: "setting", Act: "native.update.auto", Value.ValueKind: JsonValueKind.True or JsonValueKind.False } => setting,
+        { T: "setting", Act: "native.update.now", Value.ValueKind: JsonValueKind.Undefined or JsonValueKind.True } => setting,
         { T: "setting", Act: "windows.notifications", Value.ValueKind: JsonValueKind.True or JsonValueKind.False } => setting,
         { T: "setting", Act: "preferences" or "new.window" or "paste.draft",
             Value.ValueKind: JsonValueKind.Undefined or JsonValueKind.True or JsonValueKind.False } => setting,
@@ -190,7 +198,7 @@ public static class Bridge
             draws = new[] { "list", "bar", "tabs", "menubar", "menus", "alerts" },
             can = new[] { "share", "save", "preview", "windows", "badge", "listOutlines" }
                 .Concat(notifications ? new[] { "notes" } : Array.Empty<string>())
-                .Concat(WindowsUpdate.Platform is { } platform ? new[] { "update." + platform } : Array.Empty<string>()), look
+                .Concat(WindowsUpdate.Platform is { } platform ? new[] { "update.self", "update." + platform } : Array.Empty<string>()), look
         };
         return $$"""
             (() => {

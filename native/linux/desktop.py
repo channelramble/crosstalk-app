@@ -1,5 +1,6 @@
 """GNOME application actions, secondary windows and confirmed link handling."""
 from pathlib import Path
+from time import monotonic
 from urllib.parse import urlsplit
 import re
 import secrets
@@ -10,6 +11,7 @@ from files import message, question
 from links import link
 from notifications import Notifications
 from portals import Portals
+from selfupdate import SelfUpdate, able
 from shell import Shell
 from protocol import shortcut
 
@@ -25,6 +27,12 @@ class Desktop:
         self.shell = Shell(self)
         self.portals = Portals(self)
         app.notices = Notifications(app, self.navigate)
+        self.own = None
+        if able():
+            from app import VERSION
+            self.own = SelfUpdate(self, VERSION)
+            app.connect("shutdown", lambda *_: self.own.ended())
+            self.own.launched()
         self.actions = [
             ("new-window", "New Window", "<Control><Shift>n", lambda: self.open_window(True)),
             ("share-clipboard", "Share Clipboard…", "", self.paste),
@@ -46,6 +54,8 @@ class Desktop:
             return
         self.quitting = True
         self.app.restart = restart
+        # It comes back the way it was: with a window, or only in the background.
+        self.app.again = [] if self.app.get_windows() else ["--background"]
         self.app.hold()
         self.removed = self.app.connect("window-removed", lambda *_: GLib.idle_add(self.next_window))
         # A Restart response can arrive before its own dialog leaves the stack.
@@ -81,6 +91,45 @@ class Desktop:
             self.quitting = self.app.restart = False
             self.app.disconnect(self.removed)
             self.app.release()
+            if self.own:
+                self.own.kept_open()
+
+    def tell_update(self, words):
+        for window in self.app.get_windows():
+            if getattr(window, "bridge", None) and window.bridge.ready:
+                window.send(words)
+
+    def out_of_use(self, seconds):
+        """Whether anyone would notice if the app closed for a moment, as far as its windows know. The page is asked too."""
+        windows = self.app.get_windows()
+        if self.quitting or self.activation or len(windows) > 1:
+            return False
+        return all(isinstance(window, self.create) and not window.is_active() and not window.get_visible_dialog()
+                   and not window.files.running and not window.restoring and monotonic() - window.left > seconds
+                   for window in windows)
+
+    def busy(self, answer):
+        """The page knows what closing it would take away: files on their way, a dialog, dictation, a terminal."""
+        window = next((w for w in self.app.get_windows() if getattr(w, "bridge", None) and w.view and w.bridge.ready), None)
+        if not window:
+            answer(False)
+            return
+        waiting = True
+
+        def said(busy):
+            nonlocal waiting
+            if waiting:
+                waiting = False
+                answer(busy)
+            return False
+
+        def finished(view, result):
+            try:
+                said(view.evaluate_javascript_finish(result).to_boolean())
+            except GLib.Error:
+                said(True)
+        window.view.evaluate_javascript("window.crosstalkNativeBusy?.() === true", -1, None, None, None, finished)
+        GLib.timeout_add_seconds(5, said, True)
 
     def cancel_activation(self):
         if self.activation:

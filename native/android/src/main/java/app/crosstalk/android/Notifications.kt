@@ -325,6 +325,7 @@ private fun activityMessage(context: Context, words: String) {
 class RestoreNotes : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action !in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED)) return
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) SelfUpdate.of(context).replaced()
         if (!context.options.getBoolean(QUIET, false) || !context.notificationsAllowed()) return
         runCatching { context.startForegroundService(Intent(context, NotesService::class.java)) }
             .onFailure { context.restartNotice() }

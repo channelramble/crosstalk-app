@@ -119,6 +119,9 @@ import AppKit
             ApplePush.remove(machine)
             #endif
         }
+        #if os(iOS)
+        WatchLink.shared.machinesChanged()
+        #endif
         guard !next.isEmpty, enabled else {
             if next.isEmpty {
                 pending = nil

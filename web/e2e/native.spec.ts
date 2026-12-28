@@ -119,6 +119,10 @@ test("native navigation, sheets, reversible controls and secure sign-out", async
 
 test("future capabilities, system changes, customized colours and a full web theme", async ({ page, token }) => {
   await launch(page, token, 9);
+  // As the web app looks everywhere else, until the person picks the system's own look.
+  expect(await last(page, "look")).toMatchObject({ mode: "theme", scheme: "dark", colors: { page: "#000000" } });
+  await send(page, { t: "go", url: "#/settings/device" });
+  await page.getByRole("button", { name: "Follow system appearance" }).click();
   expect(await last(page, "look")).toMatchObject({ mode: "platform", scheme: "light" });
   await send(page, { t: "look", scheme: "dark", contrast: false, reduceMotion: true, reduceTransparency: false, textScale: 1 });
   expect(await last(page, "look")).toMatchObject({ mode: "platform", scheme: "dark" });
@@ -260,12 +264,54 @@ test("a covered web view can drive the list and distinguish OLED from system col
   });
   await send(page, { t: "go", url: "#/settings/device" });
   const system = page.getByRole("button", { name: "Follow system appearance" });
+  await expect(system).toHaveAttribute("aria-pressed", "false");
+  const black = { mode: "theme", scheme: "dark", colors: { page: "#000000" } };
+  expect(await last(page, "look")).toMatchObject(black);
+  await system.click();
   await expect(system).toHaveAttribute("aria-pressed", "true");
+  expect(await last(page, "look")).toMatchObject({ mode: "platform", scheme: "light" });
   await page.locator('[data-theme-tile="oled"]').click();
   await expect(system).toHaveAttribute("aria-pressed", "false");
-  expect(await last(page, "look")).toMatchObject({ mode: "theme", scheme: "dark", colors: { page: "#000000" } });
-  await system.click();
-  expect(await last(page, "look")).toMatchObject({ mode: "platform", scheme: "light" });
+  expect(await last(page, "look")).toMatchObject(black);
+});
+
+test("an app's list has the agents, their limits, the counts and the pictures of the page's first screen", async ({ page, token, request }) => {
+  const group = await (await request.post(HUB + "/api/chats/group", {
+    headers: headers(token), data: { name: "Greenhouse", members: [{ provider: "claude" }, { provider: "codex" }] },
+  })).json();
+  try {
+    await page.route("**/api/state", async route => {
+      const state = await (await route.fetch()).json();
+      const at = Date.now();
+      state.usage = [{ provider: "codex", accountId: "default", account: null, plan: null, credits: null, note: null, updatedAt: at,
+        windows: [{ label: "5-hour limit", usedPercent: 74, resetsAt: at + 2 * 3600_000 }, { label: "Weekly", usedPercent: 93.4, resetsAt: null }] }];
+      state.members.find((m: { roomId: string; provider: string }) => m.roomId === group.id && m.provider === "codex").status = "working";
+      await route.fulfill({ json: state });
+    });
+    await launch(page, token);
+    await expect.poll(async () => rows(await last(page, "list")).find(r => r.title === "Greenhouse")?.state).toBe("working");
+    const list = (await last(page, "list"))!;
+    for (const s of list.sections) expect(s.count).toBe(s.rows.length);
+    expect(list.agents?.map(a => a.title)).toEqual(["Claude Code", "Codex"]);
+    // As on the page: a number near its end is said in another colour.
+    expect(list.agents![1].limits).toEqual([
+      { label: "5-hour limit", percent: 74, level: "warn", line: expect.stringMatching(/^(2 h|1 h 59 min)/) },
+      { label: "Weekly", percent: 93, level: "full", line: "" },
+    ]);
+    // The pictures come in the look's colours, a group's from its first two agents.
+    const row = rows(list).find(r => r.title === "Greenhouse")!;
+    const color = expect.stringMatching(/^#[0-9a-f]{6}$/i);
+    expect(row.marks?.map(m => m.name)).toEqual(["claude", "codex"]);
+    for (const mark of [...row.marks!, ...list.agents!.map(a => a.mark)]) expect(mark.tile).toEqual({ ink: color, fill: color, edge: color });
+    await send(page, { t: "go", url: "#/settings/device" });
+    await page.locator('[data-theme-tile="light"]').click();
+    await expect.poll(async () => (await last(page, "list"))?.agents?.[1].mark.tile?.fill !== list.agents![1].mark.tile?.fill).toBe(true);
+    await act(page, list.agents![1].act);
+    expect((await screen(page, "agent")).screen.title).toBe("Codex");
+    // What's searched for stands alone.
+    await act(page, list.search.act, "Greenhouse");
+    await expect.poll(async () => (await last(page, "list"))?.agents === undefined).toBe(true);
+  } finally { await request.delete(HUB + "/api/rooms/" + group.id, { headers: headers(token) }); }
 });
 
 test("an older room, a missing chat and the setup and devices links use the current bar", async ({ page, token, request }) => {
@@ -527,6 +573,7 @@ test("the system's text size reaches every word once: the whole page on a Mac, a
 
 test("files and cross-machine actions stay on their machine, including after a sign-out", async ({page,request,token}) => {
   const room = await (await request.post(HUB + "/api/chats", {headers:headers(token),data:{provider:"codex",name:"Kitchen"}})).json();
+  await page.addInitScript(() => localStorage.setItem("crosstalk.native.system-look","1"));
   await launch(page,token);
   // A second address for the disposable hub, reached directly instead of via the web server.
   await page.evaluate(async ({token,hub}) => {
@@ -723,15 +770,30 @@ test("large type, right to left layout and reduced effects preserve keyboard acc
   try {
     await launch(page,token);
     await page.evaluate(() => document.documentElement.dir = "rtl");
-    await send(page,{t:"look",scheme:"light",contrast:true,reduceMotion:true,reduceTransparency:true,textScale:2});
+    const quiet = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--text-2"));
+    const usual = await quiet();
+    const effects = {t:"look",scheme:"light",reduceMotion:true,reduceTransparency:true,textScale:2} as const;
+    await send(page,{...effects,contrast:true});
     await send(page,{t:"go",url:"#/room/"+room.id});
     const input = page.getByRole("textbox",{name:"Message",exact:true});
     await expect(input).toBeVisible();
     await input.focus();
     await page.keyboard.type("Park trail");
     await expect(input).toHaveValue("Park trail");
-    await expect(page.locator("html")).toHaveAttribute("data-native-contrast","");
-    await expect(page.locator("html")).toHaveAttribute("data-native-solid","");
+    // Higher contrast goes for the page's own look as well, in its bars and in what it shows, and goes again with the setting.
+    const html = page.locator("html");
+    await expect(html).toHaveAttribute("data-native-contrast","");
+    const strong = await quiet();
+    expect(strong).not.toBe(usual);
+    expect((await last(page,"look"))?.colors.ink2).toBe(strong);
+    await send(page,{...effects,contrast:false});
+    await expect(html).not.toHaveAttribute("data-native-contrast");
+    expect(await quiet()).toBe(usual);
+    await page.evaluate(async () => (await import("/src/nativeHost.ts")).native!.selectSystem(true));
+    await page.evaluate(async () => { const {currentTheme,setTheme} = await import("/src/themeDevice.ts"); setTheme({...currentTheme(),theme:"oled"}); });
+    await send(page,{...effects,contrast:true});
+    await expect(html).toHaveAttribute("data-native-contrast","");
+    await expect(html).toHaveAttribute("data-native-solid","");
     // A line holds a few words: the hint is a short one.
     await expect(input).toHaveAttribute("placeholder","Message");
     // Reduced effects leave a transition of a hair's length on everything, sizes included: the box gets there a frame later.
@@ -813,13 +875,22 @@ test("preview, share, copy and media playback only use authorized attachment byt
     await expect(page.getByRole("img",{name:"feather.png"})).toBeVisible();
     expect([...fetched]).toEqual(["feather.png"]);
     const picture = page.locator(".chat-attachment").filter({hasText:"Feather"});
-    await picture.getByRole("button",{name:"Copy picture"}).click();
+    // Copy, Save and Share are the app's own menu: behind the picture's words, or a long press.
+    const choose = async (label: string) => {
+      const before = (await last(page,"menu"))?.id;
+      await picture.getByRole("button",{name:"More for feather.png"}).click();
+      await expect.poll(async () => (await last(page,"menu"))?.id).not.toBe(before);
+      const menu = (await last(page,"menu"))!;
+      expect(menu.items.map(i => i.label)).toEqual(["Open","Copy picture","Save to Files","Share"]);
+      await send(page,{t:"reply",id:menu.id,value:menu.items.find(i => i.label === label)!.act});
+    };
+    await choose("Copy picture");
     await expect(page.locator("body")).toHaveAttribute("data-picture","image/png");
     await page.getByRole("button",{name:"Copy code",exact:true}).click();
     await expect(page.locator("body")).toHaveAttribute("data-copied",/const count = 7/);
-    await picture.getByRole("button",{name:"Share",exact:true}).click();
+    await choose("Share");
     expect((await last(page,"share"))?.url).toBe(new URL(files+"feather.png",page.url()).href);
-    await picture.getByRole("button",{name:"Preview",exact:true}).click();
+    await picture.getByRole("link",{name:"View feather.png"}).click();
     expect((await last(page,"preview"))?.name).toBe("feather.png");
     await page.getByRole("button",{name:"Open audio"}).click();
     const audio = page.locator("audio");
@@ -865,4 +936,33 @@ test("native search opens the matching message and drops the previous result on 
     await screen(page,"room");
     await expect(page.locator('[data-mid="verse"]')).toContainText(hit.snippet);
   } finally { await request.delete(HUB+"/api/rooms/"+room.id,{headers:headers(token)}); }
+});
+
+test("a chat the phone slides away stays as it is until it's gone, and the next one opens at once", async ({page,token,request}) => {
+  const make = async (name: string) => (await (await request.post(HUB + "/api/chats", { headers: headers(token), data: { provider: "codex", name } })).json()).id as string;
+  const first = await make("Slides away"), second = await make("Opened next");
+  try {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await launch(page, token, 1, undefined, false, { look: { scheme: "light", textScale: 1, contrast: false, reduceMotion: false, reduceTransparency: false } });
+    await send(page, { t: "go", url: "#/room/" + first });
+    const chat = await screen(page, "room");
+    const shown = () => page.evaluate(() => !!document.querySelector(".composer textarea"));
+    await act(page, chat.back!.act);
+    expect(await shown()).toBe(true);
+    await screen(page, "home");
+    expect(await shown()).toBe(false);
+    // The app has left it: it never hears of that chat again on the way.
+    expect(await page.evaluate(() => {
+      const at = window.nativeEvents.findLastIndex(m => m.t === "haptic");
+      return window.nativeEvents.slice(at + 1).flatMap(m => m.t === "chrome" ? [m.screen.id] : []);
+    })).not.toContain("room");
+    await send(page, { t: "go", url: "#/room/" + first });
+    const again = await screen(page, "room");
+    await act(page, again.back!.act);
+    await send(page, { t: "go", url: "#/room/" + second });
+    await expect(page).toHaveURL(new RegExp(second));
+    await page.waitForTimeout(700);
+    await expect(page).toHaveURL(new RegExp(second));
+    expect((await last(page, "chrome"))?.screen.id).toBe("room");
+  } finally { for (const id of [first, second]) await request.delete(HUB + "/api/rooms/" + id, { headers: headers(token) }); }
 });

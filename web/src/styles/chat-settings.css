@@ -67,8 +67,13 @@
 }
 /* And the sheet's quiet words are a step stronger there: what shows through a see-through sheet is the chat itself,
    lighter and darker than the page the theme measured them against. */
-:root:is([data-backdrop], [data-texture="glass"]) .cs-sheet :is(.cs-fold-sum, .cs-note, .cs-card-help, .cs-step-default, .cs-part-title) {
+:root:is([data-backdrop], [data-texture="glass"]) .cs-sheet :is(.cs-fold-sum, .cs-note, .cs-card-help, .cs-step-default, .cs-step:not(.on), .cs-part-title) {
   color: color-mix(in srgb, var(--text) 70%, var(--text-2));
+}
+@media (hover: hover) {
+  :root:is([data-backdrop], [data-texture="glass"]) .cs-sheet .cs-step:not(.on):hover:not(:disabled) {
+    color: var(--text);
+  }
 }
 /* What will happen is on a panel of its own, lighter again: its words are the sheet's plain ones. */
 :root:is([data-backdrop], [data-texture="glass"]) .cs-sheet .cs-when {
@@ -232,6 +237,10 @@
 }
 .cs-usage .cs-part-title {
   margin: 0;
+}
+.cs-usage > * + .cs-part-title,
+.cs-usage + .cs-part-title {
+  margin-top: 12px;
 }
 .cs-switch {
   display: flex;

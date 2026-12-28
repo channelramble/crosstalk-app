@@ -17,7 +17,7 @@ import type {
   BackgroundTask,
   Device,
   HubInfo,
-  ImageEditorStatus,
+  DuetStatus, ImageEditorStatus,
   LoginFlow,
   MacDialog,
   MessageCopy,
@@ -105,6 +105,8 @@ export interface HubData {
   memory: MachineMemory | null;
   /** Settings → Image editor (null until Settings first loads it; kept in step by `imageEditor` events after that). */
   imageEditor: ImageEditorStatus | null;
+  /** Claude Duet's connector (null until a screen first asks: loadDuet; kept in step by `duet` events after that). */
+  duet: DuetStatus | null;
   /** On a Mac hub: privacy dialogs waiting on its screen (from the state, then `macDialogs` events). */
   macDialogs: MacDialog[];
   /** Questions to other agents about messages (Ask others), by chat. */
@@ -155,6 +157,8 @@ export interface HubActions {
    * unless an `imageEditor` event came while it ran.
    */
   imageEditorCall(on?: boolean, force?: boolean): Promise<ImageEditorStatus>;
+  /** Asks how Claude Duet's connector is, into `duet`. */
+  loadDuet(): Promise<void>;
   /** Settings → This Mac: what keeps it from running unattended (GET /api/mac). */
   loadMac(): Promise<MacStatus>;
   /** Opens a page of System Settings on the Mac's own screen. */
@@ -290,6 +294,7 @@ export const emptyHubData = (conn: Connection): HubData => ({
   storage: null,
   memory: null,
   imageEditor: null,
+  duet: null,
   macDialogs: [],
   asks: {},
   spend: null,
@@ -435,6 +440,9 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
         case "imageEditor":
           imageEditorEvents++;
           set({ imageEditor: e.status });
+          break;
+        case "duet":
+          set({ duet: e.status });
           break;
         case "macDialogs":
           set({ macDialogs: e.dialogs });
@@ -839,6 +847,7 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
           if (hadOpen && !get().rooms[rid!]) hooks.roomGone(rid!);
           // Its events may have been missed while the connection was down: an image editor on screen loads again.
           if (get().imageEditor) void get().imageEditorCall().catch(() => {});
+          if (get().duet) void get().loadDuet().catch(() => {});
           if (rid && get().rooms[rid]) await get().loadHistory(rid);
           if (current()) {
             clearTimeout(slowSync);
@@ -1117,6 +1126,12 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
         const status = await api<MacStatus>("POST", "/api/mac/crash/dismiss", undefined, conn);
         set({ macDialogs: status.dialogs });
         return status;
+      },
+
+      async loadDuet() {
+        const generation = connectionGeneration;
+        const status = await api<DuetStatus>("GET", "/api/duet", undefined, conn);
+        if (generation === connectionGeneration) set({ duet: status });
       },
 
       async imageEditorCall(on, force) {

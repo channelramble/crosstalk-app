@@ -578,7 +578,7 @@ for (const width of [390, 320]) {
     // One add button on the whole page, a finger high; each account is listed once, under its heading.
     await expect(page.getByRole("button", { name: /^Add (an|another|claude|codex)/i })).toHaveText(["Add an account"]);
     expect((await add.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-    await expect(page.locator(".acct-group .settings-heading")).toHaveText(["Claude Code", "Codex", "Other services", "Your own models"]);
+    await expect(page.locator(".acct-group .settings-heading")).toHaveText(["Claude Code", "Codex", "Claude Duet", "Other services", "Your own models"]);
     await expect(page.getByRole("group", { name: "Claude Code · Main", exact: true })).toHaveCount(1);
     await expect(page.getByRole("group", { name: "Codex · Main", exact: true })).toHaveCount(1);
     // Every button on a row is a finger high, and nothing is wider than the phone.

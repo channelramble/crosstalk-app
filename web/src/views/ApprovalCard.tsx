@@ -1,3 +1,4 @@
+import { useCardOnScreen } from "../cardsOnScreen";
 import { native } from "../nativeHost";
 import { useLayoutEffect, useEffect, useRef, useState, type RefObject } from "react";
 import { Check, MessageCircleQuestion, ShieldAlert, ShieldCheck, ShieldX } from "lucide-react";
@@ -62,12 +63,14 @@ function PermissionCard({ approval: a, member, showRoom, machine }: CardProps) {
       {id: "deny." + a.id, label: "Deny", key: "mod+shift+j", run: () => choose("deny")},
     ]);
   }, [a.id, a.roomId, pending, busy, showRoom, machine]);
+  const card = useRef<HTMLDivElement>(null);
+  useCardOnScreen(a.id, card, pending);
   return (
-    <div className={`approval ${pending ? "" : "done"}`} data-approval={a.id}>
+    <div ref={card} className={`approval ${pending ? "" : "done"}`} data-approval={a.id}>
       <div className="a-head">
         {pending ? <ShieldAlert size={16} color="var(--orange)" /> : a.status === "approved" ? <ShieldCheck size={16} color="var(--green)" /> : <ShieldX size={16} color="var(--red)" />}
         {member && <MemberAvatar member={member} size="sm" />}
-        <span style={{ flex: 1 }}>
+        <span className="a-who">
           <bdi>@{member?.handle ?? "agent"}</bdi> {KIND_LABEL[a.kind]}
           {showRoom && room ? <span className="muted"> · <bdi>{room.name}</bdi></span> : null}
         </span>
@@ -90,7 +93,7 @@ function PermissionCard({ approval: a, member, showRoom, machine }: CardProps) {
           {/* Says what it allows ("Always allow `git status` commands"); some requests can only be allowed once. */}
           {a.always !== null && (
             <button className="btn small always" disabled={busy} onClick={() => decide("approve_always")} title={a.always ? `${a.always.replace(/`/g, "")}: the agent won't ask for that again in this chat` : "Approve this and similar requests for the rest of this chat"}>
-              {a.always ? <Words text={a.always} /> : "Always allow"}
+              <span>{a.always ? <Words text={a.always} /> : "Always allow"}</span>
             </button>
           )}
           <button className="btn small danger" disabled={busy} onClick={() => decide("deny")}>
@@ -170,6 +173,7 @@ function QuestionCard({ approval: a, member, showRoom, machine }: CardProps) {
   useInterval(() => counting && tick((n) => n + 1), 1000);
   // Its time starts once it's on a screen, as Codex's own apps count it: until then, the agent waits.
   const root = useRef<HTMLDivElement>(null);
+  useCardOnScreen(a.id, root, pending);
   useFirstSeen(root, startsWhenSeen(a), () => void answer(a, machine, undefined, "/seen").catch(() => {}));
   // The first tap or keystroke makes the agent wait for your answer.
   const holding = useRef(false);
@@ -208,7 +212,7 @@ function QuestionCard({ approval: a, member, showRoom, machine }: CardProps) {
       <div className="a-head">
         <MessageCircleQuestion size={16} color={pending ? "var(--accent)" : "var(--text-3)"} />
         {member && <MemberAvatar member={member} size="sm" />}
-        <span style={{ flex: 1 }}>
+        <span className="a-who">
           <bdi>@{member?.handle ?? "agent"}</bdi> {KIND_LABEL.question}
           {showRoom && room ? <span className="muted"> · <bdi>{room.name}</bdi></span> : null}
         </span>

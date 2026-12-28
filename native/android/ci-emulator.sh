@@ -4,7 +4,7 @@
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${CT_ANDROID_RUNNER:-} == github-hosted && ${RUNNER_OS:-} == Linux ]] || exit 2
 case "${1:-}" in
-    live|preview|release) stage="$1" ;;
+    live|preview|release|update) stage="$1" ;;
     light|themes|dark|accessibility|scale130|scale200)
         stage=preview
         export CT_ANDROID_PREVIEW_PASS="$1"
@@ -56,6 +56,10 @@ timeout 60 adb shell am start -W -a android.intent.action.MAIN -c android.intent
 sleep 8
 if [[ "$stage" == release ]]; then
     bash native/android/ci-installed.sh
+    exit 0
+fi
+if [[ "$stage" == update ]]; then
+    bash native/android/ci-update.sh
     exit 0
 fi
 set -- android

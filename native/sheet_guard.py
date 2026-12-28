@@ -9,7 +9,7 @@ import zlib
 # Skip only intentional one-pixel toolbar separators. Include the entire
 # Android fade and both three-pixel GNOME toolbar margins.
 BANDS = {
-    "android": (474, [(243, 260)], (261, 268)),
+    "android": (16, [(243, 260)], (261, 268)),
     "linux": (620, [(5, 50)], (51, 58)),
     "mac": (660, [(44, 51)], (52, 59)),
     "iphone": (24, [(293, 301)], (303, 311)),

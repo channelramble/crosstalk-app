@@ -1,12 +1,13 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ArrowLeftRight, Brain, ChevronDown, ChevronRight, Copy, MessageSquare, Plus, RotateCcw, ShieldCheck, Sparkles, Trash2, Users, UsersRound, Zap } from "lucide-react";
-import { claudeModelName, PROVIDER_INFO, groupAnswers, groupMode, helpersOf, isPlan, isServiceAgent, isServiceOnlyAgent, permissionInfo, serviceCompactPoint, slugHandle, turnOrder, type ChatProvider, type Member, type Message, type ModelOption, type PermissionMode, type Room, type RoomDefaults } from "@crosstalk/shared";
+import { claudeModelName, PROVIDER_INFO, groupAnswers, groupMode, helpersOf, isDuet, isPlan, isServiceAgent, isServiceOnlyAgent, permissionInfo, serviceCompactPoint, slugHandle, turnOrder, type ChatProvider, type Member, type Message, type ModelOption, type PermissionMode, type Room, type RoomDefaults } from "@crosstalk/shared";
 import { api } from "../api";
 import { accountKey, memberAccount } from "../accounts";
 import { chatIdentity, identityWhere } from "../chatIdentity";
 import { ANSWER_OPTIONS, hopsOf, moreLine, roundsOf } from "../groupChat";
 import { SECTION_TITLES, effortName, agentLine, agentSections, asDefaults, foldKey, hasDefaults, heldLine, isBusy, memoryWords, openAt, startsLikeThis, waitWords, whenWords, type SectionId, type SheetAt, limitWords } from "../chatSettings";
 import { nameEdit } from "../chatName";
+import { DUET_MODEL_HELP } from "../duet";
 import { contextSize } from "../models";
 import { isPinned, pinChat, pinFailed } from "../pins";
 import { settingsPath } from "../settingsTabs";
@@ -237,7 +238,8 @@ function AnswersWith({ room, member, s, too }: { room: Room; member: Member; s: 
           <p className="cs-note">{whenWords(switchTo ? "switch" : "account", member, agentName, s.helpersAtWork)}</p>
         </Part>
       )}
-      <Part title="Model">
+      {isDuet(provider) && <p className="cs-note">{DUET_MODEL_HELP}</p>}
+      {!isDuet(provider) && <Part title="Model">
         {/* A chat on a service of yours: its models are the service's, and this says which agent runs them. */}
         {s.endpoint && <p className="cs-note">{s.endpoint}'s models, run by {agentName}.</p>}
         {!catalog && <p className="cs-note">Asking {agentName} for its models…</p>}
@@ -245,7 +247,7 @@ function AnswersWith({ room, member, s, too }: { room: Room; member: Member; s: 
         <ModelPicker models={s.models} current={current?.id ?? null} note={moreNote} onChoose={(id) => void s.chooseModel(id)} onType={(name) => void s.chooseModel(name)}>
           {actual && !current && <MenuItem on tone={s.gone ? "warn" : ""} title={claudeModelName(actual) ?? actual} help={s.gone ? `${agentName} doesn't list this model now, so replies may fail. Pick one above.` : claudeModelName(actual) ? `Typed in by name: ${actual}` : "Typed in by name."} onClick={() => {}} />}
         </ModelPicker>
-      </Part>
+      </Part>}
       {current && (s.levels.length > 0 || current.defaultEffort || stale) && (
         <Part title="Effort">
           {s.levels.length > 0 ? (
@@ -277,7 +279,7 @@ function AnswersWith({ room, member, s, too }: { room: Room; member: Member; s: 
           )}
         </Part>
       )}
-      <p className="cs-when">{whenWords("settings", member, agentName, s.helpersAtWork)}</p>
+      {!isDuet(provider) && <p className="cs-when">{whenWords("settings", member, agentName, s.helpersAtWork)}</p>}
       <NewChatsToo member={member} s={s} too={too} />
       {switching && next && (
         <AskOnce title={`Switch to ${next.label}?`} confirmLabel="Switch account" onConfirm={() => s.switchAccount(switching)} onClose={() => setSwitching(null)}>

@@ -11,14 +11,11 @@ import { newPinOrder, pinnedFirst } from "../chatList";
 import { leave } from "../motion";
 import { movePin, pinFailed, setPin, type PinRow } from "../pins";
 import { useTouchScreen } from "../ui";
+import { LONG_PRESS_MS, PRESS_SLOP_PX } from "../useHold";
 import { revealInList } from "./ChatListMotion";
 
 export type { PinRow } from "../pins";
 
-/** How long a finger rests on a row before its options open. */
-const LONG_PRESS_MS = 500;
-/** A finger that moves further than this is scrolling the list, not pressing. */
-const PRESS_SLOP_PX = 8;
 /** What a dragged pinned row carries (not text: dropped on the message box, it adds nothing). */
 const DRAG_TYPE = "application/x-crosstalk-chat";
 

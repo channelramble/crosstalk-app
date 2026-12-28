@@ -27,10 +27,60 @@
       "on": true
     }
   ],
+  "agents": [
+    {
+      "act": "agent.claude",
+      "title": "Claude Code",
+      "line": "Anthropic · Max",
+      "mark": {
+        "name": "claude",
+        "label": "Claude Code",
+        "color": "#CD643D",
+        "tile": {
+          "ink": "#9A3D17",
+          "fill": "#F8E9E3",
+          "edge": "#E3A58D"
+        }
+      },
+      "busy": "Working in 1 chat",
+      "limits": [
+        {
+          "label": "5-hour limit",
+          "percent": 38,
+          "level": "ok",
+          "line": "2 h 4 min"
+        },
+        {
+          "label": "Weekly",
+          "percent": 71,
+          "level": "warn",
+          "line": "2 d 19 h"
+        }
+      ]
+    },
+    {
+      "act": "agent.codex",
+      "title": "Codex",
+      "line": "OpenAI",
+      "mark": {
+        "name": "codex",
+        "label": "Codex",
+        "color": "#14876B",
+        "tile": {
+          "ink": "#00664C",
+          "fill": "#E1EEEA",
+          "edge": "#6BB7A2"
+        }
+      },
+      "note": "Sign in needed",
+      "limits": []
+    }
+  ],
   "sections": [
     {
       "id": "pins",
       "title": "Pinned",
+      "count": 2,
       "act": "fold.pins",
       "folded": false,
       "rows": [
@@ -42,7 +92,12 @@
           "mark": {
             "name": "codex",
             "label": "Codex",
-            "color": "#14876B"
+            "color": "#14876B",
+            "tile": {
+              "ink": "#00664C",
+              "fill": "#E1EEEA",
+              "edge": "#6BB7A2"
+            }
           },
           "state": "idle",
           "stateWords": "Ready",
@@ -103,7 +158,12 @@
           "mark": {
             "name": "claude",
             "label": "Claude Code",
-            "color": "#CD643D"
+            "color": "#CD643D",
+            "tile": {
+              "ink": "#9A3D17",
+              "fill": "#F8E9E3",
+              "edge": "#E3A58D"
+            }
           },
           "state": "working",
           "stateWords": "Working",
@@ -154,13 +214,15 @@
                 }
               }
             ]
-          }
+          },
+          "since": 1798360920000
         }
       ]
     },
     {
       "id": "recent",
       "title": "Recent",
+      "count": 7,
       "act": "fold.recent",
       "folded": false,
       "rows": [
@@ -174,6 +236,28 @@
             "label": "Group chat",
             "color": "#7358BC"
           },
+          "marks": [
+            {
+              "name": "claude",
+              "label": "@claude",
+              "color": "#CD643D",
+              "tile": {
+                "ink": "#9A3D17",
+                "fill": "#F8E9E3",
+                "edge": "#E3A58D"
+              }
+            },
+            {
+              "name": "codex",
+              "label": "@codex",
+              "color": "#14876B",
+              "tile": {
+                "ink": "#00664C",
+                "fill": "#E1EEEA",
+                "edge": "#6BB7A2"
+              }
+            }
+          ],
           "state": "waiting",
           "stateWords": "Needs approval",
           "unread": true,
@@ -294,7 +378,12 @@
           "mark": {
             "name": "codex",
             "label": "Codex",
-            "color": "#14876B"
+            "color": "#14876B",
+            "tile": {
+              "ink": "#00664C",
+              "fill": "#E1EEEA",
+              "edge": "#6BB7A2"
+            }
           },
           "state": "idle",
           "stateWords": "Ready",
@@ -355,7 +444,12 @@
           "mark": {
             "name": "claude",
             "label": "Claude Code",
-            "color": "#CD643D"
+            "color": "#CD643D",
+            "tile": {
+              "ink": "#9A3D17",
+              "fill": "#F8E9E3",
+              "edge": "#E3A58D"
+            }
           },
           "state": "queued",
           "stateWords": "Queued",
@@ -477,7 +571,12 @@
           "mark": {
             "name": "claude",
             "label": "Claude Code",
-            "color": "#CD643D"
+            "color": "#CD643D",
+            "tile": {
+              "ink": "#9A3D17",
+              "fill": "#F8E9E3",
+              "edge": "#E3A58D"
+            }
           },
           "state": "error",
           "stateWords": "Connection error",
@@ -538,7 +637,12 @@
           "mark": {
             "name": "codex",
             "label": "Codex",
-            "color": "#14876B"
+            "color": "#14876B",
+            "tile": {
+              "ink": "#00664C",
+              "fill": "#E1EEEA",
+              "edge": "#6BB7A2"
+            }
           },
           "state": "idle",
           "stateWords": "Ready",

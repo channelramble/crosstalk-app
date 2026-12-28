@@ -12,9 +12,7 @@ import { policyFor } from "./contentPolicy";
 import { logger } from "./util/log";
 import { startInternalServer } from "./internal-server";
 import { embeddedAsset } from "./web-assets";
-import { attachmentText, folderFile, getUpload, listFolder, projectFile, saveFolderFile, saveUpload, saveZipFolder } from "./uploads";
-import { nameFrom } from "./chatName";
-import { NEW_CHAT } from "./chats";
+import { folderFile, getUpload, listFolder, projectFile, saveFolderFile, saveUpload, saveZipFolder } from "./uploads";
 import { hideMessage } from "./hide";
 import { dropForkCopies, duplicateChat, exportChat, markDuplicated, receiveDuplicate } from "./duplicate";
 import { pinChat } from "./pins";
@@ -25,7 +23,10 @@ import { serviceRoutes } from "./services";
 import { searchRoutes } from "./search";
 import { bookmarkRoutes } from "./bookmarks";
 import { screenRoutes } from "./screen/routes";
+import { duetRoutes } from "./duet/routes";
 import { updateRoutes } from "./updateRoutes";
+import { sayInChat } from "./say";
+import { watchRoutes } from "./watch";
 import { compressedFile, compressedJson } from "./compress";
 import { ScreenViewer } from "./screen/proxy";
 import { localModelRoutes } from "./localModels";
@@ -109,24 +110,7 @@ export function buildRoutes(app: App): Route[] {
       await app.deleteRoom(params.id);
       return { ok: true };
     }),
-    route("POST", "/api/rooms/:id/messages", async ({ params, body, device }) => {
-      const b = await body();
-      const room = app.store.getRoom(params.id);
-      if (!room) throw new HttpError(404, "That chat isn't here any more.");
-      // Sent again because the first answer got lost on its way: the message is here already.
-      const sendId = typeof b.id === "string" && /^[\w-]{8,64}$/.test(b.id) ? b.id : undefined;
-      const here = sendId ? app.store.messageSentAs(room.id, sendId) : null;
-      if (here) return here;
-      const text = (String(b.text ?? "").trim() + attachmentText(room, b.attachments)).trim();
-      if (!text) throw new HttpError(400, "empty message");
-      if (text.length > MESSAGE_MAX) throw new HttpError(413, messageTooLongWords(text.length));
-      // A new chat takes its name from its first message.
-      if (room.chat && room.name === NEW_CHAT && String(b.text ?? "").trim()) {
-        app.updateRoom(room.id, { name: nameFrom(String(b.text)) });
-      }
-      app.auth.spoke(device.id);
-      return app.engine.postHumanMessage(params.id, text, device.name, String(b.text ?? ""), { sendId });
-    }),
+    route("POST", "/api/rooms/:id/messages", async ({ params, body, device }) => sayInChat(app, params.id, device, await body())),
     route("POST", "/api/rooms/:id/uploads", async ({ params, req, url }) => {
       const room = app.store.getRoom(params.id);
       if (!room) throw new HttpError(404, "That chat isn't here any more.");
@@ -561,6 +545,18 @@ export function buildRoutes(app: App): Route[] {
       return app.push.appleStatus(device.id);
     }),
 
+    // The phone's Live Activity: which chats it's about, and Apple's token for it.
+    route("PUT", "/api/push/apple/activity", async ({ body, device }) => {
+      const b = await body();
+      if (!app.push.appleStatus(device.id).configured) throw new HttpError(409, "Apple push is off on this machine.");
+      if (!app.push.work.follow(device.id, b.token, b.rooms)) throw new HttpError(400, "Nothing to follow");
+      return { ok: true };
+    }),
+    route("DELETE", "/api/push/apple/activity", ({ device }) => {
+      app.push.work.unfollow(device.id);
+      return { ok: true };
+    }),
+
     // push notifications
     route("GET", "/api/push/key", ({ device }) => ({ publicKey: app.push.publicKey(), subscribed: app.push.hasSubscription(device.id) })),
     route("POST", "/api/push/subscribe", async ({ body, device }) => {
@@ -607,7 +603,7 @@ export function buildRoutes(app: App): Route[] {
     }),
   ];
   // 0.4 features each own their routes (docs/SPEC-0.4.md): ask others, spend and limits, AI services.
-  return [...core, ...askRoutes(app), ...spendRoutes(app), ...serviceRoutes(app), ...searchRoutes(app), ...bookmarkRoutes(app), ...screenRoutes(app), ...updateRoutes(app), ...localModelRoutes(app), ...setupRoutes(app), ...templateRoutes(app), ...signInRoutes(app)];
+  return [...core, ...askRoutes(app), ...spendRoutes(app), ...serviceRoutes(app), ...searchRoutes(app), ...bookmarkRoutes(app), ...screenRoutes(app), ...updateRoutes(app), ...duetRoutes(app), ...localModelRoutes(app), ...setupRoutes(app), ...templateRoutes(app), ...signInRoutes(app), ...watchRoutes(app)];
 }
 
 /** A request's `memberId` (a group chat's agent), null when it names none. */

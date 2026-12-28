@@ -61,7 +61,6 @@
   .settings-view, .settings-panel, .settings-scroll, .overlay .dialog { background-color: var(--p-sheet); }
   .overlay { align-items: end; padding: 0; }
   .overlay .dialog { width: 100%; margin: 0 auto; border: 0; border-radius: var(--p-popup) var(--p-popup) 0 0; }
-  .dialog::before { content: ""; width: 36px; height: 5px; flex: none; border-radius: 8px; background: var(--sep-strong); margin: 8px auto; }
   .dialog-body { padding-bottom: max(18px, var(--safe-bottom)); }
   .btn { min-width: 44px; }
   .msg .time { font-size: 12px; }

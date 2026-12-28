@@ -221,7 +221,7 @@ describe("what OpenCode is told about a chat", () => {
     // The hub's own folder, with every saved key: refused whatever is approved, from outside it or from a chat holding it.
     const hub = permissionRules("edits", { hub: "/nowhere/me/.crosstalk", data: "/nowhere/me/.local/share", tmp: "/nowhere/tmp" });
     expect(hub).toContainEqual({ action: "external_directory", resource: "/nowhere/me/.crosstalk/*", effect: "deny" });
-    for (const f of ["run/*", "secrets.json", "accounts/*", "crosstalk.db*", "config.json", "vapid.json", "ssh/*", "backups/*"]) for (const action of ["read", "edit"]) expect(hub).toContainEqual({ action, resource: `*.crosstalk/${f}`, effect: "deny" });
+    for (const f of ["run/*", "secrets.json", "accounts/*", "crosstalk.db*", "config.json", "vapid.json", "apple-push.json", "watch-key.json", "ssh/*", "door/*", "computers/*", "backups/*"]) for (const action of ["read", "edit"]) expect(hub).toContainEqual({ action, resource: `*.crosstalk/${f}`, effect: "deny" });
     // Only OpenCode's own folder for its saved output, not any folder of that name.
     expect(hub).toContainEqual({ action: "external_directory", resource: "/nowhere/me/.local/share/opencode/tool-output/*", effect: "allow" });
     // And its temporary folder, which its own prompt tells the model is approved.

@@ -1,10 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Bot, CheckCircle2, ChevronDown, CircleX, CircleAlert, Clock, Info, Lightbulb, ListChecks, Loader2, Square } from "lucide-react";
-import { PROVIDER_INFO, helperAtWork, isNoRewindAgent, type Activity, type BackgroundTask, type Member, type Room, type SendNowResult } from "@crosstalk/shared";
+import { DUET_WAITING, PROVIDER_INFO, helperAtWork, isNoRewindAgent, type Activity, type BackgroundTask, type Member, type Room, type SendNowResult } from "@crosstalk/shared";
 import { api } from "../api";
 import { useStore } from "../store";
 import { Dialog, MemberAvatar, statusLabel, useInterval, useMedia } from "../ui";
 import { ActivityBlock } from "./ActivityBlock";
+import { DuetWaiting } from "./DuetWaiting";
 import { currentTurn, workOrder } from "../workOrder";
 import { stepLabel, statusWords } from "../statusWords";
 import { STOP_FAILED, useStopping } from "../stop";
@@ -197,6 +198,7 @@ function ChatStatus({ room, member, members, name, stop = false }: { room: Room;
           )
         }
       </Arrive>
+      {live && member.statusDetail === DUET_WAITING && <DuetWaiting key={turn?.id} since={since} />}
       {waiting && <SendNowBar line={isNoRewindAgent(member.provider) ? noSendNow(sendNowLine(waiting)) : sendNowLine(waiting)} acting={sending} onAct={() => void sendNow()} />}
     </>
   );

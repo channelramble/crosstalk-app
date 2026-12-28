@@ -1,12 +1,13 @@
-import { fromApp, isHost, isItem, type Alert, type ChatList, type Chrome, type Host, type Menu, type Setting, type ToApp, type ToPage } from "@crosstalk/shared/native";
+import { fromApp, isHost, isItem, type Alert, type ChatList, type Chrome, type Host, type Menu, type OwnUpdate, type Setting, type ToApp, type ToPage } from "@crosstalk/shared/native";
 import { version } from "../../package.json";
 import { attachmentBlob } from "../api";
 import { busyDesks } from "../jobs";
+import { dictating } from "../dictation";
 import { draftId, readDraft } from "../drafts";
 import { install } from "../nativeHost";
 import { fileRequest } from "./files";
 import { hubStore, useMachines, useStore } from "../store";
-import { canNavigate } from "../navigation";
+import { canNavigate, guarded } from "../navigation";
 import { session } from "./session";
 import { describeChrome, observe, type Bar } from "./chrome";
 import { describeList, type Actions, type ListInput } from "./list";
@@ -17,9 +18,14 @@ import { appInFront, beingLookedAt } from "../visible";
 import { runningBundle } from "../version";
 import { runShortcut } from "../shortcuts";
 import { draftTaken, dropDraft, keepDraft, savedDrafts, shareKey, takeDraft, wasTaken, type Waiting } from "./waiting";
+import { swipeBack } from "./swipeBack";
+import { reduced } from "../motion";
+import { lookForUpdates } from "./updates";
 
 type Composer = { room: string; machine: string; insert(text: string, files: File[], folders?: File[]): void };
 
+/** How long the phone takes to slide a chat away once it's on its way back to the list. */
+const SLIDES_AWAY_MS = 450;
 const RELOADED = "crosstalk.native.reloaded.v1";
 const OPEN_A_CHAT = "Open a chat to add your shared draft.";
 
@@ -110,10 +116,16 @@ export function start(host: Host) {
   const bars = new Map<Bar, ReturnType<typeof observe>>();
   const current = () => [...bars.keys()].findLast(b => b.id === "dialog") ?? [...bars.keys()].at(-1);
   let pending: ListInput | undefined;
+  /** What the list was last made of: made again when the look changes, for its pictures' colours. */
+  let shown: ListInput | undefined;
   let list: ChatList | undefined;
   let listActions: Actions = new Map();
   let controls: Actions = new Map();
   let cancelFrame: (() => void) | undefined;
+  /** The chat's way back, as the app knows it. */
+  let backAct: string | undefined;
+  /** The app slides this chat away: it stays as it is until it's out of sight, instead of showing the page's own home. */
+  let leaving: { room: string | null; timer: number } | undefined;
   let revision = 0;
   let badge = -1;
   const prior = new Map<string, string>();
@@ -173,14 +185,16 @@ export function start(host: Host) {
     cancelFrame = undefined;
     if (pending && look.draws("list")) {
       listActions = new Map();
-      list = describeList(pending, listActions, host.can.includes("listOutlines"));
-      const { waiting } = pending;
+      list = describeList(pending, listActions, host.can.includes("listOutlines"), look.tile);
+      const { waiting } = shown = pending;
       pending = undefined;
       publish(list);
       if (host.can.includes("badge") && badge !== waiting) post({ t: "badge", count: badge = waiting });
     }
     const top = current(), sheet = top?.id === "dialog" ? top : undefined;
     const bar = sheet ? [...bars.keys()].findLast(b => b.id !== "dialog") : top;
+    // The app has left this chat already: told of it once more, it would open it again.
+    if (leaving) return;
     controls = new Map();
     if (!bar || !(look.draws("bar") || look.draws("tabs") || look.draws("menubar"))) return;
     const titleButton = bar.el.querySelector<HTMLElement>(".chat-title-btn");
@@ -204,20 +218,35 @@ export function start(host: Host) {
         chat.push(item);
       }
     }
-    publish(describeChrome(bar, list, controls, {
+    const chrome = describeChrome(bar, list, controls, {
       sheet, chat,
       open: act => listActions.get(act)?.(),
       byApp: look.draws("list"),
+      menubar: look.draws("menubar"),
       newChat: list && look.draws("menus") ? showNewChat : undefined,
       rename: look.draws("alerts") && titleButton ? () => titleButton.click() : undefined,
       share: roomId && host.can.includes("share") ? () => post({ t: "share", name: state.rooms[roomId]?.name ?? "Chat", url }) : undefined,
-    }));
+    });
+    backAct = bar.id === "room" && !sheet ? chrome.back?.act : undefined;
+    publish(chrome);
+  }
+
+  /** Out of sight: now the page goes to its home too. */
+  function left() {
+    if (!leaving) return;
+    const { room, timer } = leaving;
+    clearTimeout(timer);
+    leaving = undefined;
+    const app = useStore.getState();
+    if (app.view === "room" && app.roomId === room) app.openRoom(null);
+    schedule();
   }
 
   const incoming: ToPage[] = [];
   let booting = true;
   function receive(msg: ToPage) {
     if (booting) { incoming.push(msg); return; }
+    if (leaving && (msg.t === "act" || msg.t === "go" || msg.t === "compose")) left();
     const modal = current()?.id === "dialog";
     switch (msg.t) {
       case "reply": replies.get(msg.id)?.("value" in msg ? msg.value : null); break;
@@ -234,6 +263,11 @@ export function start(host: Host) {
         const run = controls.get(msg.act) ?? (!modal && !document.querySelector('[aria-modal="true"]') ? listActions.get(msg.act) : undefined);
         if (run) {
           if (host.can.includes("haptics") && msg.value === undefined) post({ t: "haptic", kind: "selection" });
+          // A chat over the phone's list: only the app takes it away like this. (On an iPad the list is beside it.)
+          if (msg.act === backAct && host.platform === "ios" && look.draws("list") && innerWidth <= 700 && !reduced()) {
+            leaving = { room: useStore.getState().roomId, timer: window.setTimeout(left, SLIDES_AWAY_MS) };
+            break;
+          }
           run(msg.value);
         }
         break;
@@ -280,6 +314,7 @@ export function start(host: Host) {
         break;
       }
       case "settings": setSettings(msg.items); break;
+      case "update": update = msg; watching.forEach(cb => cb()); break;
       case "state": {
         appInFront(msg.active);
         for (const side of ["top", "bottom", "left", "right"] as const) document.documentElement.style.setProperty("--native-" + side, msg.insets[side] + "px");
@@ -293,6 +328,13 @@ export function start(host: Host) {
     let data: unknown;
     try { data = JSON.parse(raw); } catch { return; }
     if (fromApp(data)) receive(data);
+  };
+  // What's typed is kept as it's typed; files on their way, a dialog, a terminal or dictation aren't.
+  window.crosstalkNativeBusy = () => {
+    const { active, roomId, view } = useStore.getState();
+    const input = document.querySelector<HTMLTextAreaElement>(".composer textarea");
+    return inserting > 0 || unsaved.size > 0 || replies.size > 0 || view === "terminal" || busyDesks() || guarded() || dictating() ||
+      !!document.querySelector('[aria-modal="true"]') || (!!input && !!roomId && readDraft(draftId(active, roomId)) !== input.value);
   };
   post({ t: "ready", web: version });
   const saved = session(msg => {
@@ -308,6 +350,8 @@ export function start(host: Host) {
   // without reloading the page or polling with another copy of the token.
   let settings: Setting[] = Array.isArray(host.app.settings) ? host.app.settings.filter(i => isItem(i)) : [];
   const watching = new Set<() => void>();
+  /** How the app's own update stands, as it last said. */
+  let update: OwnUpdate | null = null;
   function setSettings(next: Setting[]) {
     settings = next;
     watching.forEach(cb => cb());
@@ -354,7 +398,7 @@ export function start(host: Host) {
       listActions.clear();
       list = undefined;
       pending = undefined;
-    }
+    } else pending ??= shown;
     schedule();
   });
   install({
@@ -366,7 +410,12 @@ export function start(host: Host) {
       post({ t, ...file });
       return true;
     },
+    menu(items, at, pick) {
+      if (host.can.includes("haptics")) post({ t: "haptic", kind: "selection" });
+      request({ t: "menu", at, items }, act => { if (typeof act === "string" && items.some(i => i.act === act)) pick(act); });
+    },
     get settings() { return settings; },
+    get update() { return update; },
     setting(act, value) {
       post({ t: "setting", act, value });
       // The app says so itself if it didn't work out (`settings`).
@@ -418,8 +467,20 @@ export function start(host: Host) {
       return () => { if (composer === handle) composer = undefined; };
     },
   });
+  // The phone's own swipe back is there for a chat over the list; the page sees to its own screens. Not on an iPad,
+  // where the list stays beside them, nor in a theme the page draws all of.
+  if (host.platform === "ios") swipeBack({
+    back() {
+      const bar = current();
+      if (!bar || bar.id === "dialog" || !look.draws("bar") || innerWidth > 700) return null;
+      if (bar.id === "room") return look.draws("list") ? { go: () => useStore.getState().openRoom(null), system: true } : null;
+      const button = [...bar.el.querySelectorAll<HTMLButtonElement>("button")].find(b => /^Back/.test(b.getAttribute("aria-label") ?? "") && !b.disabled);
+      return button ? { go: () => button.click(), system: false } : null;
+    },
+  });
   booting = false;
   incoming.forEach(receive);
+  lookForUpdates(host, post);
   if (drafts.some(d => !d.value.room) && useStore.getState().view !== "room") useStore.getState().toast("info", OPEN_A_CHAT);
   document.addEventListener("click", event => {
     if (event.defaultPrevented || !(event.target instanceof Element)) return;

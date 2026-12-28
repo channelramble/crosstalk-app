@@ -116,7 +116,7 @@ describe("the words", () => {
     // What runs helpers or background jobs that outlive a reply gets the whole of it, and nothing else does.
     const whole = PROVIDERS.filter((p) => FULL_TEXT.test(ALONGSIDE[p] ?? ""));
     expect(whole.sort()).toEqual(["claude", "codex"]);
-    expect(PROVIDERS.filter((p) => ALONGSIDE[p] === null).sort()).toEqual(["antigravity", "gemini", "mock", "muse"]);
+    expect(PROVIDERS.filter((p) => ALONGSIDE[p] === null).sort()).toEqual(["antigravity", "duet", "gemini", "mock", "muse"]);
   });
 
   test("the whole of it says what was asked", () => {

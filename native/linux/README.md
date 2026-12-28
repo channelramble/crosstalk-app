@@ -16,7 +16,9 @@ On Ubuntu 24.04 or later, open the downloaded `crosstalk_<version>_all.deb` in y
 
 On x86-64 Linux with Flatpak, open `Crosstalk.flatpak` in a Flatpak-capable software manager, or run `flatpak install --user ./Crosstalk.flatpak`. Approve the GNOME runtime from Flathub if asked. Launch with `flatpak run app.crosstalk.Linux` and remove with `flatpak uninstall --user app.crosstalk.Linux`.
 
-Most changes arrive from the hub automatically. For changes to the app itself, choose **Settings → This device → This app → Update**. Confirm the download, then choose your software manager after verification. The app checks the project’s Ed25519 signature on SHA256SUMS, both release checksums, version, package name and byte count. After installation, quit Crosstalk and open it again. If verification fails, check your connection and free space, then retry.
+Most changes arrive from the hub automatically. The app updates itself too, without a password: it gets the new package, checks the project’s Ed25519 signature on SHA256SUMS, both release checksums, version, package name and byte count, and goes over to it when nobody uses the app. **Settings → This device → This app** shows how far it is, has **Restart now**, and switches this off.
+
+`start.py` picks the version to run. A newer one lies in `crosstalk/app` in the person’s data folder as the signed package. The launcher checks it again at every start and runs its code from memory, never from loose files there, because the launcher may use user namespaces that other programs may not. If a new version doesn’t say within 45 seconds that it’s up, the one before it is back and that release isn’t tried again by itself. The installed package stays as it is. Raise the number in `NEEDS` when the app needs something new from the package around it, such as another library, desktop file or launcher. Such a version opens in the software manager instead.
 
 ## Build
 

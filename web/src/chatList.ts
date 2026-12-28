@@ -1,46 +1,11 @@
 /** What the chat list (the drawer, Home's Recent and the Show chats button) works out about chats and machines. */
 
-import { settingsPath, PROVIDER_INFO, helperAtWork, slugHandle, type Approval, type BackgroundTask, type LimitWait, type MachineInfo, type Member, type ReplyStart, type Room } from "@crosstalk/shared";
+import { settingsPath, PROVIDER_INFO, type Approval, type LimitWait, type MachineInfo, type Member, type Room } from "@crosstalk/shared";
+import { folderName, folderRepeatsName, folderTail, isUnread, requestsByRoom, rowStates, type RowRequests, type RowState } from "@crosstalk/shared/rows";
 import { normalizeBaseUrl } from "./api";
 import { limitBackWords } from "./limitWait";
 
-/**
- * A chat with a reply you haven't read, on any device: its last reply ended after you last read it. A hub that doesn't
- * say when replies end (no lastReplyAt) never marks one.
- */
-export function isUnread(room: Pick<Room, "lastReplyAt" | "readAt">): boolean {
-  return typeof room.lastReplyAt === "number" && room.lastReplyAt > (room.readAt ?? 0);
-}
-
-/**
- * What a chat's row says about its agent: it needs you, it's working, it's waiting for a usage limit to reset (it
- * carries on by itself), it stopped with an error, or its reply ended and only its helpers still work.
- */
-export type RowState = "needs" | "busy" | "waiting" | "error" | "helpers";
-
-const WORKING = ["thinking", "working", "queued"];
-
-/**
- * Each chat's row state on one machine, by room id (chats with nothing to say are left out). `tasks`: each agent's
- * background work, which is all that says a chat still works once its reply has ended.
- */
-export function rowStates(members: Record<string, Member>, approvals: Record<string, Approval>, tasks: Record<string, BackgroundTask[]> = {}): Map<string, RowState> {
-  const out = new Map<string, RowState>();
-  const rank: Record<RowState, number> = { needs: 5, busy: 4, waiting: 3, error: 2, helpers: 1 };
-  const put = (roomId: string, state: RowState) => {
-    const cur = out.get(roomId);
-    if (!cur || rank[state] > rank[cur]) out.set(roomId, state);
-  };
-  for (const m of Object.values(members)) {
-    if (m.status === "approval") put(m.roomId, "needs");
-    else if (WORKING.includes(m.status)) put(m.roomId, "busy");
-    else if (m.status === "waiting") put(m.roomId, "waiting");
-    else if (m.status === "error") put(m.roomId, "error");
-    if (tasks[m.id]?.some(helperAtWork)) put(m.roomId, "helpers");
-  }
-  for (const a of Object.values(approvals)) if (a.status === "pending") put(a.roomId, "needs");
-  return out;
-}
+export { folderName, folderRepeatsName, folderTail, isUnread, requestsByRoom, rowStates, type RowRequests, type RowState };
 
 /** Each room's agents on one machine, in their order (the lead first): what a chat's rows and its identity are read from. */
 export function membersByRoom(members: Record<string, Member>): Map<string, Member[]> {
@@ -148,31 +113,6 @@ export function heldSections<T>(was: HeldPlaces, live: { section: ListSection; r
   });
 }
 
-/** The requests waiting in one chat: how many, how many of them are questions, and when the newest was asked. */
-export interface RowRequests {
-  count: number;
-  questions: number;
-  newest: number | null;
-}
-
-/**
- * Each chat's waiting requests on one machine, by room id. An agent that says it waits for you without a request this
- * device knows of (it comes a moment later, or the hub is an older one) counts as one: its status says whether it asks.
- */
-export function requestsByRoom(members: Record<string, Member>, approvals: Record<string, Approval>): Map<string, RowRequests> {
-  const out = new Map<string, RowRequests>();
-  for (const a of Object.values(approvals)) {
-    if (a.status !== "pending") continue;
-    const cur = out.get(a.roomId) ?? { count: 0, questions: 0, newest: null };
-    out.set(a.roomId, { count: cur.count + 1, questions: cur.questions + (a.kind === "question" ? 1 : 0), newest: Math.max(cur.newest ?? 0, a.createdAt) });
-  }
-  for (const m of Object.values(members)) {
-    if (m.status !== "approval" || out.has(m.roomId)) continue;
-    out.set(m.roomId, { count: 1, questions: m.statusDetail?.trim().startsWith("Asks:") ? 1 : 0, newest: null });
-  }
-  return out;
-}
-
 /** What a row's second line is worked out from. */
 export interface RowFacts {
   name: string;
@@ -189,13 +129,6 @@ export interface RowFacts {
   wait?: Pick<LimitWait, "resetsAt"> | null;
   /** A group chat's agents ("@claude and @codex"): said in place of its folder. */
   who?: string | null;
-}
-
-/** Whether a chat's folder only repeats its name: the folder a new chat gets is its name as a folder name ("fix-login", or "fix-login-2" when that's taken). */
-export function folderRepeatsName(name: string, cwd: string): boolean {
-  const folder = folderName(cwd).toLowerCase();
-  const slug = slugHandle(name);
-  return folder === slug || (folder.startsWith(`${slug}-`) && /^\d+$/.test(folder.slice(slug.length + 1)));
 }
 
 /** "just now", "5m ago", "3h ago", "2d ago"; read out, "5 minutes ago". */
@@ -445,16 +378,6 @@ export function pinProblem(e: unknown, machine: string): { why: "older" | "down"
   if (status === 0) return { why: "down", text: `Can't reach ${machine}. Try again when it's back.` };
   if (status === 401) return { why: "other", text: `This device was signed out of ${machine}. Add it again in ${settingsPath("machines")}.` };
   return { why: "other", text: message };
-}
-
-/** The last `parts` parts of a folder ("Crosstalk-main/Crosstalk"): what the folder is known by. */
-export function folderTail(cwd: string, parts = 2): string {
-  return cwd.replace(/\/+$/, "").split("/").filter(Boolean).slice(-parts).join("/");
-}
-
-/** A folder's own name ("Crosstalk" for /Users/me/Crosstalk). */
-export function folderName(cwd: string): string {
-  return folderTail(cwd, 1) || cwd;
 }
 
 /**

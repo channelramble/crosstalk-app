@@ -126,7 +126,7 @@ struct NoteEvent: Decodable, Sendable {
     let from: Note.Source?
 }
 
-#if !CT_NOTIFICATION_EXTENSION
+#if !CT_NOTIFICATION_EXTENSION && !os(watchOS)
 extension NoteRoute {
     enum Action: String { case approve, deny, reply }
     func permits(_ action: Action, current: NoteRoute?) -> Bool {

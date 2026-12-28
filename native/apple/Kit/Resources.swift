@@ -1,6 +1,5 @@
 import Foundation
 import WebKit
-import CryptoKit
 #if os(macOS)
 import AppKit
 #endif
@@ -13,21 +12,10 @@ public enum ResourceAction: String, Sendable { case save, share, preview }
     public let url: URL
     public let action: ResourceAction
     private var temporaryDirectory: URL?
-    private let verifiedHash: String?
 
-    public var isMacUpdate: Bool { verifiedHash != nil && AppUpdate.target == "macos" }
-
-    /// Only the native updater can construct this capability. A name alone never opens a download.
-    public func matchesUpdate(_ copy: URL) -> Bool {
-        guard isMacUpdate, let verifiedHash, copy.pathExtension.lowercased() == "zip",
-              let data = try? Data(contentsOf: copy, options: .mappedIfSafe) else { return false }
-        return AppUpdate.digest(SHA256.hash(data: data)) == verifiedHash
-    }
-
-    init(_ url: URL, action: ResourceAction, directory: URL? = nil, verifiedHash: String? = nil) {
+    init(_ url: URL, action: ResourceAction, directory: URL? = nil) {
         self.url = url
         self.action = action
-        self.verifiedHash = verifiedHash
         temporaryDirectory = directory
     }
 

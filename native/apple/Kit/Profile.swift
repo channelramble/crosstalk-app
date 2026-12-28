@@ -32,6 +32,9 @@ import WebKit
             await data.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
         }
         try storage.write(nil)
+        #if os(iOS)
+        if production { WatchLink.shared.machinesChanged() }
+        #endif
     }
 }
 

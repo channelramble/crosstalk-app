@@ -1,7 +1,7 @@
 // Settings → Accounts as one list: which heading an account goes under, what its row says it is, and its state in
 // words. Pure, for the unit tests; views/AccountsList.tsx draws it. (services.ts holds what a check found and what the
 // Add sheet sends; this is only the list.)
-import { CHAT_PROVIDERS, PROVIDER_INFO, isServiceOnlyAgent, type AccountSpend, type AgentAccount, type ChatProvider, type ModelCatalog, type Provider, type ProviderStatus } from "@crosstalk/shared";
+import { CHAT_PROVIDERS, PROVIDER_INFO, runsServices, type AccountSpend, type AgentAccount, type ChatProvider, type ModelCatalog, type Provider, type ProviderStatus } from "@crosstalk/shared";
 import { openCodeState, type Outcome, type Tone } from "./services";
 import { agoWords } from "./chatList";
 
@@ -44,7 +44,8 @@ export function isOwnServer(baseUrl: string | undefined): boolean {
 export function groupOf(a: AgentAccount): AccountGroupId | null {
   const chat = (CHAT_PROVIDERS as readonly string[]).includes(a.provider);
   if (a.kind === "endpoint") {
-    if (!chat && !isServiceOnlyAgent(a.provider)) return null;
+    // Claude Duet has its own part of the page (views/DuetSection.tsx).
+    if (!chat && !runsServices(a.provider)) return null;
     return isOwnServer(a.endpoint?.baseUrl) ? "own" : "services";
   }
   // A plan sign-in or an API key is the agent's own account.

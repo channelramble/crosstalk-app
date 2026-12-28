@@ -7,6 +7,7 @@ import {
   ACCENT_SWATCHES,
   BACKGROUND_SWATCHES,
   contrast,
+  contrasted,
   CUSTOM_THEME,
   customFromPreset,
   customSpec,
@@ -783,5 +784,23 @@ test("a platform's look has one page colour and one accent: its style file's, an
       const { bg, accent: own } = presetById(`${preset}-${scheme}`)!.spec!;
       expect([preset, scheme, page, accent]).toEqual([preset, scheme, bg as string, own]);
     }
+  }
+});
+
+test("with the system's higher contrast, quiet words stand out in every look, and nothing else of it changes", () => {
+  for (const p of PRESETS) {
+    const own = paintFor({ ...DEFAULT_SETTINGS, theme: p.id });
+    const { vars, attrs, scheme } = contrasted(own);
+    const all: Record<string, string> = { ...OLED_VARS, ...vars };
+    for (const on of ["--bg", "--surface", "--surface-2"]) {
+      const ground = parseColor(all[on]);
+      if (!ground) continue;
+      expect([p.id, on, contrast(hex(all["--text-2"]), ground) >= 6.95]).toEqual([p.id, on, true]);
+      expect([p.id, on, contrast(hex(all["--text-3"]), ground) >= 5.45]).toEqual([p.id, on, true]);
+    }
+    expect(scheme).toBe(own?.scheme ?? "dark");
+    expect(attrs).toEqual({ ...own?.attrs, "data-native-contrast": "" });
+    const { "--text-2": _2, "--text-3": _3, "--sep": _s, "--sep-strong": _ss, ...rest } = vars;
+    for (const [k, v] of Object.entries(rest)) expect(v).toBe(own!.vars[k]);
   }
 });

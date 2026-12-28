@@ -17,6 +17,7 @@ import { BuiltinDriver } from "../agents/builtin";
 import { builtinProvider } from "./builtin";
 import { OpenCodeDriver } from "../agents/opencode";
 import { opencodeProvider } from "./opencode";
+import { duetProvider } from "./duet";
 
 function needBin(ctx: DriverContext): string {
   if (!ctx.bin) throw new Error(`${PROVIDER_INFO[ctx.member.provider as Provider].name} isn't installed on this machine. Install it under ${agentSettingsPath(ctx.member.provider as Provider)}.`);
@@ -33,6 +34,9 @@ registerDriver("builtin", (ctx) => new BuiltinDriver(ctx));
 // OpenCode: a program of its own, driven over ACP, that also runs only on an AI service account (endpoint).
 registerProvider(opencodeProvider);
 registerDriver("opencode", (ctx) => new OpenCodeDriver(ctx, needBin(ctx)));
+
+// Claude Duet: no program here either. Its driver belongs to the hub that holds its connector (app.ts).
+registerProvider(duetProvider);
 
 registerProvider(codexProvider);
 registerDriver("codex", (ctx) => new CodexDriver(ctx, needBin(ctx)));

@@ -324,8 +324,8 @@ export function AgentDialog({ room, member, onClose }: { room: Room; member: Mem
           {alreadyDefault ? (group ? "Already the lead" : "Already the default agent") : lead ? (group ? "Selected as lead" : "Selected as default") : group ? "Make lead" : "Make default"}
         </button>
       </div>
-      <details style={{ marginBottom: 12 }}>
-        <summary style={{ cursor: "pointer", fontWeight: 600, padding: "10px 0", minHeight: 44 }}>Advanced: name, model, effort, instructions</summary>
+      <details className="fold-details" style={{ marginBottom: 12 }}>
+        <summary style={{ fontWeight: 600, padding: "10px 0", minHeight: 44 }}>Advanced: name, model, effort, instructions</summary>
       <label className="field">
         <span>Handle</span>
         <input className="input" placeholder={PROVIDER_INFO[provider].defaultHandle} value={handle} onChange={(e) => setHandle(e.target.value.replace(/^@/, ""))} />

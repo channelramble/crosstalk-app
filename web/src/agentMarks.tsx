@@ -3,7 +3,7 @@
 // Claude Code, Codex, Muse Code, Antigravity CLI, Gemini CLI and OpenCode: from Lobe Icons (@lobehub/icons-static-svg
 // 1.102.0, monochrome 24×24), Copyright © 2023 LobeHub, MIT licence (https://github.com/lobehub/lobe-icons). Each
 // mark belongs to its company and is used only to say which agent is which. Crosstalk's own agent has Crosstalk's
-// bubbles; the test agent a flask.
+// bubbles, Claude Duet two circles of its own, the test agent a flask.
 
 import { FlaskConical } from "lucide-react";
 import type { Provider } from "@crosstalk/shared";
@@ -17,6 +17,9 @@ const MARKS: Partial<Record<Provider, string>> = {
   "gemini": "<path d=\"M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z\"></path>",
   "opencode": "<path d=\"M16 6H8v12h8V6zm4 16H4V2h16v20z\"></path>"
 };
+
+/** Claude Duet's: two that overlap, drawn for Crosstalk (it isn't Anthropic's own mark). */
+MARKS.duet = '<path d="M9 5a7 7 0 1 0 0 14A7 7 0 0 0 9 5zm0 2.2a4.8 4.8 0 1 1 0 9.6 4.8 4.8 0 0 1 0-9.6z"/><path d="M15 5a7 7 0 1 1 0 14 7 7 0 0 1 0-14z"/>';
 
 /** Crosstalk's two speech bubbles (the app icon's, on its own 64×64 box). */
 const CROSSTALK = '<path d="M14 22a8 8 0 0 1 8-8h14a8 8 0 0 1 8 8v6a8 8 0 0 1-8 8h-9l-7 6v-6.6A8 8 0 0 1 14 28z"/><path d="M50 34a6 6 0 0 0-6-6h-1v1a10 10 0 0 1-10 10h-4v1a6 6 0 0 0 6 6h7l6 5v-5.3a6 6 0 0 0 2-4.5z" opacity=".6"/>';

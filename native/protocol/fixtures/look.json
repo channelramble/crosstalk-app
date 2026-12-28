@@ -8,9 +8,12 @@
     "raised": "#FFFFFF",
     "ink": "#202024",
     "ink2": "#62636D",
+    "ink3": "#74757F",
     "accent": "#1164D8",
     "onAccent": "#FFFFFF",
     "line": "#DBDCE2",
-    "danger": "#C63436"
+    "danger": "#C63436",
+    "good": "#1F7A3D",
+    "warn": "#A85A00"
   }
 }

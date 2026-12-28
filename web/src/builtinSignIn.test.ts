@@ -36,7 +36,7 @@ const claudeMember = { provider: "claude", config: {} } as Pick<Member, "provide
 
 test("only agents that have a sign-in are ever offered one: never the ones that run only on services", () => {
   // Every agent there is is here: a new kind of agent fails this until it says which it is.
-  expect(Object.fromEntries(PROVIDERS.map((p) => [p, agentHasSignIn(p)]))).toEqual({ claude: true, codex: true, muse: true, antigravity: true, gemini: true, builtin: false, opencode: false, mock: false });
+  expect(Object.fromEntries(PROVIDERS.map((p) => [p, agentHasSignIn(p)]))).toEqual({ claude: true, codex: true, muse: true, antigravity: true, gemini: true, builtin: false, opencode: false, duet: false, mock: false });
   // The phone's sheet signs in only agents that have one, and the chat agents always can be.
   expect(PHONE_SIGN_IN.every(agentHasSignIn)).toBe(true);
   for (const p of SERVICE_ONLY_AGENTS) expect(PHONE_SIGN_IN).not.toContain(p);

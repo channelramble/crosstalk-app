@@ -18,6 +18,29 @@ class AppUpdateTest {
         assertFalse(sameSigners<String>(emptyArray(), null, null, emptyArray()))
     }
 
+    @Test fun anUpdateGoesInByItselfOnlyWhereAndroidLetsItAndThePersonDoes() {
+        fun by(asked: Boolean = false, silent: Boolean = true, automatic: Boolean = true, back: Boolean = false) =
+            way(asked, silent, automatic, back)
+        assertEquals(Way.SILENT, by())
+        assertEquals(Way.WAIT, by(silent = false))
+        assertEquals(Way.WAIT, by(automatic = false))
+        // Tapped for: without a way back into the app, Android's own screen has one.
+        assertEquals(Way.SILENT, by(asked = true, automatic = false, back = true))
+        assertEquals(Way.ASK, by(asked = true))
+        assertEquals(Way.ASK, by(asked = true, silent = false, back = true))
+    }
+
+    @Test fun onlyANewerVersionCounts() {
+        assertTrue(newerVersion("1.10.0", "1.9.9"))
+        assertTrue(newerVersion("2.0.0", "1.99.99"))
+        for (other in listOf("1.9.9", "1.9.8", "0.99.0", "", "1.10", "nightly", "1.10.0-beta"))
+            assertFalse(newerVersion(other, "1.9.9"))
+    }
+
+    @Test fun everyProblemSaysWhatStays() {
+        for (status in -3..8) assertTrue(installProblem(status).let { "stays as it is" in it || "try again" in it.lowercase() })
+    }
+
     private val hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     private fun sample(name: String = "Crosstalk-android.apk", size: Any = 3, sha: String = hash) = JSONObject()
         .put("version", "1.0.2").put("files", JSONObject().put("android",

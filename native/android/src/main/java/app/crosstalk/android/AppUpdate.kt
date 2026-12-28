@@ -1,25 +1,14 @@
 package app.crosstalk.android
 
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
-import android.provider.Settings
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.*
-import androidx.core.content.FileProvider
 import java.io.File
 import java.security.MessageDigest
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -88,7 +77,7 @@ internal fun <T> sameSigners(installed: Array<out T>?, legacyInstalled: Array<ou
 }
 
 @Suppress("DEPRECATION")
-private fun verifyPackage(context: Context, file: File, version: String) {
+internal fun verifyPackage(context: Context, file: File, version: String) {
     val manager = context.packageManager
     val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
         else PackageManager.GET_SIGNATURES
@@ -101,14 +90,15 @@ private fun verifyPackage(context: Context, file: File, version: String) {
     check(candidate.build() > installed.build())
 }
 
-private suspend fun verifiedApk(context: Context, tag: String): Uri = withContext(Dispatchers.IO) {
+/** The release's checked package. `progress` hears how much of it is here, in percent. */
+internal suspend fun verifiedApk(context: Context, tag: String, progress: (Int) -> Unit): Pair<File, ApkAsset> = withContext(Dispatchers.IO) {
     val asset = download(tag, "apps.json") { body ->
         val source = body.source()
         check(!source.request(128L * 1024 + 1))
         apkAsset(JSONObject(source.readUtf8()))
     }
     val folder = File(context.cacheDir, "verified-updates").also { check(it.isDirectory || it.mkdirs()) }
-    folder.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 86_400_000 }?.forEach { it.delete() }
+    folder.listFiles()?.forEach { it.delete() }
     check(folder.usableSpace > asset.size + 64L * 1024 * 1024)
     val file = File.createTempFile("Crosstalk-", ".apk", folder)
     val scope = currentCoroutineContext()
@@ -116,7 +106,7 @@ private suspend fun verifiedApk(context: Context, tag: String): Uri = withContex
         download(tag, APK) { body ->
             check(body.contentLength() == -1L || body.contentLength() == asset.size)
             val input = body.byteStream()
-            val block = ByteArray(64 * 1024)
+            val block = ByteArray(256 * 1024)
             file.outputStream().buffered().use { stream ->
                 var length = 0L
                 while (true) {
@@ -126,6 +116,7 @@ private suspend fun verifiedApk(context: Context, tag: String): Uri = withContex
                     length += count
                     check(length <= asset.size)
                     stream.write(block, 0, count)
+                    progress((length * 100 / asset.size).toInt().coerceAtMost(99))
                 }
                 check(length == asset.size)
             }
@@ -133,51 +124,9 @@ private suspend fun verifiedApk(context: Context, tag: String): Uri = withContex
         verifyPackage(context, file, asset.version)
         asset.verify(file)
         scope.ensureActive()
-        FileProvider.getUriForFile(context, context.packageName + ".files", file)
+        file to asset
     } catch (error: Exception) {
         file.delete()
         throw error
     }
-}
-
-@Composable
-internal fun UpdatePrompt(host: Browser, tag: String) {
-    val activity = host.context
-    val scope = rememberCoroutineScope()
-    var busy by remember(tag) { mutableStateOf(false) }
-    var error by remember(tag) { mutableStateOf<String?>(null) }
-    val close = { host.updateTag = null }
-    AlertDialog(
-        onDismissRequest = close,
-        properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = !busy),
-        title = { Text("Update Crosstalk?") },
-        text = { Text(error ?: if (busy) "Downloading and checking the Android app…"
-            else "Installed version ${BuildConfig.VERSION_NAME}. Download from the Crosstalk release $tag on GitHub? Android may ask you to allow “Install unknown apps” for Crosstalk. You confirm the update in Android’s installer.") },
-        confirmButton = {
-            Button(enabled = !busy, onClick = {
-                busy = true
-                error = null
-                scope.launch {
-                    try {
-                        if (!activity.packageManager.canRequestPackageInstalls()) {
-                            activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                Uri.parse("package:${activity.packageName}")))
-                            error = "Allow installs from Crosstalk in Android settings, then tap Download again."
-                        } else {
-                            val file = verifiedApk(activity, tag)
-                            if (host.updateTag != tag || host.session == null) return@launch
-                            activity.startActivity(Intent(Intent.ACTION_VIEW)
-                                .setDataAndType(file, "application/vnd.android.package-archive")
-                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                            close()
-                        }
-                    } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) {
-                        error = "Couldn’t open a verified newer app. Check your connection and free space, then retry. Use only an APK signed by the same publisher."
-                    } finally { busy = false }
-                }
-            }) { Text("Download") }
-        },
-        dismissButton = { TextButton(onClick = close) { Text("Cancel") } },
-    )
 }

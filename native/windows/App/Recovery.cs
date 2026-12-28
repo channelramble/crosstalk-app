@@ -54,7 +54,7 @@ internal sealed partial class Shell
         Add("New window", () => Desktop.Open());
         Add("Windows preferences", () => _ = PreferencesDialog());
         Add("Unsent replies and drafts", () => _ = ReviewFailedReplies());
-        Add("Quit", Desktop.Quit);
+        Add("Quit", Desktop.Leave);
         var button = new Button { Content = Glyph("more"), Flyout = menu, Background = null, BorderThickness = new Thickness(0) };
         Label(button, "Crosstalk menu");
         return button;

@@ -3,7 +3,7 @@ export const platforms = ["ios", "macos", "android", "windows", "linux"] as cons
 export type Platform = (typeof platforms)[number];
 export const surfaces = ["list", "bar", "tabs", "menubar", "menus", "alerts"] as const;
 export type Surface = (typeof surfaces)[number];
-export type Capability = "haptics" | "share" | "save" | "preview" | "windows" | "badge" | "notes" | "resizes" | "listOutlines";
+export type Capability = "haptics" | "share" | "save" | "preview" | "windows" | "badge" | "notes" | "resizes" | "listOutlines" | "watch";
 export type Scheme = "light" | "dark";
 export interface Appearance {
   scheme: Scheme;
@@ -40,9 +40,21 @@ export interface Item {
 }
 /** A row of the app's own in Settings → This device: a switch when it has `on`, a button otherwise. */
 export interface Setting extends Item { about?: "notifications" }
-export interface Mark { name: string; label: string; color: string; path?: string; box?: string }
+/** An agent's picture as the page draws it in the look that's on: its mark's colour, the tile's behind it and the line's round it. */
+export interface Tile { ink: string; fill: string; edge: string }
+export interface Mark { name: string; label: string; color: string; tile?: Tile; path?: string; box?: string }
 export interface Search { act: string; label: string; value: string }
 export interface Group { id: string; label: string; items: Item[] }
+/** An agent to work with, as the page's first screen shows it. `note`: why it can't answer now; `busy`: what it's doing. */
+export interface AgentCard {
+  act: string;
+  title: string;
+  line: string;
+  mark: Mark;
+  note?: string;
+  busy?: string;
+  limits: { label: string; percent: number; level: "ok" | "warn" | "full"; line: string }[];
+}
 export type Status = "idle" | "working" | "waiting" | "queued" | "error";
 export interface Row {
   id: string;
@@ -55,6 +67,8 @@ export interface Row {
   marks?: Mark[];
   state: Status;
   stateWords: string;
+  /** Since when its reply runs, or since its newest request came (ms). */
+  since?: number;
   unread: boolean;
   count: number;
   pinned: boolean;
@@ -83,11 +97,14 @@ export interface ChatList {
   search: Search;
   new: Item[];
   machines: Item[];
-  sections: { id: string; title: string; folded: boolean; act: string; rows: Row[] }[];
+  /** The agents and what's left of their plans: for an app whose first screen is the list. Not while searching. */
+  agents?: AgentCard[];
+  /** `count`: the chats in it, folded or not. */
+  sections: { id: string; title: string; count?: number; folded: boolean; act: string; rows: Row[] }[];
   empty: string;
   foot: Item[];
 }
-export type Colors = Record<"page" | "panel" | "raised" | "ink" | "ink2" | "accent" | "onAccent" | "line" | "danger", string>;
+export type Colors = Record<"page" | "panel" | "raised" | "ink" | "ink2" | "ink3" | "accent" | "onAccent" | "line" | "danger" | "good" | "warn", string>;
 export interface Look { t: "look"; mode: "platform" | "theme" | "web"; scheme: Scheme; colors: Colors }
 /**
  * The saved machines; none: this device is signed out. With `ended` the home machine did that, not the person (no message
@@ -111,7 +128,20 @@ export type ToApp = Chrome | ChatList | Look | Session | Menu | Alert | Reply
   | { t: "badge"; count: number }
   | { t: "seen"; tag: string; machine?: string }
   | { t: "setting"; act: string; value?: boolean | string };
-export type ToPage = Reply | ({ t: "look" } & Appearance)
+/** How the app's own update stands, for an app that installs it by itself ("update.self"). */
+export interface OwnUpdate {
+  t: "update";
+  /** Nothing going on; being fetched and checked; here, and waiting until the app isn't in use; going in; it didn't work (`why`). */
+  step: "none" | "getting" | "ready" | "installing" | "failed";
+  version?: string;
+  percent?: number;
+  why?: string;
+  /** Whether a newer version goes in by itself. */
+  auto: boolean;
+  /** The system asks the person before this one goes in, so it waits for their tap. */
+  asks?: boolean;
+}
+export type ToPage = Reply | OwnUpdate | ({ t: "look" } & Appearance)
   | { t: "act"; act: string; value?: string | boolean }
   | { t: "go"; url: string; machine?: string }
   | { t: "compose"; id?: string; machine?: string; room: string | null; text: string; attachments: { name: string; url: string; folder?: boolean }[] }
@@ -182,6 +212,8 @@ export function fromApp(v: unknown): v is ToPage {
         (a.folder === undefined || a.folder === false || (a.folder === true && /\.zip$/i.test(a.name))));
     case "look": return appearance(v);
     case "settings": return Array.isArray(v.items) && v.items.length <= 100 && items(v.items);
+    case "update": return ["none", "getting", "ready", "installing", "failed"].some(s => v.step === s) && typeof v.auto === "boolean" && (v.asks === undefined || typeof v.asks === "boolean")
+      && optionalString(v.version) && optionalString(v.why) && (v.percent === undefined || (count(v.percent) && Number(v.percent) <= 100));
     case "state": return typeof v.active === "boolean" && size(v.width) && obj(v.insets) && ["top","bottom","left","right"].every(k => size((v.insets as Record<string, unknown>)[k]));
     default: return false;
   }
@@ -216,7 +248,7 @@ export function fromPage(v: unknown): v is ToApp {
     case "haptic": return str(v.kind);
     case "badge": return count(v.count);
     case "seen": return str(v.tag) && (v.machine === undefined || str(v.machine));
-    case "setting": return v.act === "native.update"
+    case "setting": return v.act === "native.update" || v.act === "native.update.found"
       ? str(v.value) && /^v[0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8}$/.test(v.value)
       : str(v.act) && (v.value === undefined || typeof v.value === "boolean");
     default: return false;

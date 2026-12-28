@@ -117,6 +117,25 @@ def item_button(item, act):
     return widget
 
 
+def foot_button(item, act):
+    """A place to go at the foot of the list: its symbol over its name."""
+    widget = item_button(item, act)
+    name = widget.get_icon_name()
+    symbol = Gtk.Image(icon_name=name, pixel_size=16) if name else art(outline(item), 18)
+    lines = box(True, 2)
+    if symbol:
+        lines.append(symbol)
+    words = label(item["label"], "caption")
+    words.set_xalign(.5)
+    lines.append(words)
+    widget.set_child(lines)
+    for cls in ("flat", "foot-button"):
+        widget.add_css_class(cls)
+    widget.remove_css_class("image-button")
+    widget.update_property([Gtk.AccessibleProperty.LABEL], [item["label"]])
+    return widget
+
+
 def menu(groups, act, local=()):
     """Generate local action names, so the page cannot invoke a Gio action by name."""
     handlers = Gio.SimpleActionGroup()
@@ -221,6 +240,121 @@ def optional_state(widget, state, enabled):
     widget.update_state([state], [value])
 
 
+def dot(*classes):
+    widget = Gtk.Box(valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER)
+    for cls in classes:
+        widget.add_css_class(cls)
+    return widget
+
+
+def marks_of(entry):
+    """The agents of a chat, for its picture: two of them for a group."""
+    marks = [m for m in entry.get("marks") or [] if isinstance(m, dict)]
+    one = entry.get("mark")
+    return marks[:2] if len(marks) > 1 else marks or [one if isinstance(one, dict) else {}]
+
+
+def colors_of(mark):
+    """The mark's colour, its tile's and the line's round it, as the page draws them in the look that's on."""
+    base = mark.get("color")
+    base = base if isinstance(base, str) and HEX.fullmatch(base) else "#3584e4"
+    tile = mark.get("tile")
+    tile = tile if isinstance(tile, dict) else {}
+    plain = {"ink": base, "fill": f"alpha({base}, .12)", "edge": f"alpha({base}, .56)"}
+    return {key: tile[key] if isinstance(tile.get(key), str) and HEX.fullmatch(tile[key]) else value
+            for key, value in plain.items()}
+
+
+def tile(mark, pixels, text=""):
+    """An agent's picture as the web app has it: its mark on a rounded tile with a trace of its colour."""
+    paint = colors_of(mark)
+    symbol = art(shape(mark.get("path"), mark.get("box"), color=paint["ink"] if HEX.fullmatch(paint["ink"]) else "#3584e4"),
+                 round(pixels * .56))
+    if not symbol and mark.get("name") == "group":
+        symbol = Gtk.Image(icon_name="system-users-symbolic", pixel_size=round(pixels * .5))
+    if not symbol:
+        words = mark.get("label") if isinstance(mark.get("label"), str) else text
+        symbol = Gtk.Label(label="".join(s[0] for s in words.replace("@", "").split()[:2]).upper() or "•")
+        symbol.add_css_class("heading" if pixels > 28 else "caption-heading")
+    symbol.set_halign(Gtk.Align.CENTER)
+    symbol.set_valign(Gtk.Align.CENTER)
+    symbol.set_hexpand(True)
+    widget = Gtk.Box(valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER, hexpand=False)
+    widget.set_size_request(pixels, pixels)
+    widget.append(symbol)
+    provider = Gtk.CssProvider()
+    provider.load_from_data(("* {{ color: {ink}; background: {fill}; box-shadow: inset 0 0 0 1px {edge}; border-radius: %dpx; }}"
+                             % round(pixels * .3)).format(**paint).encode())
+    widget.get_style_context().add_provider(provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    return widget
+
+
+def picture(entry, pixels, state=None):
+    """A chat's agent, or two of them one over the other for a group. `state`: a dot of its colour in the corner."""
+    marks = marks_of(entry)
+    name = entry.get("title") or ""
+    if len(marks) == 1:
+        body = tile(marks[0], pixels, name)
+    else:
+        small = round(pixels * .68)
+        body = Gtk.Fixed(valign=Gtk.Align.CENTER)
+        body.set_size_request(pixels, pixels)
+        body.put(tile(marks[0], small, name), 0, 0)
+        front = Gtk.Box()
+        front.add_css_class("tile-front")
+        front.append(tile(marks[1], small, name))
+        body.put(front, pixels - small, pixels - small)
+    if state is None:
+        return body
+    holder = Gtk.Overlay(child=body, valign=Gtk.Align.CENTER)
+    corner = dot("tile-state", "state-" + state)
+    corner.set_halign(Gtk.Align.END)
+    corner.set_valign(Gtk.Align.END)
+    holder.add_overlay(corner)
+    return holder
+
+
+class Heading(Gtk.Box):
+    """The name over a chat, with its agent and how it's doing, as over every Crosstalk."""
+
+    def __init__(self, title):
+        super().__init__(spacing=10, valign=Gtk.Align.CENTER)
+        self.art = box()
+        self.append(self.art)
+        lines = box(True)
+        lines.set_valign(Gtk.Align.CENTER)
+        self.name = label(title, "heading")
+        self.line = label("", "caption", "dim-label")
+        self.line.set_visible(False)
+        lines.append(self.name)
+        lines.append(self.line)
+        self.append(lines)
+        self.lines = lines
+        self.drawn = None
+        self.show_mark(None)
+
+    def get_title(self):
+        return self.name.get_label()
+
+    def set_title(self, title):
+        self.name.set_label(title)
+
+    def set_subtitle(self, words):
+        self.line.set_label(words)
+        self.line.set_visible(bool(words))
+
+    def show_mark(self, entry, state=None):
+        if (entry, state) == self.drawn:
+            return
+        self.drawn = entry, state
+        clear(self.art)
+        self.art.set_visible(bool(entry))
+        for line in (self.name, self.line):
+            line.set_xalign(0 if entry else .5)
+        if entry:
+            self.art.append(picture(entry, 30, state))
+
+
 class Chats(Gtk.Box):
     def __init__(self, act, open_chat):
         super().__init__()
@@ -308,7 +442,7 @@ class Chats(Gtk.Box):
 
         previous = None
         for section in data["sections"]:
-            signature = (section["title"], section["act"], section["folded"])
+            signature = (section["title"], section.get("count", len(section["rows"])), section["act"], section["folded"])
             heading, group, old = self.groups.get(section["id"], (None, None, None))
             if old != signature:
                 if heading:
@@ -330,12 +464,7 @@ class Chats(Gtk.Box):
                 continue
             selected = None
             for index, info in enumerate(section["rows"]):
-                mark = info.get("mark")
-                if isinstance(mark, dict) and "path" not in mark and isinstance(mark.get("name"), str):
-                    outlines = data.get("outlines")
-                    icon = outlines.get(mark["name"]) if isinstance(outlines, dict) else None
-                    if isinstance(icon, dict):
-                        info = dict(info, mark=dict(mark, path=icon.get("path"), box=icon.get("box")))
+                info = self.with_outlines(info)
                 cached = prior.get(info["id"])
                 row = cached[1] if cached else None
                 if not cached or cached[0] != info:
@@ -356,95 +485,88 @@ class Chats(Gtk.Box):
         if not before or before["foot"] != data["foot"]:
             clear(self.foot)
             for item in data["foot"]:
-                tab = item_button(item, self.open_chat)
-                tab.add_css_class("flat")
+                if item["act"] == "view.rooms":
+                    continue  # The chats themselves are right above.
+                tab = foot_button(item, self.open_chat)
                 if item.get("on"):
                     tab.add_css_class("active-tab")
                 optional_state(tab, Gtk.AccessibleState.SELECTED, item.get("on"))
                 self.foot.append(tab)
 
+    def with_outlines(self, entry):
+        """The shapes come once for the whole list, not with every row."""
+        outlines = (self.data or {}).get("outlines")
+
+        def shaped(mark):
+            if not isinstance(mark, dict) or "path" in mark or not isinstance(outlines, dict):
+                return mark
+            icon = outlines.get(mark["name"]) if isinstance(mark.get("name"), str) else None
+            return dict(mark, path=icon.get("path"), box=icon.get("box")) if isinstance(icon, dict) else mark
+        entry = dict(entry, mark=shaped(entry.get("mark")))
+        if isinstance(entry.get("marks"), list):
+            entry["marks"] = [shaped(mark) for mark in entry["marks"]]
+        return entry
+
     def heading_for(self, section):
+        """The section's name and how many chats it holds. Needs you is the one in colour, as its chats' words are."""
+        count = section.get("count")
+        count = count if type(count) is int else len(section["rows"])
+        line = box(gap=6)
+        if section["id"] == "pinned":
+            line.append(Gtk.Image(icon_name="view-pin-symbolic", pixel_size=13))
+        line.append(label(section["title"], "section-name"))
+        line.append(label(str(count), "section-count", expand=True))
+        if section["id"] == "needs":
+            line.add_css_class("state-waiting")
+        else:
+            line.add_css_class("dim-label")
+        spoken = f"{section['title']}, {count} {'chat' if count == 1 else 'chats'}"
         if not section["act"]:
-            heading = label(section["title"], "caption-heading", "section")
-            return heading
+            line.add_css_class("section")
+            line.update_property([Gtk.AccessibleProperty.LABEL], [spoken])
+            return line
         heading = Gtk.Button()
-        heading.update_property([Gtk.AccessibleProperty.LABEL], [section["title"]])
+        heading.update_property([Gtk.AccessibleProperty.LABEL], [spoken])
         optional_state(heading, Gtk.AccessibleState.EXPANDED, not section["folded"])
         heading.add_css_class("flat")
         heading.add_css_class("group-title")
-        line = box(gap=6)
-        line.append(label(section["title"], "caption-heading", expand=True))
         line.append(Gtk.Image.new_from_icon_name("go-next-symbolic" if section["folded"] else "go-down-symbolic"))
         heading.set_child(line)
         heading.connect("clicked", lambda _, key=section["act"]: self.act(key))
         return heading
 
     def make_row(self, entry, row=None):
+        """A chat: its agent's picture, its name (bold with a reply no one has read), its state in words and colour."""
         new = row is None
         if new:
             row = Gtk.ListBoxRow()
+            row.tint = Gtk.CssProvider()
+            row.get_style_context().add_provider(row.tint, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         row.actions = entry["menu"]
         row.key = entry["act"]
         row.set_tooltip_text(entry["title"] + "\n" + entry["line"])
         row.update_property([Gtk.AccessibleProperty.LABEL],
                             [", ".join(dict.fromkeys(filter(None, (entry["title"], "Unread" if entry.get("unread") else "", entry["stateWords"], entry["time"]))))])
-        line = box(gap=10)
+        line = box(gap=11)
         line.add_css_class("chat-line")
         row.set_child(line)
-        mark = entry.get("mark") or next(iter(entry.get("marks") or []), {})
-        if not isinstance(mark, dict):
-            mark = {}
-        text = mark.get("label") if isinstance(mark.get("label"), str) else entry["title"]
-        avatar = box()
-        avatar.add_css_class("mark")
-        avatar.set_valign(Gtk.Align.CENTER)
-        avatar.set_hexpand(False)
-        color = mark.get("color")
-        if not isinstance(color, str) or not HEX.fullmatch(color):
-            color = "#3584e4"
-        symbol = art(shape(mark.get("path"), mark.get("box"), color=color), 20)
-        if not symbol and mark.get("name") == "group":
-            symbol = Gtk.Image.new_from_icon_name("system-users-symbolic")
-        if not symbol:
-            symbol = Gtk.Label(label="".join(s[0] for s in text.split()[:2]).upper() or "•")
-            symbol.add_css_class("heading")
-        symbol.set_halign(Gtk.Align.CENTER)
-        symbol.set_valign(Gtk.Align.CENTER)
-        symbol.set_hexpand(True)
-        avatar.append(symbol)
-        provider = Gtk.CssProvider()
-        provider.load_from_data((f".mark {{ color: {color}; background: alpha({color}, .12); "
-                                 f"box-shadow: inset 0 0 0 1px alpha({color}, .56); }}").encode())
-        avatar.get_style_context().add_provider(provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-        line.append(avatar)
-        lines = box(True, 3)
+        line.append(picture(entry, 36))
+        ink = colors_of(marks_of(entry)[0])["edge"]
+        row.tint.load_from_data(f"row:selected {{ background-image: linear-gradient(to right, alpha({ink}, .34), alpha({ink}, .12)); }}".encode())
+        lines = box(True, 2)
         lines.set_valign(Gtk.Align.CENTER)
-        first = box(gap=5)
-        first.append(label(entry["title"], "heading" if entry.get("unread") or entry.get("selected") else "body", expand=True))
-        if entry["time"] != entry["stateWords"]:
-            first.append(label(entry["time"], "caption", "dim-label"))
-        lines.append(first)
+        lines.append(label(entry["title"], "heading" if entry.get("unread") else "body", expand=True))
         second = box(gap=6)
-        if entry["state"] == "working":
+        state = entry["state"]
+        if state == "working":
             second.append(Gtk.Spinner(spinning=True))
-        elif entry["state"] in ("error", "queued", "waiting"):
-            symbol, css = {"error": ("dialog-warning-symbolic", "error"), "queued": ("alarm-symbolic", "dim-label"),
-                           "waiting": ("dialog-warning-symbolic", "warning")}[entry["state"]]
-            image = Gtk.Image.new_from_icon_name(symbol)
-            image.add_css_class(css)
-            image.set_pixel_size(13)
-            second.append(image)
-        second.append(label(entry["line"], "caption", "dim-label", expand=True))
-        if entry.get("count"):
-            badge = label(str(entry["count"]), "ct-request-count", "caption-heading")
-            badge.set_xalign(.5)
-            second.append(badge)
-        elif entry.get("unread"):
-            dot = Gtk.Box(valign=Gtk.Align.CENTER)
-            dot.add_css_class("unread-dot")
-            second.append(dot)
+        elif state in ("error", "queued", "waiting"):
+            second.append(dot("state-dot", "state-" + state))
+        second.append(label(entry["line"], "caption", "state-" + state if state in ("error", "waiting") else "dim-label", expand=True))
         lines.append(second)
         line.append(lines)
+        if entry.get("unread"):
+            line.append(dot("unread-dot"))
         if new:
             def show(x, y):
                 if row.actions:

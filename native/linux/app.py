@@ -8,12 +8,13 @@ import os
 from pathlib import Path
 import sys
 from threading import Thread
+from time import monotonic
 from urllib.error import HTTPError
 
 import gi
 
 gi.require_version("WebKit", "6.0")
-from widgets import Adw, Gdk, Gio, GLib, Gtk, Chats, alert, box, button, clear, item_button, keyboard_header, menu_button, popup
+from widgets import Adw, Gdk, Gio, GLib, Gtk, Chats, Heading, alert, box, button, clear, item_button, keyboard_header, menu_button, popup
 from gi.repository import WebKit
 
 from bridge import Bridge, SecretService, SessionStore
@@ -104,6 +105,9 @@ class Window(Adw.ApplicationWindow):
                                 for prop in ("dark", "high-contrast")]
         self.gtk_observers = [Gtk.Settings.get_default().connect("notify::" + prop, self.send_look)
                               for prop in ("gtk-enable-animations", "gtk-xft-dpi")]
+        # When this window last came to the front or left it.
+        self.left = monotonic()
+        self.connect("notify::is-active", lambda *_: setattr(self, "left", monotonic()))
         self.connect("notify::is-active", self.send_state)
         self.connect("notify::default-width", self.send_state)
         self.skin = f"crosstalk-{id(self)}"
@@ -485,6 +489,8 @@ class Window(Adw.ApplicationWindow):
                 self.bridge.host["can"].extend(("notes", "badge"))
         if self.desktop:
             self.bridge.host["can"].append("windows")
+            if self.desktop.own:
+                self.bridge.host["can"].append("update.self")
             self.bridge.host["app"]["settings"] = self.desktop.settings_rows()
             self.desktop.portals.restore()
         self.workspace()
@@ -819,7 +825,7 @@ class Window(Adw.ApplicationWindow):
         self.terminal = False
         self.explicit_back = False
         self.ink = None
-        self.headline = Adw.WindowTitle(title="Crosstalk")
+        self.headline = Heading("Crosstalk")
         self.title_button = Gtk.Button(child=self.headline)
         self.title_button.add_css_class("flat")
         self.title_button.set_can_target(False)
@@ -1039,6 +1045,8 @@ class Window(Adw.ApplicationWindow):
             self.send_state()
             if self.desktop:
                 self.send({"t": "settings", "items": self.desktop.settings_rows()})
+                if self.desktop.own:
+                    self.send(self.desktop.own.message())
             pending, self.pending = self.pending, []
             for route, key in pending:
                 self.navigate(route, key)
@@ -1059,6 +1067,14 @@ class Window(Adw.ApplicationWindow):
                 self.desktop.reply_task(lambda: self.session_store.replies(remove=key), lambda *_: None)
         elif tag == "window" and self.desktop:
             self.desktop.open_window(True).navigate(data["url"], data.get("machine", self.connection.active))
+        elif tag == "setting" and self.desktop and self.desktop.own and data["act"].startswith("native.update"):
+            own, value = self.desktop.own, data.get("value")
+            if data["act"] in ("native.update", "native.update.found"):
+                own.offered(value, now=data["act"] == "native.update", window=self)
+            elif data["act"] == "native.update.now":
+                own.install()
+            elif data["act"] == "native.update.auto" and isinstance(value, bool):
+                own.switch(value)
         elif tag == "setting" and data["act"] == "native.update" and valid_tag(data.get("value")):
             self.files.update(data["value"], VERSION)
         elif tag == "setting" and self.desktop and data["act"] == "shortcuts":
@@ -1145,7 +1161,8 @@ class Window(Adw.ApplicationWindow):
         if web:
             self.split.set_show_content(True)
             self.reset_shortcuts()
-        css = ""
+        # What waits for the person is orange in every Crosstalk app. The desktop's own warning colour is yellow in the dark.
+        css = f".{self.skin} .state-waiting {{ color: {'#ffa348' if self.style.get_dark() else '#b43e00'}; }}\n"
         self.ink = None
         scheme = Adw.ColorScheme.DEFAULT
         if data["mode"] in ("theme", "web") and "colors" in data:
@@ -1154,12 +1171,17 @@ class Window(Adw.ApplicationWindow):
             if all(isinstance(colors.get(k), str) and HEX.fullmatch(colors[k])
                    for k in ("page", "panel", "ink", "accent", "onAccent")):
                 self.ink = colors["ink"]
-                css = """
+                css += """
                     .%(skin)s { background-color: %(page)s; color: %(ink)s; }
                     .%(skin)s .sidebar-pane, .%(skin)s headerbar { background-color: %(panel)s; color: %(ink)s; }
-                    .%(skin)s .chat-line .ct-request-count { color: %(ink)s; background-color: %(page)s; }
-                    .%(skin)s .unread-dot { background-color: %(accent)s; }
+                    .%(skin)s .unread-dot, .%(skin)s .tile-state.state-working { background-color: %(accent)s; }
+                    .%(skin)s .tile-front { background-color: %(panel)s; box-shadow: 0 0 0 2px %(panel)s; }
+                    .%(skin)s .tile-state { box-shadow: 0 0 0 2px %(panel)s; }
                 """ % dict(colors, skin=self.skin)
+                for state, key in (("waiting", "warn"), ("error", "danger"), ("idle", "good")):
+                    if isinstance(colors.get(key), str) and HEX.fullmatch(colors[key]):
+                        kind = ".tile-state" if state == "idle" else ""
+                        css += f".{self.skin} {kind}.state-{state} {{ color: {colors[key]}; }}\n"
         self.theme.load_from_data(css.encode())
         self.scheme = scheme
         self.apply_scheme()
@@ -1249,6 +1271,8 @@ class Window(Adw.ApplicationWindow):
         self.detail.set_title(screen["title"])
         self.headline.set_title(screen["title"])
         self.headline.set_subtitle(screen["subtitle"] if isinstance(screen.get("subtitle"), str) else "")
+        art = {key: screen[key] for key in ("mark", "marks") if screen.get(key)}
+        self.headline.show_mark(self.chats.with_outlines(dict(art, title=screen["title"])) if art else None, screen["state"])
         self.commands = data["commands"]
         self.primary_menu()
         if not self.terminal and not self.whole:
@@ -1307,7 +1331,7 @@ def main():
             return 0
     status = app.run([sys.argv[0], *args.files])
     if getattr(app, "restart", False):
-        os.execl(str(Path(sys.argv[0]).resolve()), sys.argv[0])
+        os.execl(str(Path(sys.argv[0]).resolve()), sys.argv[0], *app.again)
     return status
 
 

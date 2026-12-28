@@ -25,6 +25,7 @@
 |---|---|
 | `shared/` | Protocol types shared by the hub and the app |
 | `hub/` | Server, turn engine, agent drivers, terminals, Web Push, installers' embedded copies |
+| `hub/door/` | The way in from the internet for [Claude Duet's connector](CLAUDE-DUET.md): a small program of its own, in Go |
 | `web/` | The React app (also served by the hub) |
 | `native/` | Native clients for macOS, Windows, Linux, iOS and Android. `native/hub-tray` is the hub's menu-bar/tray app |
 | `deploy/` | Platform installers (`install-macos.sh`, `install.sh` for Linux) |
@@ -49,6 +50,7 @@ bun run typecheck
 bun run test            # hub unit tests + web unit tests
 bun run e2e             # the compiled hub binary end to end, through its public API
 bun run test:browser    # Playwright: Chromium + WebKit, phone to desktop widths
+(cd hub/door && go test ./...)   # Claude Duet's way in; needs Go (hub/door/go.mod says which)
 ```
 
 ## Build
@@ -58,7 +60,11 @@ bun hub/scripts/build.ts                  # every platform: darwin-arm64, darwin
 bun hub/scripts/build.ts linux-x64        # one
 ```
 
-Outputs `hub/out/crosstalk-hub-<os>-<arch>`. On macOS, sign it before installing: macOS remembers what the hub may open
+The way in for Claude Duet's connector is built by `hub/door/build.sh <folder>`. A hub fetches it from its own release
+when it's first switched on; `CROSSTALK_DOOR_BIN` names one you built. Changed it? Raise `DOOR_VERSION` in
+`hub/src/door.ts`. Changed what it's made with? `go test -run TestLicenses -update` writes its licenses again.
+
+The hub's build outputs `hub/out/crosstalk-hub-<os>-<arch>`. On macOS, sign it before installing: macOS remembers what the hub may open
 by its signature (`install-macos.sh` signs with your Apple Development identity if you have one, otherwise ad hoc).
 
 Releases: push a tag `vX.Y.Z` and `.github/workflows/release.yml` builds every platform and publishes the GitHub

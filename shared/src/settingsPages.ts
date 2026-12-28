@@ -41,6 +41,7 @@ export const SETTINGS_PAGES: SettingsPage[] = [
       { id: "ai-services", title: "Accounts", top: true, keywords: ["sign in", "sign out", "plan", "api key", "key", "add an account", "subscription", "login", "rename", "remove", "test"] },
       { id: "agent-claude", title: "Claude Code", keywords: ["anthropic", "claude", "add an account", "max", "pro", "install", "update"] },
       { id: "agent-codex", title: "Codex", keywords: ["openai", "chatgpt", "add an account", "install", "update"] },
+      { id: "agent-duet", title: "Claude Duet", keywords: ["duet", "connector", "claude.ai", "credit", "promotional credit", "anthropic", "mcp", "tailscale", "funnel", "key"] },
       { id: "agent-opencode", title: "Other services", keywords: ["opencode", "kimi", "deepseek", "openrouter", "nanogpt", "service", "install", "update"] },
       { id: "own-models", title: "Your own models", keywords: ["a model running on this machine", "local", "server", "ollama", "lm studio", "llama.cpp"] },
       { id: "found-here", title: "Found on this machine", keywords: ["ollama", "lm studio", "llama.cpp", "rescan", "use it"] },
@@ -85,6 +86,7 @@ export const SETTINGS_PAGES: SettingsPage[] = [
       { id: "display", title: "Text size", keywords: ["zoom", "bigger", "smaller", "font", "page size", "display"] },
       { id: "navigation", title: "Navigation", keywords: ["bottom", "bar at the bottom", "one hand", "one-handed", "thumb", "reach", "top bar", "safari", "layout"] },
       { id: "devices", title: "Paired devices", keywords: ["pair a new device", "phone", "qr", "code", "sign out", "sign out devices that go quiet", "idle"] },
+      { id: "watch", title: "Apple Watch", keywords: ["watch", "cellular", "without the iphone", "away from the phone"] },
     ],
   },
   {

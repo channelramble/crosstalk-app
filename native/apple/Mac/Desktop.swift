@@ -22,6 +22,7 @@ import SwiftUI
     private var handoffs = Set<UUID>()
     private var panel: AskPanel?
     private weak var panelHub: Hub?
+    private var resigned = Date()
     private let lastChat = "last-chat"
     private let windowFrame = "Crosstalk Workspace"
 
@@ -44,6 +45,11 @@ import SwiftUI
         guard Self.live else { return }
         NSApp.servicesProvider = self
         preferences.restore()
+        SelfUpdate.shared.quiet = { [weak self] in self?.unattended ?? false }
+        SelfUpdate.shared.launched()
+        #if CT_TRIAL
+        SelfUpdate.shared.trial()
+        #endif
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(shared(_:)),
                                                              name: SharedInbox.signal, object: nil, suspensionBehavior: .deliverImmediately)
         receiveShares()
@@ -61,10 +67,23 @@ import SwiftUI
         if Self.live { Notifications.resume(); receiveShares() }
     }
 
+    func applicationDidResignActive(_ notification: Notification) { resigned = Date() }
+
     func applicationWillTerminate(_ notification: Notification) {
         guard Self.live else { return }
         preferences.stop()
         if let front { remember(front) }
+        SelfUpdate.shared.quitting()
+    }
+
+    /// Nobody would notice a restart: another app has been in front for five minutes, or nobody has touched this Mac for
+    /// twenty, and no draft or question is open.
+    private var unattended: Bool {
+        let anything = CGEventType(rawValue: ~0)!
+        let away = !NSApp.isActive && Date().timeIntervalSince(resigned) > 300
+        return (away || CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anything) > 1200) &&
+            NSApp.modalWindow == nil && !NSApp.windows.contains { $0.attachedSheet != nil } &&
+            panel == nil && drafts.isEmpty && submitting == nil
     }
 
     private var front: NSWindow? {

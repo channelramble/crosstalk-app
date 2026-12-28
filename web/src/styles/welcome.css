@@ -90,6 +90,14 @@
   align-items: center;
   gap: 0 8px;
 }
+/* A whole sentence keeps its "?" beside it, at its end, instead of alone on the line below. */
+.help.tip-line {
+  align-items: flex-start;
+}
+.help.tip-line > span:first-child {
+  flex: 1 1 0;
+  min-width: 0;
+}
 .tip-line .help-tip {
   display: contents;
 }

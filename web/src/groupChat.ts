@@ -2,7 +2,7 @@
 // draft (as the hub will route it: Engine.postHumanMessage), the turn order, and the words the chat screen says them in.
 // Pure on purpose (no React, no store): groupChat.test.ts.
 
-import { CHAT_PROVIDERS, groupAnswers, isGroupChat, isServiceOnlyAgent, parseMentions, PROVIDER_INFO, settingsPath, slugHandle, turnOrder, type AgentAccount, type ChatProvider, type GroupAnswers, type Member, type Message, type Provider, type Room, type Turn } from "@crosstalk/shared";
+import { CHAT_PROVIDERS, groupAnswers, isDuet, isGroupChat, isServiceOnlyAgent, parseMentions, PROVIDER_INFO, settingsPath, slugHandle, turnOrder, type AgentAccount, type ChatProvider, type GroupAnswers, type Member, type Message, type Provider, type Room, type Turn } from "@crosstalk/shared";
 import { accountDescription } from "./accounts";
 import { accountState } from "./accountsList";
 import { serviceWhere, serviceWhereWords, type ServiceWhere } from "./chatIdentity";
@@ -179,7 +179,7 @@ export function groupAgentOptions(input: { accounts: readonly AgentAccount[]; pr
     }
   }
   services.sort((x, y) => Number(x.row.where === "web") - Number(y.row.where === "web") || x.a.label.localeCompare(y.a.label) || CHAT_PROVIDERS.indexOf(x.row.provider) - CHAT_PROVIDERS.indexOf(y.row.provider));
-  const left = [...new Set(input.accounts.filter((a) => a.kind === "endpoint" && isServiceOnlyAgent(a.provider)).map((a) => a.label))].sort((a, b) => a.localeCompare(b));
+  const left = [...new Set(input.accounts.filter((a) => a.kind === "endpoint" && isServiceOnlyAgent(a.provider) && !isDuet(a.provider)).map((a) => a.label))].sort((a, b) => a.localeCompare(b));
   return { options: [...own, ...services.map((s) => s.row)], left };
 }
 

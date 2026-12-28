@@ -4,9 +4,10 @@ The apps show the same chats as the web app, with your system's own chat list, m
 notifications. Your agents keep running on your computer, so [set Crosstalk up there](GETTING-STARTED.md) first. You
 don't need an app to use Crosstalk: the page in your browser does the same.
 
-New features reach the apps when Crosstalk on your computer updates, just like the web app. The app itself changes rarely.
+New features reach the apps when Crosstalk on your computer updates, just like the web app. The app itself changes rarely,
+and [updates itself](#updates).
 
-- [Get it](#get-it): [Mac](#mac) · [Windows](#windows) · [Linux](#linux) · [Android](#android) · [iPhone and iPad](#iphone-and-ipad)
+- [Get it](#get-it): [Mac](#mac) · [Windows](#windows) · [Linux](#linux) · [Android](#android) · [iPhone and iPad](#iphone-and-ipad) · [Apple Watch](#apple-watch)
 - [Pair it](#pair-it) · [Notifications](#notifications) · [Look](#look) · [Updates](#updates) · [If something doesn't work](#if-something-doesnt-work)
 
 ## Get it
@@ -24,7 +25,7 @@ macOS 15 or newer.
 
 1. Open the ZIP and drag **Crosstalk** into **Applications**.
 2. Open it. If macOS says it couldn't check the app, choose **Done**, then **Open Anyway** in **System Settings → Privacy
-   & Security**. It asks this again after an update of the app.
+   & Security**.
 
 ### Windows
 
@@ -42,7 +43,7 @@ Your desktop needs a password store (GNOME Keyring, KeePassXC or KDE's wallet): 
 ### Android
 
 Android 8 or newer. Open the APK. Android asks you to allow your browser to install apps. You can turn that off again
-afterwards.
+afterwards. For its own updates, Crosstalk asks for the same once.
 
 ### iPhone and iPad
 
@@ -76,8 +77,8 @@ apps, each release also has an unsigned `.ipa`.
 #### TestFlight
 
 With a paid developer account the app installs and updates like any other, without a cable or the 7 days. It also has
-everything: notifications at once, Crosstalk in the Share menu, widgets and a button for Control Center. Only people in your
-own developer team can install it.
+everything: notifications at once, Crosstalk in the Share menu, widgets, a button for Control Center and the [Apple
+Watch app](#apple-watch). Only people in your own developer team can install it.
 
 1. Add your Apple ID in Xcode's settings, under the accounts.
 2. In the folder `native/apple`, with a word of your own and the team ID that
@@ -100,6 +101,16 @@ own developer team can install it.
    ```
 
 A build works for 90 days. To update, run `git pull` and the command from step 2 again.
+
+### Apple Watch
+
+The watch app comes with the iPhone app from [TestFlight](#testflight). To build it, Xcode needs its watchOS part once:
+`xcodebuild -downloadPlatform watchOS`. Open it on the watch with the iPhone near: it signs itself in. It shows your
+chats, lets you answer and approve, and has complications for your watch face.
+
+Away from the iPhone, a watch can't reach your computer by itself, because it can't join Tailscale. **Settings → This device →
+Apple Watch → Works without the iPhone** opens a small address on the internet that answers only your watch. Everything the
+two send each other is sealed on the way.
 
 ## Pair it
 
@@ -127,14 +138,26 @@ A request that fits into the notification can be approved or denied right there.
 
 ## Look
 
-The apps use your system's own look, in light and dark. Pick any theme in **Settings → This device → Theme** instead: the
-app takes over its colours, and themes with a style of their own draw the whole window.
+The apps start in Crosstalk's own colours, like the web app, with your system's own windows, bars, menus and buttons. Pick any
+theme in **Settings → This device → Theme**, your system's own look in light and dark too: the app takes over its colours, and
+themes with a style of their own draw the whole window.
 
 ## Updates
 
-**Settings → This device → This app** shows the installed version and offers a newer one. The app downloads it, checks its
-signature and hands it to your system. You confirm the installation there. Afterwards, quit Crosstalk and open it again. An
-app from TestFlight gets its updates there.
+The app gets a newer version of itself, checks that it's from this project, and puts it in while you aren't using it. It
+opens again with the same chat, and you stay signed in. No website, no installer.
+
+**Settings → This device → This app** shows the installed version and how far a newer one is. **Restart now** doesn't wait for
+a quiet moment. **Update by itself** switches this off: then you choose when.
+
+| | When a newer version goes in by itself | If it doesn't start |
+| --- | --- | --- |
+| Mac, Windows, Linux | You haven't used the app for a few minutes and nothing is being sent, or you quit it | The version before is back, and says so |
+| Android 12 or newer | Two minutes after you left the app. The first time, Android asks whether Crosstalk may install apps | Android keeps no older version. Install the APK again |
+| Android 8 to 11 | Android asks each time: tap **Install now** in the app | The same |
+| iPhone, iPad | [TestFlight](#testflight) updates it. Otherwise, build it again | |
+
+An app from before version 1.2 still asks you to open the new version yourself, one last time.
 
 ## If something doesn't work
 
@@ -143,7 +166,8 @@ app from TestFlight gets its updates there.
 | "Can't reach …" | Is that computer awake, with Crosstalk running? Is Tailscale on, on both? |
 | The code isn't accepted | A code works once and for 30 minutes. Make a new one. |
 | "This device was signed out of …" | The computer signs out devices that send nothing for 30 days. Pair it again: your drafts and your other computers are still there. To turn this off, open **Settings → This device → Paired devices** on that computer. |
-| Mac: it asks to use your keychain after an update | Choose **Always Allow**, so Crosstalk can read its saved sign-in. |
+| Mac: it asks to use your keychain | Choose **Always Allow**, so Crosstalk can read its saved sign-in. This comes once, if you replaced the app by hand. |
+| "… didn't install" under This app | It says why, and what helps. **Try again** gets it once more. The app you have keeps working meanwhile. |
 | Linux: an empty window | Start it with `WEBKIT_DISABLE_DMABUF_RENDERER=1 crosstalk-desktop`, or for the Flatpak `flatpak run --env=WEBKIT_DISABLE_DMABUF_RENDERER=1 app.crosstalk.Linux`. |
 
 To build an app yourself or see how they work, read [the technical guide](NATIVE.md).

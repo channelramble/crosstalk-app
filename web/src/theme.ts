@@ -106,6 +106,20 @@ function relight(c: Rgb, L: number): Rgb {
   return { r, g, b };
 }
 
+/**
+ * An agent's picture (`.avatar` in styles.css) in plain colours, for an app that draws it itself: the mark is the
+ * agent's own colour made brighter on a dark tile or deeper on a light one, the tile has a trace of it, the line more.
+ */
+export function agentTile(color: string, scheme: Scheme, ground: string): { ink: string; fill: string; edge: string } {
+  const own = parseColor(color) ?? { r: 136, g: 136, b: 136 };
+  const dark = scheme === "dark";
+  const { L, a, b } = toOklab(own);
+  const k = dark ? 1.45 : 1.4;
+  const [red, green, blue] = fromOklab({ L: dark ? Math.max(L, 0.8) : Math.min(L, 0.5), a: a * k, b: b * k }).map((v) => byte(unlinear(clamp(v, 0, 1))));
+  const fill = mix(must(ground), own, dark ? 0.17 : 0.12);
+  return { ink: toHex({ r: red, g: green, b: blue }), fill: toHex(fill), edge: toHex(mix(fill, own, dark ? 0.6 : 0.55)) };
+}
+
 /** As light, or as dark, as a colour that says something may get and still be that colour (OKLCH lightness). */
 const HUE_LIGHTEST = 0.84;
 const HUE_DARKEST = 0.36;
@@ -857,6 +871,21 @@ export function devicePaint(settings: ThemeSettings, calm = false): Paint | null
   if (paint && platform && settings.texture === "flat") paint.attrs["data-platform-look"] = platform;
   if (paint && settings.texture === "flat" && isEra(presetById(settings.theme)?.group)) paint.attrs["data-era"] = settings.theme;
   return paint;
+}
+
+/** Any look (null: OLED black) with the system's higher contrast: quiet words and lines come nearer to the text's colour, as a bold theme has them. */
+export function contrasted(paint: Paint | null): Paint {
+  const vars = { ...OLED_VARS, ...paint?.vars };
+  const text = must(vars["--text"]);
+  const bg = must(vars["--bg"]);
+  const grounds = ["--bg", "--surface", "--surface-2"].flatMap((k) => parseColor(vars[k]) ?? []);
+  const words = (share: number, ratio: number) => toHex(readable(mix(bg, text, share), grounds, ratio));
+  return {
+    color: paint?.color ?? vars["--bg"],
+    scheme: paint?.scheme ?? "dark",
+    attrs: { ...paint?.attrs, "data-native-contrast": "" },
+    vars: { ...paint?.vars, "--text-2": words(0.86, 7), "--text-3": words(0.76, 5.5), "--sep": toCss(alpha(text, 0.32)), "--sep-strong": toCss(alpha(text, 0.5)) },
+  };
 }
 
 /** The attribute a texture puts on the page's root (the stylesheets in styles/textures/ key their rules on it). */

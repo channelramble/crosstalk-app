@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { EFFORT_LABELS, PERMISSION_MODES, PROVIDER_INFO, leanToolsWords, permissionInfo, smallWindowWords, type HelpersOn, type ModelCatalog, type ModelOption, type PermissionMode, type Provider } from "@crosstalk/shared";
+import { EFFORT_LABELS, PERMISSION_MODES, PROVIDER_INFO, isDuet, leanToolsWords, permissionInfo, smallWindowWords, type HelpersOn, type ModelCatalog, type ModelOption, type PermissionMode, type Provider } from "@crosstalk/shared";
 import type { Connection } from "../api";
 import { accountDescription } from "../accounts";
 import { accountState } from "../accountsList";
+import { DUET_MODEL_HELP } from "../duet";
 import { listedModel, modelHelp, toolCostLine } from "../models";
 import { NO_TOOLS_START, noToolsWords } from "../newChat";
 import { useStore } from "../store";
@@ -106,7 +107,8 @@ export function AgentOptions({ provider, value, onChange, showPermissions = true
             <AccountCards accounts={list} value={value.account} onChange={(id) => { setCustom(false); set({ account: id, model: "", effort: "", ...(value.helperModel !== undefined ? { helperModel: "" } : {}) }); }} />
           </Part>
         )}
-        <Part title="Model">
+        {isDuet(provider) && <p className="cs-note">{DUET_MODEL_HELP}</p>}
+        {!isDuet(provider) && <Part title="Model">
           {!offer && !catalog && !failed && <p className="cs-note">Asking {agentName} for its models…</p>}
           {catalog && !catalog.live && <p className="cs-note">{agentName} couldn't be asked for its models{catalog.error ? ` (${catalog.error})` : ""}.</p>}
           <ModelPicker
@@ -147,7 +149,7 @@ export function AgentOptions({ provider, value, onChange, showPermissions = true
               {leanTools}
           </p>
           )}
-        </Part>
+        </Part>}
         {levels.length > 0 && (
           <Part title="Effort">
             <EffortSteps levels={levels} value={effortValue} defaultLevel={chosen?.defaultEffort} agentName={agentName} onChange={(effort) => set({ effort })} />

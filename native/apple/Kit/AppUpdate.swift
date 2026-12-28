@@ -42,6 +42,12 @@ struct AppUpdate: Sendable {
         hash.map { String(format: "%02x", $0) }.joined()
     }
     static func verify(list: Data, signature: Data, json: Data, current: String, keys: [String] = keys) throws -> Asset {
+        try newer(list: list, signature: signature, json: json, current: current, keys: keys).file
+    }
+
+    /// The release's app for this system and its version, when it's newer and all of it is signed for.
+    static func newer(list: Data, signature: Data, json: Data, current: String,
+                      keys: [String] = keys) throws -> (file: Asset, version: String) {
         guard let encoded = String(data: signature, encoding: .utf8),
               let sig = Data(base64Encoded: encoded.trimmingCharacters(in: .whitespacesAndNewlines)),
               keys.contains(where: {
@@ -58,7 +64,7 @@ struct AppUpdate: Sendable {
         guard version(release.version), version(current), current.compare(release.version, options: .numeric) == .orderedAscending,
               let file = release.files[target], file.name == name, (1...536870912).contains(file.size),
               matches(name, file.sha256) else { throw Failure.invalid }
-        return file
+        return (file, release.version)
     }
 
     private final class Redirect: NSObject, URLSessionTaskDelegate {
@@ -68,8 +74,9 @@ struct AppUpdate: Sendable {
         }
     }
 
-    /// A separate ephemeral client has no hub headers, cookies, or stored credentials.
-    func download(current: String, to directory: URL, progress: ProgressCallback? = nil) async throws -> (URL, String) {
+    /// The checked file, and the version of the app in it. A separate ephemeral client has no hub headers, cookies, or
+    /// stored credentials.
+    func fetch(current: String, to directory: URL, progress: ProgressCallback? = nil) async throws -> (URL, String) {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
@@ -108,7 +115,7 @@ struct AppUpdate: Sendable {
         let list = try await metadata("SHA256SUMS", 131072)
         let signature = try await metadata("SHA256SUMS.sig", 1024)
         let json = try await metadata("apps.json", 32768)
-        let asset = try Self.verify(list: list, signature: signature, json: json, current: current)
+        let (asset, version) = try Self.newer(list: list, signature: signature, json: json, current: current)
         let destination = directory.appending(component: Self.name)
         try Data().write(to: destination, options: .withoutOverwriting)
         let file = try FileHandle(forWritingTo: destination)
@@ -120,6 +127,6 @@ struct AppUpdate: Sendable {
         }
         guard count == asset.size, Self.digest(hash.finalize()) == asset.sha256 else { throw Failure.invalid }
         try file.synchronize()
-        return (destination, asset.sha256)
+        return (destination, version)
     }
 }

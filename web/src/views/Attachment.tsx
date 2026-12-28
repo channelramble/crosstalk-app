@@ -1,10 +1,12 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { ChevronDown, FileDown, Folder, Image as ImageIcon } from "lucide-react";
+import { createContext, useContext, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { ChevronDown, Ellipsis, FileDown, FileText, Folder, Image as ImageIcon, Play } from "lucide-react";
+import type { Item } from "@crosstalk/shared/native";
 import { native } from "../nativeHost";
 import { api, attachmentBlob, folderFileBlob, projectFileBlob } from "../api";
 export { projectPath } from "../links";
 import { ATTACHMENT_URL, FOLDER_URL } from "../links";
 import { useStore } from "../store";
+import { useHold } from "../useHold";
 
 export const isAttachmentUrl = (url?: string) => !!url && ATTACHMENT_URL.test(url);
 
@@ -17,21 +19,185 @@ export const isImageName = (name?: string | null) => !!name && IMAGE_NAME.test(n
 export const isFolderUrl = (url?: string) => !!url && FOLDER_URL.test(url);
 
 const projectUrl = (room: string, path: string) => `/api/rooms/${encodeURIComponent(room)}/files?path=${encodeURIComponent(path)}`;
-function NativeFileActions({ url, name }: { url: string; name: string }) {
-  if (!native?.host.can.includes("save")) return null;
-  const actions = ["preview", "share"] as const;
-  return <>{actions.filter(t => native?.host.can.includes(t) && (t !== "preview" || native.previews(name))).map(t =>
-    <button className="attachment-download" key={t} onClick={() => native?.file(t,url,name)}>
-      {t === "preview" ? "Preview" : "Share"}
-    </button>)}</>;
+
+/**
+ * Where a file's link stands. "line": by itself, so a picture shows and any other file is a row to tap. "words": among the
+ * words of a sentence, where it's a word like the others: a card in the middle of a line tore the sentence apart.
+ */
+export const FilePlace = createContext<"line" | "words">("words");
+
+/** A file in a chat, a sent one or one of the chat's folder: its address on the hub, its name and how its bytes come. */
+interface ChatFile {
+  url: string;
+  name: string;
+  load(signal?: AbortSignal): Promise<Blob>;
 }
 
-/** A picture tapped inside an app: its own preview, or a copy to open elsewhere when that kind can't be shown there. */
-const appOpens = (url: string, name: string) => !!native && (native.file("preview", url, name) || native.file("save", url, name));
+const failed = (e: unknown) => useStore.getState().toast("error", e instanceof Error ? e.message : String(e));
 
-// A file can be very large, so neither playback nor a copy starts until the
-// user asks. A temporary blob keeps authorization out of media and image URLs.
-function NativeMedia({ url, name, image }: { url: string; name: string; image?: string | null }) {
+/** Saves a copy: with the app's own file picker, or as a browser's download. */
+async function saveFile(file: ChatFile) {
+  if (native?.file("save", file.url, file.name)) return;
+  try { saveBlob(await file.load(), file.name); } catch (e) { failed(e); }
+}
+
+/** The picture itself onto the clipboard. The promise is handed over at once: a browser only takes one made in the tap. */
+async function copyPicture(file: ChatFile, shown?: string | null) {
+  const png = async () => {
+    const url = shown ?? URL.createObjectURL(await file.load());
+    try {
+      const pic = new Image();
+      pic.src = url;
+      await pic.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = pic.naturalWidth;
+      canvas.height = pic.naturalHeight;
+      const context = canvas.getContext("2d");
+      if (!context) throw Error();
+      context.drawImage(pic, 0, 0);
+      return await new Promise<Blob>((ok, fail) => canvas.toBlob(b => b ? ok(b) : fail(), "image/png"));
+    } finally { if (!shown) URL.revokeObjectURL(url); }
+  };
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": png() })]);
+    useStore.getState().toast("info", "Picture copied.");
+  } catch { useStore.getState().toast("warn", "Can't copy this picture here. Save it or use Share."); }
+}
+
+const copies = () => typeof navigator.clipboard?.write === "function" && typeof ClipboardItem !== "undefined";
+
+/** What an app can do with a file, for its own menu. None in a browser, which has a long press and a download of its own. */
+function choicesFor(file: ChatFile): Item[] {
+  if (!native) return [];
+  const { can, platform } = native.host;
+  const items: Item[] = [];
+  if (can.includes("preview") && native.previews(file.name)) items.push({ act: "preview", label: "Open", icon: { name: "open" } });
+  if (isImageName(file.name) && copies()) items.push({ act: "copy", label: "Copy picture", icon: { name: "copy" } });
+  if (can.includes("save")) items.push({ act: "save", label: platform === "ios" ? "Save to Files" : "Save a copy", icon: { name: "download" } });
+  if (can.includes("share")) items.push({ act: "share", label: "Share", icon: { name: "share" } });
+  return items;
+}
+
+/**
+ * What a tap and a long press do with a file. In an app a tap opens it in the system's preview (which has Share and Copy
+ * itself); one that preview doesn't know gets the menu. In a browser a tap downloads it.
+ */
+function useFile(file: ChatFile, shown?: string | null) {
+  const [busy, setBusy] = useState(false);
+  const working = useRef(false);
+  const choices = choicesFor(file);
+  const run = (act: string) => {
+    if (act === "copy") void copyPicture(file, shown);
+    else if (act === "save") void saveFile(file);
+    else if (act === "preview" || act === "share") native?.file(act, file.url, file.name);
+  };
+  const menu = choices.length > 1 && native?.host.draws.includes("menus")
+    ? (el: HTMLElement, point?: { x: number; y: number }) => {
+        const r = el.getBoundingClientRect();
+        native!.menu(choices, point ? { ...point, w: 0, h: 0 } : { x: r.left, y: r.top, w: r.width, h: r.height }, run);
+      }
+    : null;
+  const open = async (el: HTMLElement) => {
+    if (working.current || native?.file("preview", file.url, file.name)) return;
+    if (native && menu) return menu(el);
+    working.current = true;
+    setBusy(true);
+    try { await saveFile(file); } finally { working.current = false; setBusy(false); }
+  };
+  return { busy, open, menu, hold: useHold<HTMLElement>(menu) };
+}
+
+/** A file among the words of a sentence: its icon and its name, in the line like any other word. */
+function FileWord({ file, title, children }: { file: ChatFile; title?: string; children: ReactNode }) {
+  const { busy, open, hold } = useFile(file);
+  const Icon = isImageName(file.name) ? ImageIcon : FileDown;
+  // Not a <button>: a browser draws one as a box, and a long name would stand in the sentence as a block.
+  return (
+    <span role="button" tabIndex={0} className={`file-word ${title ? "project-file-link" : ""}`} title={title} aria-busy={busy || undefined} {...hold}
+      onClick={(e: MouseEvent<HTMLElement>) => void open(e.currentTarget)}
+      onKeyDown={(e: KeyboardEvent<HTMLElement>) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); void open(e.currentTarget); } }}>
+      <Icon size={14} aria-hidden="true" />{children}
+    </span>
+  );
+}
+
+/** A file on a line of its own: a row to tap, with the app's other choices behind its ⋯. */
+function FileRow({ file, title, children }: { file: ChatFile; title?: string; children: ReactNode }) {
+  const { busy, open, menu, hold } = useFile(file);
+  return (
+    <span className="chat-attachment">
+      <span className="file-row">
+        <button className={`attachment-download ${title ? "project-file-link" : ""}`} title={title} disabled={busy} {...hold} onClick={(e) => void open(e.currentTarget)}>
+          {native ? <FileText size={17} /> : <FileDown size={16} />} <span>{busy ? "Downloading…" : children}</span>
+        </button>
+        {menu && <MoreButton name={file.name} menu={menu} />}
+      </span>
+      {native && <NativePlayer key={file.url} url={file.url} name={file.name} />}
+    </span>
+  );
+}
+
+function MoreButton({ name, menu }: { name: string; menu: (el: HTMLElement) => void }) {
+  return (
+    <button type="button" className="file-more" aria-label={`More for ${name}`} title="More" onClick={(e) => menu(e.currentTarget)}>
+      <Ellipsis size={17} aria-hidden="true" />
+    </button>
+  );
+}
+
+/**
+ * A picture in a message, fetched with the device's token. A tap opens it. Under it, its words: in an app with a ⋯ for
+ * Copy, Save and Share (a long press on the picture gives the same), in a browser as its download. One that can't be
+ * fetched (moved, or outside the folder) is its row alone, and one a sentence speaks of (`bare`) the picture alone.
+ */
+function Picture({ file, title, children, large, bare }: { file: ChatFile; title?: string; children: ReactNode; large?: boolean; bare?: boolean }) {
+  const [shown, setShown] = useState<string | null>(null);
+  const [missing, setMissing] = useState(false);
+  const { url, name } = file;
+  const load = useRef(file.load);
+  load.current = file.load;
+  useEffect(() => {
+    setShown(null);
+    setMissing(false);
+    const ctl = new AbortController();
+    let object: string | undefined;
+    load.current(ctl.signal).then((blob) => {
+      if (ctl.signal.aborted) return;
+      // The hub sends a project's files as downloads; label it as the image it is so every browser shows it.
+      const type = IMAGE_TYPES[name.split(".").pop()!.toLowerCase()];
+      object = URL.createObjectURL(blob.type.startsWith("image/") || !type ? blob : new Blob([blob], { type }));
+      setShown(object);
+    }).catch(() => { if (!ctl.signal.aborted) setMissing(true); });
+    return () => { ctl.abort(); if (object) URL.revokeObjectURL(object); };
+  }, [url, name]);
+  const { busy, open, menu, hold } = useFile(file, shown);
+  if (bare && !shown) return null;
+  return (
+    <span className={`chat-attachment picture ${large ? "large" : ""}`}>
+      {shown && !missing && (
+        <a href={shown} {...hold} onClick={(e) => {
+          if (native?.file("preview", url, name)) e.preventDefault();
+          else if (native) { e.preventDefault(); void open(e.currentTarget); }
+        }} target="_blank" rel="noopener noreferrer" aria-label={`View ${name}`} draggable={native ? false : undefined}>
+          <img src={shown} alt={name} loading="lazy" draggable={native ? false : undefined} onError={() => setMissing(true)} />
+        </a>
+      )}
+      {!bare && (menu && !missing ? (
+        <button type="button" className="picture-name" onClick={(e) => menu(e.currentTarget)} aria-label={`More for ${name}`} title={title}>
+          <span>{children}</span> <Ellipsis size={16} aria-hidden="true" />
+        </button>
+      ) : (
+        <button className={`attachment-download ${title ? "project-file-link" : ""}`} title={title} disabled={busy} onClick={(e) => void open(e.currentTarget)}>
+          <ImageIcon size={16} /> {busy ? "Downloading…" : children}
+        </button>
+      ))}
+      {missing && !bare && <span className="tiny">Preview unavailable; open the file instead.</span>}
+    </span>
+  );
+}
+
+// A file can be very large, so nothing plays until the user asks. A temporary blob keeps authorization out of media URLs.
+function NativePlayer({ url, name }: { url: string; name: string }) {
   const video = /\.(mp4|m4v|mov|webm)$/i.test(name);
   const audio = /\.(ogg|wav|mp3|aac|flac|m4a|opus)$/i.test(name);
   const [source, setSource] = useState<string>();
@@ -51,29 +217,12 @@ function NativeMedia({ url, name, image }: { url: string; name: string; image?: 
     }).catch(() => { if (!ctl.signal.aborted) { setPlay(false); problem(); } }).finally(() => { if (!ctl.signal.aborted) setBusy(false); });
     return () => { ctl.abort(); if (object) URL.revokeObjectURL(object); };
   }, [play, url, video, audio]);
-  async function copy() {
-    if (!image) return;
-    try {
-      const png = async () => {
-        const pic = new Image();
-        pic.src = image;
-        await pic.decode();
-        const canvas = document.createElement("canvas");
-        canvas.width = pic.naturalWidth;
-        canvas.height = pic.naturalHeight;
-        const context = canvas.getContext("2d");
-        if (!context) throw Error();
-        context.drawImage(pic,0,0);
-        return new Promise<Blob>((ok,fail) => canvas.toBlob(b => b ? ok(b) : fail(), "image/png"));
-      };
-      await navigator.clipboard.write([new ClipboardItem({"image/png": png()})]);
-      useStore.getState().toast("info","Picture copied.");
-    } catch { useStore.getState().toast("warn","Can't copy this picture here. Save it or use Share."); }
-  }
-  if (image && typeof navigator.clipboard?.write === "function" && typeof ClipboardItem !== "undefined")
-    return <button className="attachment-download" onClick={copy}>Copy picture</button>;
   if (!audio && !video) return null;
-  if (!source) return <button className="attachment-download" disabled={busy} onClick={() => setPlay(true)}>{busy ? "Opening…" : video ? "Open video" : "Open audio"}</button>;
+  if (!source) return (
+    <button className="btn small file-play" disabled={busy} onClick={() => setPlay(true)}>
+      <Play size={13} aria-hidden="true" /> {busy ? "Opening…" : video ? "Open video" : "Open audio"}
+    </button>
+  );
   const Player = video ? "video" : "audio";
   return <Player aria-label={name} controls playsInline preload="metadata" style={{maxWidth:"100%"}} src={source} onError={problem}/>;
 }
@@ -161,101 +310,31 @@ export function FolderAttachment({ url, children }: { url: string; children: Rea
   );
 }
 
-/** A download link to a file in the room's project folder, fetched with the device's token. */
+const projectFile = (roomId: string, path: string): ChatFile => ({
+  url: projectUrl(roomId, path), name: path.split("/").pop() || "download", load: (signal) => projectFileBlob(roomId, path, signal),
+});
+
+/** A link to a file in the room's project folder, fetched with the device's token. */
 export function ProjectFileLink({ roomId, path, children }: { roomId: string; path: string; children: ReactNode }) {
-  const [busy, setBusy] = useState(false);
-  const download = async () => {
-    if (busy) return;
-    setBusy(true);
-    if (native?.file("save", projectUrl(roomId,path), path.split("/").pop() || "download")) { setBusy(false); return; }
-    try { saveBlob(await projectFileBlob(roomId, path), path.split("/").pop() || "download"); }
-    catch (e) { useStore.getState().toast("error", e instanceof Error ? e.message : String(e)); }
-    finally { setBusy(false); }
-  };
-  return (
-    <><button className="attachment-download project-file-link" onClick={download} disabled={busy} title={`Download ${path}`}>
-      <FileDown size={15} /> {busy ? "Downloading…" : children}
-    </button>
-    {native && <NativeFileActions url={projectUrl(roomId,path)} name={path.split("/").pop() || "download"} />}</>
-  );
+  const file = projectFile(roomId, path);
+  const title = `Download ${path}`;
+  return useContext(FilePlace) === "line" ? <FileRow file={file} title={title}>{children}</FileRow> : <FileWord file={file} title={title}>{children}</FileWord>;
 }
 
-/**
- * An image from the room's project folder, previewed in the message (fetched with the device's token), with a
- * download button. If it can't be fetched (moved, or outside the folder) only the button shows.
- */
-export function ProjectImage({ roomId, path, children, large }: { roomId: string; path: string; children: ReactNode; large?: boolean }) {
-  const [preview, setPreview] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-  const name = path.split("/").pop() || "image";
-  useEffect(() => {
-    setPreview(null);
-    setFailed(false);
-    const ctl = new AbortController();
-    let objectUrl: string | undefined;
-    projectFileBlob(roomId, path, ctl.signal)
-      .then((blob) => {
-        if (ctl.signal.aborted) return;
-        // The hub sends project files as downloads; label it as the image it is so every browser shows it.
-        objectUrl = URL.createObjectURL(new Blob([blob], { type: IMAGE_TYPES[name.split(".").pop()!.toLowerCase()] ?? "" }));
-        setPreview(objectUrl);
-      })
-      .catch(() => { if (!ctl.signal.aborted) setFailed(true); });
-    return () => { ctl.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [roomId, path, name]);
-  return (
-    <span className={`chat-attachment ${large ? "large" : ""}`}>
-      {preview && !failed && <a href={preview} onClick={e => { if (appOpens(projectUrl(roomId,path), name)) e.preventDefault(); }} target="_blank" rel="noopener noreferrer" aria-label={`View ${name}`}><img src={preview} alt={name} loading="lazy" onError={() => setFailed(true)} /></a>}
-      {native && preview && <NativeMedia url={preview} name={name} image={preview} />}
-      <ProjectFileLink roomId={roomId} path={path}>{children}</ProjectFileLink>
-    </span>
-  );
+/** A picture from the room's project folder. `large`: one the message shows (![…]), not a link to one. */
+export function ProjectImage({ roomId, path, children, large, bare }: { roomId: string; path: string; children?: ReactNode; large?: boolean; bare?: boolean }) {
+  const line = useContext(FilePlace) === "line" || large || bare;
+  if (!line) return <ProjectFileLink roomId={roomId} path={path}>{children}</ProjectFileLink>;
+  return <Picture file={projectFile(roomId, path)} title={`Download ${path}`} large={large} bare={bare}>{children}</Picture>;
 }
 
-export function Attachment({ url, children, large }: { url: string; children: ReactNode; large?: boolean }) {
-  const image = /\.(png|jpe?g|gif|webp|avif|heic|heif)$/i.test(url);
-  const [preview, setPreview] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [opening, setOpening] = useState(false);
+/** A file sent in the chat. */
+export function Attachment({ url, children, large, bare }: { url: string; children?: ReactNode; large?: boolean; bare?: boolean }) {
+  const line = useContext(FilePlace) === "line" || large || bare;
   let filename = url.split("/").pop()!;
   // A malformed link from an agent must produce a download error, not crash chat.
   try { filename = decodeURIComponent(filename); } catch { /* use the raw name */ }
-  const name = filename.replace(/^[a-f0-9-]{36}_/i, "");
-  useEffect(() => {
-    setPreview(null);
-    setFailed(false);
-    if (!image) return;
-    const ctl = new AbortController();
-    let objectUrl: string | undefined;
-    attachmentBlob(url, ctl.signal).then((blob) => {
-      if (ctl.signal.aborted) return;
-      objectUrl = URL.createObjectURL(blob);
-      setPreview(objectUrl);
-    }).catch(() => { if (!ctl.signal.aborted) setFailed(true); });
-    return () => { ctl.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [url, image]);
-
-  const download = async () => {
-    if (opening || native?.file("save", url, name)) return;
-    setOpening(true);
-    try {
-      const objectUrl = URL.createObjectURL(await attachmentBlob(url));
-      const link = document.createElement("a");
-      link.href = objectUrl; link.download = name; link.hidden = true;
-      document.body.appendChild(link); link.click(); link.remove();
-      setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
-    } catch (e) { useStore.getState().toast("error", e instanceof Error ? e.message : String(e)); }
-    finally { setOpening(false); }
-  };
-  return (
-    <span className={`chat-attachment ${large ? "large" : ""}`}>
-      {image && preview && !failed && <a href={preview} onClick={e => { if (appOpens(url, name)) e.preventDefault(); }} target="_blank" rel="noopener noreferrer" aria-label={`View ${name}`}><img src={preview} alt={name} loading="lazy" onError={() => setFailed(true)} /></a>}
-      <button className="attachment-download" onClick={download} disabled={opening}>
-        {image ? <ImageIcon size={16} /> : <FileDown size={16} />} {opening ? "Opening…" : children}
-      </button>
-      {native && <NativeMedia key={url} url={url} name={name} image={preview} />}
-      {native && <NativeFileActions url={url} name={name} />}
-      {image && failed && <span className="tiny">Preview unavailable; open the file instead.</span>}
-    </span>
-  );
+  const file: ChatFile = { url, name: filename.replace(/^[a-f0-9-]{36}_/i, ""), load: (signal) => attachmentBlob(url, signal) };
+  if (!line) return <FileWord file={file}>{children}</FileWord>;
+  return isImageName(url) ? <Picture file={file} large={large} bare={bare}>{children}</Picture> : <FileRow file={file}>{children}</FileRow>;
 }

@@ -1,7 +1,7 @@
 // AI services (docs/SPEC-0.4.md, track T5): checking a service before use (free probes, no model request), live model
 // lists, and finding model servers running on this machine. The probing itself is in serviceProbes.ts.
 
-import { settingsPath, DEFAULT_ACCOUNT, PROVIDER_INFO, SERVICE_AGENTS, SERVICE_MAX_MODELS, isServiceAgent, memberAccount, serviceAgentFor, serviceModelPick, serviceModelsKept, type AgentAccount, type CatalogSearch, type ChatProvider, type LocalServer, type Member, type Protocol, type Provider, type ServiceAgent, type ServicePlan, type ServiceTestRequest, type ServiceTestResult } from "@crosstalk/shared";
+import { settingsPath, DEFAULT_ACCOUNT, PROVIDER_INFO, RUNS_SERVICES, SERVICE_MAX_MODELS, runsServices, memberAccount, serviceAgentFor, serviceModelPick, serviceModelsKept, type AgentAccount, type CatalogSearch, type ChatProvider, type LocalServer, type Member, type Protocol, type Provider, type ServiceAgent, type ServicePlan, type ServiceTestRequest, type ServiceTestResult } from "@crosstalk/shared";
 import type { App } from "./app";
 import { HttpError } from "./engine/engine";
 import { Featherless, KeyRefused, PLAN_TTL_MS, chatNotice, keyRef } from "./featherless";
@@ -14,6 +14,8 @@ import { CHAT_PATH, SERVER_NAMES, cleanChatPath, cleanKey, listPathFor, probeRou
 /** The usual ports of model servers on a machine, with what a server there is taken for when it doesn't say what it is. */
 const SCAN_PORTS: Record<number, ServerKind> = { 11434: "ollama", 1234: "lmstudio", 9931: "llamacpp", 8080: "mlx", 8000: "vllm" };
 const SCAN_TIMEOUT_MS = 1000;
+/** Whose account an id is looked for under first. */
+const RUNS_FIRST = ["codex", "claude", "builtin", "opencode"] as const;
 const SCAN_CACHE_MS = 10_000;
 /** Where the plan each Featherless key was last read as being on is kept (by a hash of the key, never the key). */
 const PLANS_KEY = "featherless.plans";
@@ -233,10 +235,10 @@ export class Services {
    * visit to Settings. A check that found nothing usable throws the check's own plain words, each with its fix.
    */
   async accountForChat(input: { account?: unknown; provider?: unknown; baseUrl?: unknown; label?: unknown; apiKey?: unknown; model?: unknown }): Promise<{ account: AgentAccount; added: boolean }> {
-    const asked = SERVICE_AGENTS.find((p) => p === input.provider);
+    const asked = RUNS_SERVICES.find((p) => p === input.provider);
     const id = typeof input.account === "string" ? input.account.trim() : "";
     if (id) {
-      for (const p of asked ? [asked] : (["codex", "claude", "builtin", "opencode"] as const)) if (this.app.providers.endpointOf(p, id)) return { account: this.app.providers.account(p, id), added: false };
+      for (const p of asked ? [asked] : RUNS_FIRST) if (this.app.providers.endpointOf(p, id)) return { account: this.app.providers.account(p, id), added: false };
       throw new HttpError(404, `That account isn't on this machine any more. Add it again in ${settingsPath("ai-services")}.`);
     }
     const baseUrl = endpointAddress(String(input.baseUrl ?? "").trim());
@@ -294,7 +296,7 @@ export class Services {
   /** The endpoint account `id` names (under `provider`, or either agent), with its saved key; null when none is named. */
   private savedAccount(id: unknown, provider?: ServiceAgent) {
     if (id === undefined || id === null || id === "") return null;
-    for (const p of provider ? [provider] : (["codex", "claude", "builtin", "opencode"] as const)) {
+    for (const p of provider ? [provider] : RUNS_FIRST) {
       const ep = this.app.providers.endpointOf(p, String(id));
       if (ep) return ep;
     }
@@ -571,7 +573,7 @@ export function serviceRoutes(app: App): Route[] {
      * five minutes. 404 for any other account.
      */
     route("GET", "/api/accounts/:p/:id/funds", async ({ params, url }) => {
-      if (!isServiceAgent(params.p)) throw new HttpError(400, "Only Codex, Claude Code, OpenCode and Crosstalk's agent can use accounts for other services.");
+      if (!runsServices(params.p)) throw new HttpError(400, "Only Codex, Claude Code, OpenCode and Crosstalk's agent can use accounts for other services.");
       let funds;
       try {
         funds = await app.services.funds(params.p, params.id, url.searchParams.get("fresh") === "1");
@@ -583,7 +585,7 @@ export function serviceRoutes(app: App): Route[] {
     }),
     /** Runs a service on the other agent that runs only on services, keeping its key (Settings → AI services). */
     route("POST", "/api/accounts/:p/:id/agent", async ({ params, body }) => {
-      if (!isServiceAgent(params.p)) throw new HttpError(400, "Only a service's own agent can hand it over.");
+      if (!runsServices(params.p)) throw new HttpError(400, "Only a service's own agent can hand it over.");
       const b = await body().catch(() => ({}));
       return app.providers.switchServiceAgent(params.p, params.id, b.to);
     }),
@@ -592,7 +594,7 @@ export function serviceRoutes(app: App): Route[] {
      * service didn't say. `fresh=1` reads again rather than answering from the last ten minutes. 404 for any other account.
      */
     route("GET", "/api/accounts/:p/:id/plan", async ({ params, url }) => {
-      if (!isServiceAgent(params.p)) throw new HttpError(400, "Only Codex, Claude Code, OpenCode and Crosstalk's agent can use Featherless.");
+      if (!runsServices(params.p)) throw new HttpError(400, "Only Codex, Claude Code, OpenCode and Crosstalk's agent can use Featherless.");
       let plan;
       try {
         plan = await app.services.plan(params.p, params.id, url.searchParams.get("fresh") === "1");
@@ -603,7 +605,7 @@ export function serviceRoutes(app: App): Route[] {
       return { plan };
     }),
     route("POST", "/api/accounts/:p/:id/refresh-models", async ({ params }) => {
-      if (!isServiceAgent(params.p)) throw new HttpError(400, "Only Codex, Claude Code, OpenCode and Crosstalk's agent can use your own models.");
+      if (!runsServices(params.p)) throw new HttpError(400, "Only Codex, Claude Code, OpenCode and Crosstalk's agent can use your own models.");
       const account = await app.services.refreshModels(params.p, params.id);
       if (!account) throw new HttpError(404, "That account isn't here any more");
       return account;

@@ -11,62 +11,64 @@ struct Chats: View {
 
     var body: some View {
         List {
+            // The iPad has the page's own first screen beside the list.
+            if !sidebar, let agents = list.agents, !agents.isEmpty {
+                AgentCards(agents: agents, hub: hub, paint: hub.paint)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 6, trailing: 16))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+            // Their names scroll along, as on the web: one that stays on top would lie over the chat beneath it.
             ForEach(list.sections) { section in
-                Section {
-                    if !section.folded {
-                        ForEach(section.rows) { row in
-                            Button {
-                                hub.act(row.act)
-                            } label: {
-                                ChatLabel(row: row, hub: hub)
-                            }
-                            .buttonStyle(.plain)
-                            .listRowBackground(background(selected: sidebar && row.selected))
-                            .accessibilityElement(children: .combine)
-                            .accessibilityAddTraits(sidebar && row.selected ? [.isSelected] : [])
-                            .contextMenu { Actions(items: row.menu) { hub.act($0) } }
-                            .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                                Actions(items: row.swipe.start) { hub.act($0) }.tint(.orange)
-                            }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Actions(items: row.swipe.end) { hub.act($0) }.tint(.indigo)
-                            }
+                if !section.title.isEmpty { SectionHead(section: section, hub: hub, paint: hub.paint).listRowBackground(ground).listRowSeparator(.hidden) }
+                if !section.folded {
+                    ForEach(section.rows) { row in
+                        Button {
+                            hub.act(row.act)
+                        } label: {
+                            ChatLabel(row: row, paint: hub.paint)
                         }
-                    }
-                } header: {
-                    if !section.title.isEmpty {
-                        if let act = section.act, !act.isEmpty {
-                            Button { hub.act(act) } label: {
-                                HStack {
-                                    Text(section.title)
-                                    Image(systemName: section.folded ? "chevron.forward" : "chevron.down")
-                                        .font(.caption2.bold())
-                                }
+                        .buttonStyle(.plain)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                        .listRowBackground(background(row))
+                        .listRowSeparator(.hidden)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(sidebar && row.selected ? [.isSelected] : [])
+                        .contextMenu {
+                            if sidebar, let room = row.room, let machine = row.machine {
+                                Button("Open in New Window", systemImage: "plus.rectangle.on.rectangle") { hub.onWindow?(room, machine) }
+                                Divider()
                             }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(hub.themeColor("ink") ?? Color.primary)
-                            .accessibilityAddTraits(.isHeader)
-                            .accessibilityValue(section.folded ? "Collapsed" : "Expanded")
-                        } else {
-                            Text(section.title)
-                                .foregroundStyle(hub.themeColor("ink") ?? Color.primary)
-                                .accessibilityAddTraits(.isHeader)
+                            Actions(items: row.menu) { hub.act($0) }
+                        }
+                        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                            Actions(items: row.swipe.start) { hub.act($0) }.tint(.orange)
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Actions(items: row.swipe.end) { hub.act($0) }.tint(.indigo)
                         }
                     }
                 }
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(hub.themeColor("page") == nil ? .automatic : .hidden)
-        .background {
-            if let page = hub.themeColor("page") { page.ignoresSafeArea(.container) }
-        }
+        .listStyle(.plain)
+        .environment(\.defaultMinListRowHeight, 1)
+        .scrollContentBackground(.hidden)
+        .background { ground.ignoresSafeArea(.container) }
         .overlay {
             if list.sections.isEmpty {
                 ContentUnavailableView(list.empty, systemImage: "bubble.left.and.bubble.right")
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) { if !sidebar { ConnectionNotes(hub) } }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            // As on the web: the chats themselves are right above.
+            let others = list.foot.filter { $0.act != PhoneNavigation.chats }
+            if sidebar, !others.isEmpty { SidebarFoot(items: others, hub: hub, paint: hub.paint) }
+        }
         .navigationTitle("Chats")
+        // In the bar's own row, on the left as on the web: the room below it is the chats'.
+        .toolbarTitleDisplayMode(sidebar ? .automatic : .inlineLarge)
         .modifier(SidebarBackdrop(color: sidebar ? hub.themeColor("page") : nil))
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                     prompt: textSize.isAccessibilitySize ? nil : Text(list.search?.label ?? "Search chats"))
@@ -81,20 +83,10 @@ struct Chats: View {
         .refreshable { hub.act("chats.refresh") }
         .toolbar(removing: sidebar && hub.chrome?.screen.modal == true ? .sidebarToggle : nil)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Menu {
-                    Actions(items: list.machines, pick: navigate)
-                    if sidebar, hub.selectedRoom != nil {
-                        Button("Open chat in new window", systemImage: "plus.rectangle.on.rectangle") { hub.openSelectedWindow() }
-                    }
-                    if sidebar, !list.foot.isEmpty {
-                        Divider()
-                        Actions(items: list.foot, pick: navigate)
-                    }
-                } label: {
-                    Label("Workspace and settings", systemImage: "ellipsis.circle")
+            if list.machines.count > 1 {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu { Actions(items: list.machines, pick: navigate) } label: { Label("Computers", systemImage: "desktopcomputer") }
                 }
-                .accessibilityLabel("Workspace and settings")
             }
             if let first = list.new.first {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -127,9 +119,163 @@ struct Chats: View {
         hub.act(act)
     }
 
-    private func background(selected: Bool) -> Color {
-        if selected { return (hub.themeColor("accent") ?? Color.accentColor).opacity(0.15) }
-        return hub.themeColor("panel") ?? Color(uiColor: .secondarySystemGroupedBackground)
+    private var ground: Color { hub.themeColor("page") ?? Color(uiColor: .systemBackground) }
+
+    /// The open chat, tinted in its agent's colour (the iPad's list stays beside it).
+    @ViewBuilder private func background(_ row: Row) -> some View {
+        if sidebar && row.selected {
+            let tint = row.mark?.color.flatMap(Color.init(hex:)) ?? hub.themeColor("accent") ?? .accentColor
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(LinearGradient(colors: [tint.opacity(0.28), tint.opacity(0.1)], startPoint: .leading, endPoint: .trailing))
+                .padding(.horizontal, 8)
+        } else { ground }
+    }
+}
+
+/// A section's name and how many chats it holds. Needs you is the one in colour: the same orange its chats' words have.
+private struct SectionHead: View {
+    let section: ChatSection
+    let hub: Hub
+    let paint: Paint
+
+    var body: some View {
+        Group {
+            if let act = section.act, !act.isEmpty {
+                Button { hub.act(act) } label: {
+                    HStack {
+                        words
+                        Spacer()
+                        Image(systemName: "chevron.down").font(.footnote.weight(.semibold))
+                            .foregroundStyle(paint["ink3"] ?? .secondary)
+                            .rotationEffect(.degrees(section.folded ? -90 : 0))
+                            .animation(.snappy(duration: 0.2), value: section.folded)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(section.folded ? "Collapsed" : "Expanded")
+            } else { words.frame(maxWidth: .infinity, alignment: .leading) }
+        }
+        .accessibilityAddTraits(.isHeader)
+        .listRowInsets(EdgeInsets(top: 20, leading: 16, bottom: 6, trailing: 16))
+    }
+
+    private var words: some View {
+        let needs = section.id == "needs"
+        return HStack(spacing: 6) {
+            if section.id == "pinned" { Image(systemName: "pin").font(.footnote.weight(.semibold)).accessibilityHidden(true) }
+            Text(section.title).fontWeight(.semibold)
+            Text(section.count ?? section.rows.count, format: .number).monospacedDigit()
+                .foregroundStyle(needs ? paint.state("waiting") : paint["ink3"] ?? .secondary)
+        }
+        .font(.subheadline)
+        .foregroundStyle(needs ? paint.state("waiting") : paint["ink2"] ?? .secondary)
+    }
+}
+
+/// The agents above the chats, as on the web's first screen: whose they are, what they're doing, what's used of the plan.
+private struct AgentCards: View {
+    let agents: [AgentCard]
+    let hub: Hub
+    let paint: Paint
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var stacked: Bool { typeSize >= .xxxLarge || agents.count == 1 }
+
+    var body: some View {
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
+        layout {
+            ForEach(agents) { agent in
+                Button { hub.act(agent.act) } label: { card(agent) }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityHint("Opens its accounts, limits and chats")
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func card(_ agent: AgentCard) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let tint = agent.mark.color.flatMap(Color.init(hex:)) ?? .accentColor
+        let ink2 = paint["ink2"] ?? .secondary
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 9) {
+                AgentAvatar(marks: [agent.mark], size: 32)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(agent.title).font(.subheadline.weight(.semibold))
+                    Text(agent.busy ?? agent.line).font(.caption)
+                        .foregroundStyle(agent.busy == nil ? ink2 : paint.state("working"))
+                }
+                .lineLimit(1).minimumScaleFactor(0.85)
+                Spacer(minLength: 0)
+            }
+            if let note = agent.note { Text(note).font(.caption.weight(.medium)).foregroundStyle(paint.state("waiting")) }
+            ForEach(Array(agent.limits.prefix(3).enumerated()), id: \.offset) { _, limit in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 4) {
+                        Text(limit.label).foregroundStyle(ink2).lineLimit(1)
+                        Spacer(minLength: 2)
+                        Text("\(limit.percent)%").monospacedDigit().foregroundStyle(limit.level == "ok" ? ink2 : color(limit.level))
+                    }
+                    .font(.caption2)
+                    GeometryReader { box in
+                        Capsule().fill((paint["ink"] ?? .primary).opacity(0.12))
+                        Capsule().fill(color(limit.level)).frame(width: max(4, box.size.width * CGFloat(limit.percent) / 100))
+                    }
+                    .frame(height: 4)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(limit.label): \(limit.percent)% used" + (limit.line.isEmpty ? "" : ", resets in \(limit.line)"))
+            }
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(paint["ink"] ?? .primary)
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background {
+            shape.fill(paint["panel"] ?? Color(uiColor: .secondarySystemBackground))
+            shape.fill(LinearGradient(colors: [tint.opacity(0.2), tint.opacity(0.04)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            shape.strokeBorder(tint.opacity(0.35), lineWidth: 1)
+        }
+        .contentShape(shape)
+    }
+
+    private func color(_ level: String) -> Color {
+        switch level {
+        case "full": paint.state("error")
+        case "warn": paint.state("waiting")
+        default: paint.state("working")
+        }
+    }
+}
+
+/// The phone's tabs, at the foot of the iPad's list.
+private struct SidebarFoot: View {
+    let items: [Item]
+    let hub: Hub
+    let paint: Paint
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(items) { item in
+                Button { hub.act(item.act) } label: {
+                    VStack(spacing: 3) {
+                        ActionSymbol(item).font(.system(size: 17, weight: .medium)).symbolVariant(item.on == true ? .fill : .none).frame(height: 21)
+                        Text(item.label).font(.system(size: 10, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    .foregroundStyle(item.on == true ? paint["accent"] ?? .accentColor : paint["ink"] ?? .primary)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(item.off == true)
+                .accessibilityAddTraits(item.on == true ? .isSelected : [])
+                .accessibilityShowsLargeContentViewer()
+            }
+        }
+        .padding(.horizontal, 6)
+        .background { Color.clear.modifier(GlassCapsule()) }
+        .padding(.horizontal, 12).padding(.bottom, 8)
     }
 }
 
@@ -144,76 +290,69 @@ private struct SidebarBackdrop: ViewModifier {
     }
 }
 
+/// A chat: its agent's picture, its name (bold with a reply no one has read) and its state in words, in the state's colour.
 private struct ChatLabel: View {
     let row: Row
-    let hub: Hub
+    let paint: Paint
     @Environment(\.dynamicTypeSize) private var typeSize
-
     @Environment(\.colorSchemeContrast) private var contrast
 
-    private var secondaryText: Color {
-        contrast == .increased ? .primary : hub.themeColor("ink2") ?? Color.primary.opacity(0.72)
-    }
-
-    private var state: Color {
+    private var quiet: Color { contrast == .increased ? .primary : paint["ink3"] ?? .secondary }
+    private var words: Color {
         switch row.state {
-        case "working": .green
-        case "waiting": .orange
-        case "queued": .indigo
-        case "error": hub.themeColor("danger") ?? .red
-        default: .clear
+        case "waiting", "error": paint.state(row.state)
+        case "working": contrast == .increased ? .primary : paint["ink2"] ?? .secondary
+        default: quiet
         }
     }
 
     var body: some View {
         HStack(spacing: 12) {
             if !typeSize.isAccessibilitySize {
-                AgentAvatar(row: row, size: 44)
-                    .overlay(alignment: .bottomTrailing) {
-                        if row.state != "idle" {
-                            Circle().fill(state).frame(width: 12, height: 12)
-                                .overlay(Circle().stroke(hub.themeColor("panel") ?? Color(uiColor: .secondarySystemGroupedBackground), lineWidth: 2))
-                        }
-                    }
+                AgentAvatar(row: row, size: 40, ground: paint["page"])
             }
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(row.title)
-                        .font(.body.weight(.semibold))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.title)
+                    .font(.body).fontWeight(row.unread ? .bold : .regular)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                HStack(spacing: 6) {
+                    if row.state != "idle" { StateMark(state: row.state, paint: paint) }
+                    Text(row.line).font(.subheadline).foregroundStyle(words)
                         .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                    Spacer(minLength: 0)
-                    if !typeSize.isAccessibilitySize && row.time != row.line {
-                        Text(row.time).font(.caption)
-                            .foregroundStyle(secondaryText)
-                            .fontWeight(row.unread ? .semibold : .regular)
-                            .fixedSize()
-                    }
                 }
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text(row.line)
-                        .font(.subheadline)
-                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                        .foregroundStyle(secondaryText)
-                    Spacer(minLength: 0)
-                    if row.unread {
-                        if row.count > 0 {
-                            Text(row.count, format: .number)
-                                .font(.caption2.weight(.bold))
-                                .padding(.horizontal, 6).frame(minHeight: 18)
-                                .foregroundStyle(.white)
-                                .background(Color.accentColor, in: Capsule())
-                        } else { Circle().fill(Color.accentColor).frame(width: 9, height: 9) }
-                    } else if row.pinned {
-                        Image(systemName: "pin.fill").font(.caption2)
-                            .foregroundStyle(.secondary).accessibilityLabel("Pinned")
-                    }
-                }
+            }
+            Spacer(minLength: 0)
+            if row.unread {
+                Circle().fill(paint.state("working")).frame(width: 10, height: 10).accessibilityHidden(true)
             }
         }
-        .foregroundStyle(hub.themeColor("ink") ?? Color.primary)
+        .foregroundStyle(paint["ink"] ?? Color.primary)
+        .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
         .contentShape(Rectangle())
-        .padding(.vertical, 5)
+        .padding(.vertical, typeSize.isAccessibilitySize ? 6 : 0)
         .accessibilityValue([row.unread ? "Unread" : "", row.stateWords].filter { !$0.isEmpty }.joined(separator: ", "))
+    }
+}
+
+/// The state's colour beside its words: a dot, or a ring for an agent that's working (it turns) or waits for a limit.
+struct StateMark: View {
+    let state: String
+    let paint: Paint
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var turned = false
+
+    var body: some View {
+        Group {
+            if state == "working" || state == "queued" {
+                Circle().trim(from: 0, to: state == "working" ? 0.75 : 1)
+                    .stroke(paint.state(state), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .frame(width: 9, height: 9)
+                    .rotationEffect(.degrees(turned ? 360 : 0))
+                    .animation(turned ? .linear(duration: 1.1).repeatForever(autoreverses: false) : nil, value: turned)
+                    .onAppear { turned = state == "working" && !still }
+            } else { Circle().fill(paint.state(state)).frame(width: 8, height: 8) }
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -222,6 +361,8 @@ struct Actions: View {
     let items: [Item]
     var shortcuts = false
     var covered = false
+    /// How wide each button in a bar is. Nothing in a menu.
+    var size: CGFloat?
     let pick: (String) -> Void
 
     var body: some View {
@@ -234,15 +375,20 @@ struct Actions: View {
                 }.disabled(!covered && item.off == true)
             } else {
                 Button(role: role(item.role)) { pick(item.act) } label: {
-                    if item.on == true { Label(item.label, systemImage: "checkmark") }
-                    else if item.symbolName == "circle.dashed", item.icon?.path == nil { Text(item.label) }
-                    else { Label { Text(item.label) } icon: { ActionSymbol(item) } }
+                    if let size { mark(item).frame(minWidth: size, minHeight: 44).contentShape(Rectangle()) }
+                    else { mark(item) }
                 }
                 .disabled(!covered && item.off == true)
                 .keyboardShortcut(shortcuts ? item.shortcut : nil)
                 .accessibilityHint(item.hint ?? "")
             }
         }
+    }
+
+    @ViewBuilder private func mark(_ item: Item) -> some View {
+        if item.on == true { Label(item.label, systemImage: "checkmark") }
+        else if item.symbolName == "circle.dashed", item.icon?.path == nil { Text(item.label) }
+        else { Label { Text(item.label) } icon: { ActionSymbol(item) } }
     }
 }
 

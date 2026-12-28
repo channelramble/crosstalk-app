@@ -189,8 +189,6 @@ a {
   font-size: 11.5px;
   font-weight: 600;
   color: var(--text-2);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 .side-item {
   display: flex;
@@ -431,6 +429,10 @@ a {
     background: color-mix(in srgb, var(--text) 7%, transparent);
   }
 }
+/* Alone in a row, a button without a box starts where the other rows' words do. */
+.list-row > .btn.small.ghost:only-child {
+  margin-inline-start: -11px;
+}
 .btn.small {
   min-height: 26px;
   padding: 3px 10px;
@@ -491,6 +493,7 @@ a {
 .select {
   appearance: none;
   padding-right: 34px;
+  text-overflow: ellipsis;
   background-image: linear-gradient(45deg, transparent 50%, var(--text-2) 50%), linear-gradient(135deg, var(--text-2) 50%, transparent 50%);
   background-position: calc(100% - 15px) center, calc(100% - 10px) center;
   background-size: 5px 5px;
@@ -789,8 +792,11 @@ a {
 
 /* ------------------------------------------------------------ messages */
 
+/* Up and down only. With one thing in it a pixel too wide, a phone would let the whole chat be pushed about sideways, and
+   that took the finger's movement from the swipe back. What's wide by nature (code, a table) scrolls by itself. */
 .messages {
   flex: 1;
+  overflow-x: hidden;
   overflow-y: auto;
   padding: 18px 18px 8px;
   display: flex;
@@ -837,6 +843,23 @@ a {
 .msg .time {
   font-size: 11px;
   color: var(--text-3);
+}
+/* One line, whatever the names are: the longest gives way ("…"), never the time, Copy or how it ended. */
+.msg .head > :is(.who, .vendor) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msg .head > .who {
+  flex: 0 1 auto;
+}
+.msg .head > .vendor {
+  flex: 0 1000 auto;
+}
+.msg .head > :is(.time, .pill, .head-copy) {
+  flex: none;
+  white-space: nowrap;
 }
 .msg .bubble {
   background: var(--surface);
@@ -941,17 +964,28 @@ a {
 .md ul,
 .md ol {
   margin: 4px 0 8px;
-  padding-left: 22px;
+  padding-inline: 22px 0;
 }
 .md li {
   margin: 2px 0;
 }
-.md h1,
-.md h2,
-.md h3,
-.md h4 {
+/* Steps small enough for a chat: a heading stands out from bold words without shouting in the middle of a reply. */
+.md :is(h1, h2, h3, h4, h5, h6) {
   font-size: 14.5px;
-  margin: 12px 0 6px;
+  line-height: 1.3;
+  margin: 14px 0 6px;
+}
+.md h1 {
+  font-size: 18px;
+}
+.md h2 {
+  font-size: 16.5px;
+}
+.md h3 {
+  font-size: 15.5px;
+}
+.md :is(h5, h6) {
+  color: var(--text-2);
 }
 .md code,
 .bubble[role="alert"] code {
@@ -976,8 +1010,8 @@ a {
 }
 .md blockquote {
   margin: 6px 0;
-  padding-left: 10px;
-  border-left: 3px solid var(--sep-strong);
+  padding-inline-start: 10px;
+  border-inline-start: 3px solid var(--sep-strong);
   color: var(--text-2);
 }
 .md table {
@@ -989,11 +1023,25 @@ a {
 }
 .md th,
 .md td {
-  border: 0.5px solid var(--sep-strong);
+  /* A whole pixel: Safari draws no line at all for half of one in a table whose lines are shared. */
+  border: 1px solid var(--sep-strong);
   padding: 4px 8px;
+  /* Words stay whole and the table scrolls sideways: squeezed onto a phone, "North" stood as N, o, r, t, h. */
+  overflow-wrap: break-word;
 }
+.md :is(th, td).long {
+  min-width: 11em;
+  overflow-wrap: anywhere;
+}
+.md th {
+  text-align: start;
+}
+/* An address breaks where it must, a word doesn't. */
 .md a {
-  word-break: break-all;
+  overflow-wrap: anywhere;
+}
+.md :is(th, td):not(.long) a {
+  overflow-wrap: break-word;
 }
 
 /* activity */
@@ -1022,6 +1070,18 @@ a {
 }
 .activity[open] > summary {
   border-bottom: 0.5px solid var(--sep);
+}
+.activity-said {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* That something failed is never what gets cut off. */
+.activity-failed {
+  flex: none;
+  color: var(--red);
 }
 .act-row {
   border-bottom: 0.5px solid var(--sep);
@@ -1077,11 +1137,25 @@ a {
 }
 .approval .a-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
   font-weight: 600;
   font-size: 13px;
   margin-bottom: 6px;
+}
+/* On a phone, how it ended goes under these words before it squeezes them. */
+.approval .a-who {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+/* Who answered can be a long name: it wraps in its label instead of reaching out of the card. */
+.approval .a-head .pill {
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .approval pre {
   background: var(--surface);
@@ -1855,8 +1929,20 @@ a {
   font-weight: 650;
   margin: 0;
   color: var(--text-2);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+}
+.page section > .section-title {
+  margin-bottom: 8px;
+}
+/* How many there are, beside the name, as in the chats list. */
+.section-title .n {
+  margin-left: 5px;
+  font-weight: 500;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.section-title.needs,
+.section-title.needs .n {
+  color: var(--orange);
 }
 .agent-row {
   display: flex;
@@ -2035,6 +2121,8 @@ a {
   inset: 0;
   z-index: -1;
   background: rgba(0, 0, 0, 0.32);
+  /* Lighter as the sheet is pulled down (sheetPull.ts). */
+  opacity: var(--dim, 1);
 }
 .dialog {
   background: var(--surface);
@@ -2063,7 +2151,8 @@ a {
 }
 .dialog-body {
   padding: 10px 20px;
-  overflow-y: auto;
+  /* Up and down only: at a large text size WebKit counts a picker's hidden words, and a sheet could be pushed sideways. */
+  overflow: hidden auto;
 }
 .dialog-foot {
   padding: 12px 20px 18px;
@@ -2090,6 +2179,24 @@ a {
   border-radius: 20px 20px 0 0;
   max-height: calc(var(--app-height, 100vh) * 0.92);
   padding-bottom: var(--safe-bottom);
+}
+/* Touched, a sheet is pulled down by its head: the small bar at its top says so, as on the phone's own sheets. */
+@media (pointer: coarse) {
+  .app.mobile .dialog-head {
+    position: relative;
+    touch-action: none;
+  }
+  :root:not([data-era]) .app.mobile .dialog-head::before {
+    content: "";
+    position: absolute;
+    top: 6px;
+    left: 50%;
+    width: 36px;
+    height: 5px;
+    margin-left: -18px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--text) 26%, transparent);
+  }
 }
 
 .toasts {
@@ -2418,7 +2525,7 @@ a {
 .page .mono,
 .help.mono,
 .tiny .mono {
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 .working-thought {
@@ -2564,6 +2671,34 @@ a {
 .chat-attachment.large img { max-width: min(560px, 100%); max-height: 460px; border: 1px solid var(--sep-strong); }
 .attachment-download { display: inline-flex; align-items: center; gap: 6px; color: inherit; background: transparent; border: 0; text-align: left; font: inherit; cursor: pointer; min-height: 44px; padding: 4px 0; overflow-wrap: anywhere; }
 .attachment-download > svg { flex: none; }
+/* A file on a line of its own: a card, with what else can be done with it behind the ⋯. */
+.file-row { display: inline-flex; align-items: stretch; max-width: 100%; border: 1px solid var(--sep-strong); border-radius: 12px; background: var(--surface-2); overflow: hidden; }
+.file-row > .attachment-download { min-width: 0; gap: 8px; padding: 6px 14px 6px 12px; }
+.file-row > .attachment-download > span { min-width: 0; }
+.file-row > .attachment-download > svg { color: var(--accent); }
+.file-row > .attachment-download:has(+ .file-more) { padding-right: 2px; }
+.file-more { flex: none; display: grid; place-items: center; width: 44px; min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--text-2); cursor: pointer; }
+.file-play { min-height: 36px; padding-inline: 12px; }
+/* A file among words is a word: same line, same height, in a link's colour. */
+.file-word { color: var(--accent); cursor: pointer; overflow-wrap: anywhere; }
+.file-word > svg { display: inline; vertical-align: -0.14em; margin-inline-end: 0.22em; }
+.file-word[aria-busy] { opacity: 0.6; }
+@media (hover: hover) { .file-word:hover { text-decoration: underline; } }
+.msg.human .bubble .file-word { color: var(--human-link); font-weight: 650; }
+.msg.human .bubble .file-row { background: color-mix(in srgb, currentColor 8%, transparent); border-color: color-mix(in srgb, currentColor 22%, transparent); }
+.msg.human .bubble :is(.file-row > .attachment-download > svg, .file-more, .picture-name) { color: inherit; }
+/* A picture's own words, quiet under it. */
+.picture-name { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 44px; margin-block: -6px -8px; padding: 0; border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: 0.93em; text-align: start; cursor: pointer; }
+.picture-name > span { min-width: 0; overflow-wrap: anywhere; }
+.picture-name > svg { flex: none; }
+/* In an app, a long press on a file is the app's menu: not the page's selection, and not a drag of the picture. */
+html[data-native-platform] :is(.chat-attachment, .file-word) { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+html[data-native-platform] .chat-attachment :is(a, img) { -webkit-user-drag: none; }
+/* Pictures the words above speak of. */
+.spoken-of { display: flex; flex-wrap: wrap; gap: 8px; margin: 2px 0 10px; }
+.md li > .spoken-of { margin-bottom: 4px; }
+/* A line that is a file and nothing else needs no dot before it. */
+.md li.only-file { margin-inline-start: -22px; list-style: none; }
 
 .chat-folder { width: 100%; }
 .chat-folder-files { display: flex; flex-direction: column; width: 100%; max-height: 280px; overflow-y: auto; border: 1px solid var(--sep); border-radius: 8px; padding: 4px; }
@@ -2600,13 +2735,10 @@ a {
   white-space: nowrap;
 }
 .picker-title {
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  font-size: 15px !important;
-  font-weight: 750;
-  color: var(--text-2);
-  text-align: center;
-  margin: 18px 0 16px;
+  font-size: 22px !important;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  margin: 14px 0 14px;
 }
 .agent-picker {
   display: grid;
@@ -2669,10 +2801,10 @@ a {
 }
 .settings-heading {
   font-size: 13px !important;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   color: var(--text-2);
   margin: 26px 0 10px !important;
+  /* Opened by its name, it keeps the page's own room above it. */
+  scroll-margin-top: 26px;
 }
 .settings-heading:first-child {
   margin-top: 6px !important;
@@ -2752,9 +2884,28 @@ a {
   margin: -4px 0 14px;
 }
 .defaults-card > summary {
+  position: relative;
+  list-style: none;
   cursor: pointer;
   font-weight: 600;
-  padding: 2px 0;
+  padding: 2px 28px 2px 0;
+}
+.defaults-card > summary::-webkit-details-marker {
+  display: none;
+}
+.defaults-card > summary::after {
+  content: "";
+  position: absolute;
+  top: calc(50% - 6px);
+  right: 6px;
+  width: 7px;
+  height: 7px;
+  border: solid var(--text-3);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.defaults-card[open] > summary::after {
+  transform: translateY(4px) rotate(225deg);
 }
 .defaults-card[open] > summary {
   margin-bottom: 10px;
@@ -3257,11 +3408,18 @@ a {
   flex-direction: column;
   gap: 6px;
 }
+.q-block + .a-actions {
+  margin-top: 12px;
+}
+.q-block + .q-block {
+  margin-top: 18px;
+}
 .q-option {
   display: flex;
   align-items: flex-start;
   gap: 10px;
   width: 100%;
+  min-height: 44px;
   padding: 10px 12px;
   border: 0.5px solid var(--sep-strong);
   border-radius: 10px;
@@ -3420,14 +3578,8 @@ h1 .api-badge {
 }
 .section-title,
 .settings-heading {
-  font-size: 11.5px !important;
+  font-size: 13.5px !important;
   font-weight: 650;
-  letter-spacing: 0.08em;
-  color: var(--text-3);
-}
-.picker-title {
-  color: var(--text-2);
-  letter-spacing: 0.06em;
 }
 .agent-card {
   border-color: color-mix(in srgb, var(--c) 22%, var(--sep));
@@ -3581,10 +3733,8 @@ h1 .api-badge {
   background: var(--red);
 }
 .helpers-sub {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--text-3);
   padding: 10px 8px 2px;
 }
@@ -3628,6 +3778,35 @@ h1 .api-badge {
 .send-now-note {
   font-size: 12px;
   color: var(--text-3);
+}
+/* A message that waits for Claude Duet (views/DuetWaiting.tsx): why, and what makes it go on. */
+.duet-wait {
+  max-width: 880px;
+  margin: -2px auto 8px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 10px 12px;
+  border: 0.5px solid var(--sep);
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: 13px;
+  color: var(--text-2);
+}
+.duet-wait > svg {
+  flex: none;
+  align-self: flex-start;
+  margin-top: 2px;
+  color: var(--text-3);
+}
+.duet-wait > .send-now-text {
+  flex: 1 1 220px;
+}
+.duet-wait-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
 }
 /* Nothing can send it sooner (a usage limit): said quietly, like the waiting line in the chat, with no button. */
 .send-now.paused {
@@ -3725,12 +3904,19 @@ h1 .api-badge {
   padding: 0 12px 8px 32px;
   font-size: 11.5px;
 }
-/* Says what it allows, so it can be long: its own row, under Approve and Deny. */
+/* Says what it allows, so it can be long: after Approve and Deny, and on a narrow card a row of its own under them. */
 .approval .a-actions .always {
   order: 3;
-  flex-basis: 100%;
   white-space: normal;
   text-align: center;
+}
+.approval {
+  container: approval / inline-size;
+}
+@container approval (max-width: 480px) {
+  .approval .a-actions .always {
+    flex-basis: 100%;
+  }
 }
 .approval .a-actions .always code {
   font-family: var(--mono);
@@ -3998,7 +4184,6 @@ h1 .api-badge {
   margin-top: 12px;
 }
 .storage-details summary {
-  cursor: pointer;
   color: var(--text-2);
   font-size: 13px;
 }
@@ -4191,11 +4376,9 @@ h1 .api-badge {
   margin-top: 6px;
 }
 .dup-machine-name {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--text-2);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   margin: 2px 2px 0;
 }
 .choice-card.dup-dest {
@@ -4367,7 +4550,7 @@ a.get-repo {
   margin-top: 6px;
 }
 .get-row .input {
-  flex: 1 1 180px;
+  flex: 1 1 150px;
   min-width: 0;
 }
 .get-back {
@@ -4382,9 +4565,32 @@ a.get-repo {
   margin: 4px 0 12px;
 }
 .field-details > summary {
-  cursor: pointer;
   font-weight: 600;
   padding: 6px 0;
+}
+/* What folds out under a line of words: one small arrow before them, the same everywhere, that turns as it opens. */
+:is(.field-details, .storage-details, .as-byhand, .fold-details) > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  list-style: none;
+}
+:is(.field-details, .storage-details, .as-byhand, .fold-details) > summary::-webkit-details-marker {
+  display: none;
+}
+:is(.field-details, .storage-details, .as-byhand, .fold-details) > summary::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-inline: 1px 2px;
+  border: solid var(--text-3);
+  border-width: 2px 2px 0 0;
+  transform: rotate(45deg);
+}
+:is(.field-details, .storage-details, .as-byhand, .fold-details)[open] > summary::before {
+  transform: rotate(135deg);
 }
 .field-details[open] > summary {
   margin-bottom: 8px;
@@ -4394,6 +4600,18 @@ a.get-repo {
   margin: 12px 0;
   text-align: start;
   overflow-wrap: anywhere;
+}
+.get-app.list-group {
+  margin: 0 0 16px;
+  padding: 0 16px;
+}
+.get-app.list-group > summary {
+  min-height: 48px;
+  margin: 0;
+  color: var(--text);
+}
+.get-app.list-group[open] {
+  padding-bottom: 12px;
 }
 /* An accent isn't always easy to read on a theme's card. Underlined, the link is clear enough. */
 .get-app p a {
@@ -4433,7 +4651,8 @@ a.get-repo {
   .msg .head .head-copy::after {
     content: "";
     position: absolute;
-    inset: -10px -8px;
+    /* 44 px across, and no further out than the chat's own edge: past it, the chat could be moved sideways. */
+    inset: -10px -6px -10px -10px;
   }
 }
 /* A reply grouped under the one before it: its own short line, with its time and Copy. */
@@ -4731,8 +4950,12 @@ a.get-repo {
 }
 
 /* Home → Waiting for you: each request under its chat's name (and machine). */
-.waiting-item {
-  margin-bottom: 8px;
+/* A chat's name belongs to the card below it: closer to that than to the one above. */
+.waiting-item + .waiting-item {
+  margin-top: 18px;
+}
+.waiting-item > .waiting-chat + * {
+  margin-top: 5px;
 }
 .waiting-chat {
   display: flex;

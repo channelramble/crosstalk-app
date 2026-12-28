@@ -219,11 +219,21 @@ test("live work exposes a persistent approval button and denying resumes the tur
   await request.post(`http://127.0.0.1:8451/api/rooms/${room.id}/members`, { headers: auth, data: { provider: "mock", handle: "reviewer", config: { approval: true, delayMs: 100 } } });
   try {
     await page.goto(`/#/room/${room.id}`);
-    await page.getByRole("textbox", { name: "Message", exact: true }).fill("Check this fixture");
+    await page.getByRole("textbox", { name: "Message", exact: true }).fill("Check this fixture" + "\nand all of it".repeat(40));
     await page.getByRole("button", { name: "Send", exact: true }).click();
     // A group chat's status line names the agent at work.
     await expect(page.getByRole("button", { name: /^@reviewer: / })).toBeVisible();
-    await page.getByRole("button", { name: "Review approval (1)", exact: true }).click();
+    // The card in the chat has its own buttons: the one at the message box is for when they're out of sight.
+    const review = page.getByRole("button", { name: "Review approval (1)", exact: true });
+    await expect(page.locator(".messages .approval").getByRole("button", { name: "Deny", exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(review).toHaveCount(0);
+    await page.setViewportSize({ width: page.viewportSize()!.width, height: 380 });
+    // (A chat that just changed size goes back to its end once.)
+    await expect(async () => {
+      await page.locator(".messages").evaluate((el) => { el.scrollTop = 0; });
+      await expect(review).toBeVisible({ timeout: 500 });
+    }).toPass();
+    await review.click();
     const dialog = page.getByRole("dialog", { name: "Approvals · Approval browser test", exact: true });
     await expect(dialog).toContainText("npm test");
     await dialog.getByRole("button", { name: "Deny", exact: true }).click();

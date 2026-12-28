@@ -2,7 +2,7 @@ import { ScreenBar } from "../ScreenBar";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { ChevronRight, Laptop, Plus, RefreshCw, Settings } from "lucide-react";
-import { settingsPath, PROVIDER_INFO, isPlan, isServiceOnlyAgent, limitResetTime, slugHandle, type ChatProvider, type ServiceAgent, type LocalSession, type PromptTemplate, type Room, type RoomDefaults } from "@crosstalk/shared";
+import { DUET_WAKE, settingsPath, PROVIDER_INFO, isDuet, isPlan, isServiceOnlyAgent, limitResetTime, slugHandle, type ChatProvider, type ServiceAgent, type LocalSession, type PromptTemplate, type Room, type RoomDefaults } from "@crosstalk/shared";
 import { agentReady, usesApiKey, useMachines, useStore } from "../store";
 import { MachinePicker, useMachineName } from "./MachinePicker";
 import { accountKey } from "../accounts";
@@ -532,14 +532,18 @@ export function NewChatDialog({ target, folders = [], onClose }: { target: NewCh
         <p className="help" style={{ marginTop: 0 }}>
           {server
             ? `Found running on ${selected?.name ?? "this machine"}. Starting adds it to your accounts first, with the same checks as Settings.`
-            : account
-              ? `${serviceWhereWords(account, selected?.name)} · driven by ${info.name}`
-              : ""}
+            : isDuet(agent)
+              ? `It works in Claude, on your plan or your Duet credit, and takes a message once you tell it “${DUET_WAKE}” there.`
+              : account
+                ? `${serviceWhereWords(account, selected?.name)} · driven by ${info.name}`
+                : ""}
         </p>
       )}
       {serviceMissing && (
         <p role="alert" className="svc-problem">
-          {`${shownName} isn't on ${selected?.name ?? "this machine"}. Pick the machine it's on, or add it there in ${settingsPath("ai-services")}.`}
+          {isDuet(agent)
+            ? `${shownName}'s connector isn't on for ${selected?.name ?? "this machine"}. Switch it on in ${settingsPath("agent-duet")}, with that machine picked.`
+            : `${shownName} isn't on ${selected?.name ?? "this machine"}. Pick the machine it's on, or add it there in ${settingsPath("ai-services")}.`}
         </p>
       )}
       {agentMissing && (

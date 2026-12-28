@@ -2,7 +2,7 @@
 // one) says that service and its model everywhere it names itself: the header, the avatar, the chat list. Which agent drives it (Claude Code or Codex) stays in the chat's settings and the model menu, because that's
 // what the model lock, the helper agents and the permissions follow.
 
-import { CHAT_PROVIDERS, PROVIDER_INFO, isLocalAddress, type AgentAccount, type ChatProvider, type Member, type Room } from "@crosstalk/shared";
+import { CHAT_PROVIDERS, PROVIDER_INFO, isDuet, isLocalAddress, type AgentAccount, type ChatProvider, type Member, type Room } from "@crosstalk/shared";
 import { accountKey, memberAccount } from "./accounts";
 
 /** Where a service runs: on the hub's own machine (free, nothing leaves it), or on the web. */
@@ -31,14 +31,18 @@ export interface ChatIdentity {
 /** The chat list's group for a service's chats. Its id is this hub's own, so two machines' services never share one. */
 export const serviceGroup = (provider: ChatProvider, accountId: string): string => `svc:${provider}:${accountId}`;
 
+/** Claude Duet's one account stands for its connector: it's an agent like Claude Code, not a service you added. */
+const isService = (a: Pick<AgentAccount, "kind" | "provider">) => a.kind === "endpoint" && !isDuet(a.provider);
+
 /** The service a member runs on: its account, when that account is a service of yours rather than a sign-in or an API key. */
 export function chatService(member: Pick<Member, "provider" | "config"> | undefined, accounts: Record<string, AgentAccount>): AgentAccount | null {
   if (!member) return null;
   const account = accounts[accountKey(member.provider, memberAccount(member))];
-  return account?.kind === "endpoint" ? account : null;
+  return account && isService(account) ? account : null;
 }
 
-export const serviceWhere = (a: AgentAccount): ServiceWhere => (isLocalAddress(a.endpoint?.baseUrl) ? "local" : "web");
+/** Where a service runs; null for Claude Duet, which has its own mark. */
+export const serviceWhere = (a: AgentAccount): ServiceWhere | null => (!isService(a) ? null : isLocalAddress(a.endpoint?.baseUrl) ? "local" : "web");
 
 /** Under a service's name: where it runs ("on this machine", or the host it answers at). */
 export function serviceWhereWords(a: AgentAccount, machine?: string | null): string {
@@ -57,9 +61,10 @@ export function serviceWhereWords(a: AgentAccount, machine?: string | null): str
 export function chatIdentity(room: Pick<Room, "chat"> | null, member: Member | undefined, accounts: Record<string, AgentAccount>): ChatIdentity {
   const provider = ((room?.chat?.provider ?? member?.provider ?? "claude") as ChatProvider);
   const service = chatService(member, accounts);
-  const model = member?.resolvedModel ?? member?.model ?? service?.endpoint?.models[0] ?? null;
+  // Which model Duet works with is set in Duet, and nobody here knows it.
+  const model = isDuet(provider) ? null : member?.resolvedModel ?? member?.model ?? service?.endpoint?.models[0] ?? null;
   if (!service) return { provider, service: null, where: null, name: PROVIDER_INFO[provider].name, model, color: PROVIDER_INFO[provider].color, groupKey: provider };
-  const where = serviceWhere(service);
+  const where = serviceWhere(service) ?? "web";
   return { provider, service, where, name: service.label, model, color: SERVICE_COLOR[where], groupKey: serviceGroup(provider, service.id) };
 }
 
@@ -94,6 +99,7 @@ export function chatGroups(rows: { identity: ChatIdentity; machine: string; mach
   /** Which machine each service's group was found on, in words, for a name that two machines both use. */
   const where = new Map<string, string | null>();
   for (const { identity, machine, machineName } of rows) {
+    if (isDuet(identity.provider) && !agents.some((g) => g.key === identity.groupKey)) agents.push({ key: identity.groupKey, title: identity.name, agent: identity.provider, provider: null, service: null, where: null, machine });
     if (!identity.service || services.has(identity.groupKey)) continue;
     services.set(identity.groupKey, { key: identity.groupKey, title: identity.name, agent: identity.provider, provider: null, service: identity.service, where: identity.where, machine });
     where.set(identity.groupKey, machineName ?? null);

@@ -130,6 +130,29 @@ class MainActivity : ComponentActivity() {
         return super.dispatchKeyShortcutEvent(event)
     }
 
+    internal var inFront = false
+        private set
+
+    override fun onStart() {
+        super.onStart()
+        inFront = true
+        SelfUpdate.of(this).seen(this)
+    }
+
+    override fun onStop() {
+        inFront = false
+        SelfUpdate.of(this).left()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        SelfUpdate.of(this).run { if (window === this@MainActivity) window = null }
+        super.onDestroy()
+    }
+
+    internal fun tellUpdate(words: org.json.JSONObject) { current?.send(words) }
+    internal fun pageBusy(answer: (Boolean) -> Unit) = current?.busy(answer) ?: answer(false)
+
     override fun onSaveInstanceState(outState: Bundle) {
         transfers.rememberPicker(outState)
         super.onSaveInstanceState(outState)
@@ -501,8 +524,6 @@ internal fun PairScreen(initialIssue: String?, link: String?, scan: () -> Unit, 
                 enabled = !submitting && address.isNotBlank(),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
             ) { Text(if (submitting) "Connecting…" else if (attempt.canRetry(target)) "Try saving again" else if (target != null) "Pair with ${target.first.substringAfter("://")}" else "Pair device") }
-            if (initialAddress.isEmpty()) Text("For updates, Android may ask you to allow “Install unknown apps” for Crosstalk. You choose whether to install each update.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             if (BuildConfig.DEBUG && demo != null) TextButton(onClick = demo, enabled = !submitting, modifier = Modifier.fillMaxWidth()) { Text("Explore sample chats") }
         }
     }

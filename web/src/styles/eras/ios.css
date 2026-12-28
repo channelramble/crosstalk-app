@@ -683,3 +683,6 @@
 [data-theme-tile="ios27"] .tp-box {
   border-radius: 99px;
 }
+
+/* Until its latest look, the iPhone wrote the names of a page's groups in small capitals. */
+:root:is([data-era="ios10"], [data-era="ios15"]) .settings-heading { text-transform: uppercase; font-size: 12.5px !important; font-weight: 400; }

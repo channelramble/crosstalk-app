@@ -234,7 +234,12 @@
 /* ------------------------------------------------------------ Settings → This device → Theme */
 
 .theme-card > .help {
-  margin-bottom: 4px;
+  margin-bottom: 10px;
+}
+/* Its words wrap on a narrow phone with large text. */
+.theme-card > .btn {
+  max-width: 100%;
+  white-space: normal;
 }
 .theme-collections {
   display: grid;
@@ -272,19 +277,10 @@
 .era-group .theme-grid {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 120px), 1fr));
 }
-.era-group .theme-tile-name,
-.theme-tile:is([data-theme-tile^="iphone-"], [data-theme-tile^="android-"], [data-theme-tile^="macos27-"], [data-theme-tile^="windows11-"], [data-theme-tile^="adwaita-"]) .theme-tile-name {
-  max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-wrap: balance;
-}
 .theme-group-name {
   margin: 14px 0 6px;
-  font-size: 11.5px;
+  font-size: 13px;
   font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--text-3);
 }
 .theme-grid {
@@ -349,12 +345,13 @@
 }
 .theme-tile-name {
   min-width: 0;
+  max-width: 100%;
   padding: 0 3px;
   font-size: 13px;
   font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* A name too long for its tile goes on to a second line, never cut off. */
+  overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
 /* A look drawn small: every colour here is the previewed theme's own (set on .tp), not the one in use. */
@@ -461,9 +458,7 @@
   padding: 0 3px;
   font-size: 11px;
   color: var(--text-2);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .theme-tile-note.rec {
   font-weight: 650;
@@ -668,10 +663,8 @@
 }
 .theme-part > h3 {
   margin: 0 0 10px;
-  font-size: 11.5px;
+  font-size: 13px;
   font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--text-3);
 }
 .theme-part > .help {

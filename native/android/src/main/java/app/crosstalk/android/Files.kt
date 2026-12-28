@@ -77,6 +77,9 @@ internal class Files(private val activity: MainActivity) {
     private var restoredPicker = false
     var preview by mutableStateOf<Preview?>(null)
     var busy by mutableStateOf(false)
+    /** Something is on its way, or another app was opened to choose, take or save something for this one. */
+    val occupied get() = busy || preparing || choice != null || capture != null || saving != null || packing?.isActive == true ||
+        uploadJob?.isActive == true || voice != null || preview != null
     private var choice: ValueCallback<Array<Uri>>? = null
     private var capture: Uri? = null
     private var captureName: String? = null

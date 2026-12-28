@@ -5,7 +5,9 @@ using Microsoft.UI.Windowing;
 
 namespace Crosstalk;
 
-internal sealed record Preferences(bool Notes = true, bool Startup = false, bool Shortcut = false, bool SendTo = false, int Width = 0, int Height = 0, int? X = null, int? Y = null, bool Maximized = false, bool TrayExplained = false)
+internal sealed record Preferences(bool Notes = true, bool Startup = false, bool Shortcut = false, bool SendTo = false, int Width = 0, int Height = 0, int? X = null, int? Y = null, bool Maximized = false, bool TrayExplained = false,
+    // Updates by itself, the version (and its release) being put in, and the release that didn't start here (SelfUpdate.cs).
+    bool Updates = true, string? UpdateTried = null, string? UpdateFailed = null)
 {
     static string FileName => Path.Combine(Diagnostics.Folder, "desktop.json");
     public static Preferences Current { get; private set; } = new();

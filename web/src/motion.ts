@@ -235,6 +235,8 @@ function fallOf(overlay: HTMLElement, sheet: HTMLElement): number | null {
 
 /** How far `t`'s entrance still had to go, in % of its own width and height; null when it wasn't moving in. */
 function entranceLeft(t: HTMLElement): [number, number] | null {
+  // A sheet a finger pulled down (sheetPull.ts): on from where it let go.
+  if (t.dataset.pulled) return [0, Number(t.dataset.pulled)];
   const moving = t.getAnimations().filter((a) => a.playState === "running" && a.currentTime !== null && Number.isFinite(Number(a.effect?.getComputedTiming().endTime)));
   if (!moving.length) return null;
   const now = t.getBoundingClientRect();
@@ -289,6 +291,7 @@ function placeOne(b: Leaving, withSheet: boolean) {
   if (b.lifted) pin(copy, b.lifted);
   const part = b.part ? copy.querySelector<HTMLElement>(b.part) : copy;
   if (part && b.frozen) pin(part, b.frozen);
+  part?.style.removeProperty("transform");
   if (part && b.from) {
     part.style.setProperty("--m-from-x", `${b.from[0]}%`);
     part.style.setProperty("--m-from-y", `${b.from[1]}%`);

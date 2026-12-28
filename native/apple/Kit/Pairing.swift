@@ -226,15 +226,25 @@ protocol SessionStorage {
     func write(_ session: Session?) throws
 }
 
-/// This client has one private Keychain item. Neither the address nor the token appears in its metadata.
+/// This client's private Keychain item. Neither the address nor the token appears in its metadata.
 struct Keychain: SessionStorage {
-    private var selector: [String: Any] {
-        var query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "app.crosstalk") + ".session",
-            kSecAttrAccount as String: "paired"
-        ]
-        // An unsigned-team Mac app cannot use the data protection keychain.
+    #if os(macOS)
+    // An app without a developer team can't use the data protection keychain. In the old one only the program that put an
+    // item in reads it without a question, and to macOS each version of such an app is another program. So each version
+    // has an item of its own: SelfUpdate lets the new one put in its own, and the one before can still read its own if it
+    // has to come back.
+    private static let account = "paired-" + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0")
+    #else
+    private static let account = "paired"
+    #endif
+
+    private var every: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "app.crosstalk") + ".session"]
+    }
+    private func selector(_ account: String = Self.account) -> [String: Any] {
+        var query = every
+        query[kSecAttrAccount as String] = account
         #if os(iOS)
         query[kSecUseDataProtectionKeychain as String] = true
         #endif
@@ -242,36 +252,77 @@ struct Keychain: SessionStorage {
     }
 
     func read() throws -> Session? {
-        var query = selector
+        #if os(macOS)
+        if let own = try read(Self.account) { return own }
+        // From a version that was replaced by hand: macOS asks for this one, once.
+        guard let earlier = others().first, let session = try read(earlier) else { return nil }
+        try write(session)
+        return session
+        #else
+        let session = try read(Self.account)
+        #if os(iOS)
+        // Migrate existing installations on the first successful, unlocked read.
+        if session != nil {
+            let attributes = [kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+            _ = SecItemUpdate(selector() as CFDictionary, attributes as CFDictionary)
+        }
+        #endif
+        return session
+        #endif
+    }
+
+    private func read(_ account: String) throws -> Session? {
+        var query = selector(account)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = item as? Data else { throw Pairing.Failure.storage }
-        let session = try JSONDecoder().decode(Session.self, from: data)
-        #if os(iOS)
-        // Migrate existing installations on the first successful, unlocked read.
-        let attributes = [kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
-        _ = SecItemUpdate(selector as CFDictionary, attributes as CFDictionary)
-        #endif
-        return session
+        return try JSONDecoder().decode(Session.self, from: data)
     }
 
     func write(_ session: Session?) throws {
-        guard let session else {
-            let status = SecItemDelete(selector as CFDictionary)
-            guard status == errSecSuccess || status == errSecItemNotFound else { throw Pairing.Failure.storage }
-            return
-        }
+        if let session { try put(session) } else { try delete(Self.account) }
+        #if os(macOS)
+        try tidy()
+        #endif
+    }
+
+    private func put(_ session: Session) throws {
         var fields: [String: Any] = [kSecValueData as String: try JSONEncoder().encode(session)]
         #if os(iOS)
         fields[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         #endif
-        var status = SecItemUpdate(selector as CFDictionary, fields as CFDictionary)
+        var status = SecItemUpdate(selector() as CFDictionary, fields as CFDictionary)
         if status == errSecItemNotFound {
-            status = SecItemAdd(selector.merging(fields) { _, new in new } as CFDictionary, nil)
+            status = SecItemAdd(selector().merging(fields) { _, new in new } as CFDictionary, nil)
         }
         guard status == errSecSuccess else { throw Pairing.Failure.storage }
     }
+
+    private func delete(_ account: String) throws {
+        let status = SecItemDelete(selector(account) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw Pairing.Failure.storage }
+    }
+
+    #if os(macOS)
+    /// The items of other versions, the newest first. Their names only, so macOS asks nothing.
+    private func others() -> [String] {
+        var query = every
+        query[kSecReturnAttributes as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitAll
+        var items: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &items) == errSecSuccess, let found = items as? [[String: Any]] else { return [] }
+        func changed(_ item: [String: Any]) -> Date { item[kSecAttrModificationDate as String] as? Date ?? .distantPast }
+        return found.sorted { changed($0) > changed($1) }.compactMap { $0[kSecAttrAccount as String] as? String }.filter { $0 != Self.account }
+    }
+
+    /// What other versions of the app left. Once this one is up, nothing goes back to them.
+    func tidy() throws { for account in others() { try delete(account) } }
+
+    /// The sign-in as another version of the app takes it over, and that version putting it in for itself.
+    func handed() -> Data? { (try? read()).flatMap { try? JSONEncoder().encode($0) } }
+    func take(_ data: Data) throws { try put(JSONDecoder().decode(Session.self, from: data)) }
+    #endif
 }

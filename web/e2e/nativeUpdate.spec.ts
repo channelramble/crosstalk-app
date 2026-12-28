@@ -77,6 +77,98 @@ for (const [platform, target] of targets) test("manual app update for " + target
   expect(await actions()).toEqual([{ t: "setting", act: "native.update", value: offer.tag }]);
 });
 
+test("an app that updates itself is told of a newer version, says how far it is, and can go in at once", async ({ page, token }) => {
+  test.skip(!/-(320|390)$/.test(test.info().project.name), "Phone widths");
+  const version = "1.1.0";
+  const release = { version, minHub: "0.1.0", tag: "v0.19.2", notes: "- **Faster startup.**", files: { macos: { name: appFiles(version).macos, size: 300, sha256: "a".repeat(64) } } };
+  let known: object = { ...release, version: "1.0.0", files: {} };
+  await page.route("**/api/native*", (route) => route.fulfill({ json: known }));
+  await page.clock.install();
+  await page.addInitScript(({ token }) => {
+    const actions: unknown[] = [];
+    Object.defineProperty(window, "updateActions", { value: actions });
+    localStorage.setItem("crosstalk.native.version.v1", "0.9.0");
+    Object.defineProperty(window, "crosstalkNative", { value: {
+      platform: "macos", protocol: 1, draws: ["bar", "list"], can: ["update.macos", "update.self"],
+      app: { version: "1.0.0", build: 1 }, device: { name: "Studio", os: "Test" },
+      look: { scheme: "dark", textScale: 1, contrast: false, reduceMotion: true, reduceTransparency: false },
+      post(json: string) {
+        const msg = JSON.parse(json);
+        if (msg.t === "setting") actions.push([msg.act, msg.value]);
+      },
+    } });
+    window.crosstalkNativeSession = { t: "session", machines: [{ key: "", url: location.origin, token, name: "Studio", home: true }] };
+  }, { token });
+  const say = (update: object) => page.evaluate((m) => window.crosstalkNativeReceive!(JSON.stringify({ t: "update", auto: true, step: "none", ...m })), update);
+  const actions = () => page.evaluate(() => (Reflect.get(window, "updateActions") as unknown[]).splice(0));
+  await page.goto("/");
+  await page.waitForFunction(() => !!window.crosstalkNativeReceive);
+  // The version before this one opened here last: it says once that it changed.
+  await expect(page.locator(".toast")).toContainText("The app updated itself to version 1.0.0.");
+  await say({});
+  await page.evaluate(() => window.crosstalkNativeReceive!(JSON.stringify({ t: "go", url: "#/settings/device" })));
+  const area = page.locator("#this-app + .list-group");
+  await expect(area.getByRole("status")).toHaveText("Up to date");
+  const auto = area.getByRole("checkbox", { name: /^Update by itself/ });
+  await expect(auto).toBeChecked();
+  // Nothing newer: the app hears nothing. Then there is something, and it hears of it once, without anyone looking.
+  await page.clock.runFor(21_000);
+  expect(await actions()).toEqual([]);
+  known = release;
+  await page.clock.runFor(31 * 60_000);
+  await expect.poll(actions).toEqual([["native.update.found", "v0.19.2"]]);
+  await page.clock.runFor(61 * 60_000);
+  expect(await actions()).toEqual([]);
+
+  await say({ step: "getting", version, percent: 40 });
+  await expect(area.getByRole("status")).toHaveText("Getting Crosstalk 1.1.0…");
+  await expect(area.locator(".upload-bar > span")).toHaveCSS("transform", /matrix\(0\.4,/);
+  await say({ step: "ready", version });
+  await expect(area.getByRole("status")).toContainText("Crosstalk 1.1.0 is here");
+  await expect(area.getByRole("status")).toContainText("It starts by itself when you aren't using the app.");
+  if (process.env.CT_SHOTS) await page.screenshot({ path: `${process.env.CT_SHOTS}/${test.info().project.name}-own-update.png` });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  await area.getByRole("button", { name: "Restart now" }).click();
+  await auto.click();
+  expect(await actions()).toEqual([["native.update.now", undefined], ["native.update.auto", false]]);
+  // The switch shows what the app says.
+  await say({ step: "ready", version, auto: false });
+  await expect(auto).not.toBeChecked();
+
+  await say({ step: "failed", version, why: "It didn’t start on this Mac, so the version before it is back." });
+  await expect(area.getByRole("status")).toContainText("Crosstalk 1.1.0 didn't install");
+  await expect(area.getByRole("status")).toContainText("the version before it is back");
+  await area.getByRole("button", { name: "Try again" }).click();
+  expect(await actions()).toEqual([["native.update", "v0.19.2"]]);
+});
+
+test("an app about to restart hears whether that would take something away", async ({ page, token, request }) => {
+  test.skip(!/-390$/.test(test.info().project.name), "Once per engine at phone width");
+  // (What a test leaves behind, the fixtures take away.)
+  const chat = await (await request.post("http://127.0.0.1:8451/api/chats", { headers: { authorization: `Bearer ${token}` }, data: { provider: "claude", name: "Half a thought" } })).json();
+  await page.addInitScript((token) => {
+    Object.defineProperty(window, "crosstalkNative", { value: {
+      platform: "macos", protocol: 1, draws: [], can: ["update.macos", "update.self"], app: { version: "1.0.0", build: 1 }, device: { name: "Studio", os: "Test" },
+      look: { scheme: "dark", textScale: 1, contrast: false, reduceMotion: true, reduceTransparency: false }, post() {},
+    } });
+    window.crosstalkNativeSession = { t: "session", machines: [{ key: "", url: location.origin, token, name: "Studio", home: true }] };
+  }, token);
+  await page.goto("/");
+  await page.waitForFunction(() => !!window.crosstalkNativeBusy);
+  const busy = () => page.evaluate(() => window.crosstalkNativeBusy!());
+  await expect(page.locator(".topbar")).toBeVisible();
+  expect(await busy()).toBe(false);
+  await page.evaluate((id) => { location.hash = "#/room/" + id; }, chat.id);
+  const box = page.locator(".composer textarea");
+  await expect(box).toBeVisible();
+  // Words are kept as they're typed, so they don't hold it up.
+  await box.fill("half a thought");
+  await expect.poll(busy).toBe(false);
+  // A file that waits to be sent would be gone.
+  await page.locator('.composer input[type="file"]').first().setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") });
+  await expect.poll(busy).toBe(true);
+});
+
 test("an app from TestFlight leaves its updates to TestFlight", async ({ page, token }) => {
   test.skip(!/-390$/.test(test.info().project.name), "Once per engine at phone width");
   let asked = 0;

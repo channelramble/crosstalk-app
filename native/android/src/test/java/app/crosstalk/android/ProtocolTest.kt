@@ -226,7 +226,8 @@ class ProtocolTest {
     }
 
     @Test fun decodeEveryProtocolExample() {
-        val examples = File("../protocol/fixtures").listFiles()!!.filter { it.extension == "json" }
+        // seal.json is for the watch: it isn't a message.
+        val examples = File("../protocol/fixtures").listFiles()!!.filter { it.extension == "json" && it.name != "seal.json" }
         assertTrue(examples.size >= 25)
         for (file in examples) {
             val message = requireNotNull(readMessage(file.readText())) { file.name }

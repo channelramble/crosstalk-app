@@ -14,7 +14,8 @@ private func fixture(_ name: String) throws -> String {
 @Test func bridgeExamples() throws {
     let urls = try FileManager.default.contentsOfDirectory(at: examples, includingPropertiesForKeys: nil)
     #expect(urls.count >= 25)
-    for url in urls where url.pathExtension == "json" {
+    // (seal.json is no message: the keys and the sealed text that the watch and the hub are both tested with.)
+    for url in urls where url.pathExtension == "json" && url.lastPathComponent != "seal.json" {
         let file = url.deletingPathExtension().lastPathComponent
         let message = try PageMessage.decode(fixture(file))
         switch (file, message) {
@@ -303,13 +304,15 @@ private func fixture(_ name: String) throws -> String {
     }
 }
 
-@Test func liveActivityTracksActualPendingWork() throws {
-    let input = #"{"members":[{"roomId":"a","status":"working"},{"roomId":"b","status":"thinking"},{"roomId":"c","status":"idle"}],"approvals":[{"roomId":"a"}]}"#
-    let snapshot = try JSONDecoder().decode(ActivitySnapshot.self, from: Data(input.utf8))
-    #expect(snapshot.status(of: "a") == .waiting)
-    #expect(snapshot.status(of: "b") == .working)
-    #expect(snapshot.status(of: "c") == .ended)
-    #expect(snapshot.status(of: "removed") == .ended)
+@Test func liveActivityLeadsWithWhatWaitsThenWithWhatWorksLongest() throws {
+    let input = #"{"members":[{"id":"1","roomId":"a","status":"working","provider":"claude"},{"id":"2","roomId":"b","status":"thinking","provider":"codex"},"# +
+        #"{"id":"3","roomId":"c","status":"idle","provider":"claude"},{"id":"4","roomId":"d","status":"queued","provider":"claude"}],"# +
+        #""approvals":[{"roomId":"a","createdAt":9000}],"replyStarts":{"1":{"at":1000},"2":{"at":5500}}}"#
+    let snapshot = try JSONDecoder().decode(WorkSnapshot.self, from: Data(input.utf8))
+    #expect(snapshot.lead(of: ["b", "a", "c"]) == .init(room: "a", agent: "claude", waiting: true, since: 9, more: 1))
+    #expect(snapshot.lead(of: ["d", "b"]) == .init(room: "b", agent: "codex", waiting: false, since: 5, more: 1))
+    #expect(snapshot.lead(of: ["d"]) == .init(room: "d", agent: "claude", waiting: false, since: 0, more: 0))
+    #expect(snapshot.lead(of: ["c", "removed"]) == nil)
 }
 
 @MainActor @Test func menuCommandsUsePresentationIdentityAndRespectSystemKeys() throws {
@@ -614,4 +617,15 @@ private final class UnreadableStore: SessionStorage {
     store.refuses = false
     try answer("forget")
     #expect(!hub.readFailed && !store.locked && hub.error == nil)
+}
+
+@Test func anUpdateIsWantedNowOrOnlyNoticed() throws {
+    func read(_ act: String, _ value: String) throws -> PageMessage {
+        try PageMessage.decode("{\"t\":\"setting\",\"act\":\"\(act)\",\"value\":\(value)}")
+    }
+    guard case .update(let wanted, now: true) = try read("native.update", "\"v0.18.0\"") else { Issue.record("not wanted"); return }
+    #expect(wanted.tag == "v0.18.0")
+    guard case .update(_, now: false) = try read("native.update.found", "\"v0.18.0\"") else { Issue.record("not noticed"); return }
+    guard case .unknown = try read("native.update.found", "\"https://example.com\"") else { Issue.record("took an address"); return }
+    guard case .setting("native.update.auto", false) = try read("native.update.auto", "false") else { Issue.record("no switch"); return }
 }

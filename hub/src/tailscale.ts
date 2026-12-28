@@ -1,6 +1,7 @@
 // What the hub asks Tailscale about itself: whether it's up, this machine's tailnet name, its HTTPS certificates, when
 // it signs out, and where `tailscale serve` sends https. Read only — nothing here changes Tailscale (setting serve up
-// needs the CLI and the person's own hands, and stays in the checklist's fix lines).
+// needs the CLI and the person's own hands, and stays in the checklist's fix lines). The one thing the hub changes
+// there, when the person switches it on, is the Apple Watch's entrance: funnel.ts.
 //
 // Two ways in, because neither works everywhere:
 //   1. the CLI (`tailscale status --json`, `tailscale serve status --json`), the only way a Homebrew or Linux install
@@ -231,13 +232,11 @@ function appToken(dir: string, port: number): string | null {
  * handed the token. Null: there's no port or token, or what listens isn't tailscaled.
  */
 async function appClient(dir: string, timeoutMs: number): Promise<((path: string, emptyOk?: boolean) => Promise<Record<string, unknown> | null>) | null> {
-  const port = appPort(dir);
-  const token = port === null ? null : appToken(dir, port);
-  if (port === null || !token) return null;
-  if (!(await tailscaledRefuses(port, timeoutMs))) return null;
+  const api = await tailscaleApi(dir, timeoutMs);
+  if (!api) return null;
   return async (path, emptyOk = false) => {
     try {
-      const r = await appFetch(port, path, timeoutMs, `Basic ${btoa(`:${token}`)}`);
+      const r = await api("GET", path);
       if (!r.ok) {
         // Never the token itself, and never the body: only that it refused.
         log.debug(`the Tailscale app's API refused ${path} (${r.status})`);
@@ -249,6 +248,17 @@ async function appClient(dir: string, timeoutMs: number): Promise<((path: string
       return null;
     }
   };
+}
+
+/** Any one request to the app's local API, once what listens has shown it's tailscaled (see appClient). */
+export type TailscaleApi = (method: "GET" | "POST", path: string, init?: { body?: string; headers?: Record<string, string> }) => Promise<Response>;
+
+export async function tailscaleApi(dir = tailscaleAppDir(), timeoutMs = 5000): Promise<TailscaleApi | null> {
+  const port = appPort(dir);
+  const token = port === null ? null : appToken(dir, port);
+  if (port === null || !token) return null;
+  if (!(await tailscaledRefuses(port, timeoutMs))) return null;
+  return (method, path, init) => appFetch(port, path, timeoutMs, `Basic ${btoa(`:${token}`)}`, { method, ...init });
 }
 
 /**
@@ -274,9 +284,10 @@ async function tailscaledRefuses(port: number, timeoutMs: number): Promise<boole
 }
 
 /** One request to the local API. The Host is the socket's name, the way Tailscale's clients ask it. */
-function appFetch(port: number, path: string, timeoutMs: number, auth: string | null): Promise<Response> {
+function appFetch(port: number, path: string, timeoutMs: number, auth: string | null, init: { method?: string; body?: string; headers?: Record<string, string> } = {}): Promise<Response> {
   return fetch(`http://127.0.0.1:${port}${path}`, {
-    headers: { Host: "local-tailscaled.sock", ...(auth ? { Authorization: auth } : {}) },
+    ...init,
+    headers: { ...init.headers, Host: "local-tailscaled.sock", ...(auth ? { Authorization: auth } : {}) },
     signal: AbortSignal.timeout(timeoutMs),
     redirect: "error",
   });

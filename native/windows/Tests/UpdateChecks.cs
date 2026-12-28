@@ -22,7 +22,15 @@ internal static class UpdateChecks
             check(!WindowsUpdate.ValidTag(tag), "Invalid tag rejected");
         check(Bridge.Decode("""{"t":"setting","act":"native.update","value":"v0.15.4"}""")
             is ActionMessage { T:"setting", Act:"native.update" }, "Version tag setting");
+        foreach (var valid in new[] {
+            """{"t":"setting","act":"native.update.found","value":"v0.15.4"}""",
+            """{"t":"setting","act":"native.update.now"}""", """{"t":"setting","act":"native.update.now","value":true}""",
+            """{"t":"setting","act":"native.update.auto","value":false}""" })
+            check(Bridge.Decode(valid) is ActionMessage { T: "setting" }, "Update frame");
         foreach (var invalid in new[] {
+            """{"t":"setting","act":"native.update.found","value":"latest"}""",
+            """{"t":"setting","act":"native.update.auto"}""",
+            """{"t":"setting","act":"native.update.auto","value":"off"}""",
             """{"t":"setting","act":"native.update"}""",
             """{"t":"setting","act":"native.update","value":true}""",
             """{"t":"setting","act":"native.update","value":"https://example.invalid/app.exe"}""",

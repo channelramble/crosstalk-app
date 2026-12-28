@@ -11,7 +11,10 @@ internal data class Item(
     val items: List<Item> = emptyList(), val key: String = "",
 )
 
-internal data class Mark(val name: String, val label: String, val color: String, val path: String, val box: String)
+/** An agent's picture as the page draws it: its mark's colour, the tile's behind it and the line's round it. */
+internal data class Tile(val ink: String, val fill: String, val edge: String)
+internal data class Mark(val name: String, val label: String, val color: String, val path: String, val box: String,
+    val tile: Tile? = null)
 internal data class IconBox(val x: Float, val y: Float, val width: Float, val height: Float) {
     companion object {
         fun read(raw: String): IconBox? {
@@ -34,6 +37,8 @@ internal data class Chat(
 )
 internal data class Section(
     val id: String, val title: String, val act: String, val folded: Boolean, val rows: List<Chat>,
+    /** The chats in it, folded or not. */
+    val count: Int = rows.size,
 )
 internal data class Chats(
     val rev: Long, val search: Search, val new: List<Item>, val machines: List<Item>,
@@ -95,7 +100,7 @@ internal fun JSONObject.array(key: String): List<JSONObject> {
 private fun JSONObject.mark(outlines: JSONObject? = null): Mark {
     val outline = outlines?.optJSONObject(text("name"))?.takeIf { text("path").isBlank() }
     return Mark(text("name"), text("label"), text("color"), outline?.text("path") ?: text("path"),
-        outline?.text("box") ?: text("box"))
+        outline?.text("box") ?: text("box"), optJSONObject("tile")?.let { Tile(it.text("ink"), it.text("fill"), it.text("edge")) })
 }
 private fun JSONObject.search() = Search(getString("act"), text("label"), text("value"))
 private fun JSONObject.item(depth: Int = 0): Item {
@@ -127,6 +132,7 @@ internal fun JSONObject.chats(): Chats = Chats(
         Section(
             section.getString("id"), section.text("title"), section.text("act"),
             section.optBoolean("folded"), section.array("rows").map { it.chat(optJSONObject("outlines")) },
+            section.optInt("count", section.array("rows").size),
         )
     }, text("empty"), items("foot"),
 )

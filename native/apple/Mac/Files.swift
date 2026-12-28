@@ -56,11 +56,6 @@ struct MacPreview: View {
             pending = item
             let panel = NSSavePanel()
             panel.nameFieldStringValue = item.url.lastPathComponent
-            if item.isMacUpdate {
-                panel.prompt = "Save and Open"
-                panel.allowedContentTypes = [.zip]
-                panel.allowsOtherFileTypes = false
-            }
             panel.canCreateDirectories = true
             panel.beginSheetModal(for: window) { [weak self] result in
                 defer { self?.finish() }
@@ -77,16 +72,6 @@ struct MacPreview: View {
                         _ = try manager.replaceItemAt(destination, withItemAt: staged, options: .usingNewMetadataOnly)
                     } else {
                         try manager.moveItem(at: staged, to: destination)
-                    }
-                    if item.isMacUpdate {
-                        let verified = item.matchesUpdate(destination)
-                        if !verified || !NSWorkspace.shared.open(destination) {
-                            let failure = NSAlert()
-                            failure.messageText = verified ? "Update saved but couldn’t open" : "Saved update failed verification"
-                            failure.informativeText = verified ? "Open the saved ZIP in Finder to unpack it." :
-                                "Don’t open this copy. Download the update again."
-                            failure.beginSheetModal(for: window)
-                        }
                     }
                 } catch {
                     let failure = NSAlert()

@@ -9,6 +9,7 @@ import { extraClaudeFolder, sharedMcpServers, sharedNotesDir } from "../provider
 import { closeSync, fstatSync, mkdirSync, openSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HOME, RUN_DIR } from "../config";
+import { PRIVATE_FILES, PRIVATE_FOLDERS, SIGN_IN_FILES } from "../privateFiles";
 import { logger } from "../util/log";
 import { endProcess } from "../util/process";
 import { HELPER_TOOL, baseModel, helperNote, isModelAlias, modelName, sameModel, shellCommand } from "./model-lock";
@@ -1812,6 +1813,6 @@ export function readRules(paths: string[]): string[] {
  */
 export function privateFileRules(home: string): string[] {
   const at = (p: string) => `/${home.replace(/\\/g, "/").replace(/\/+$/, "")}/${p}`;
-  const files = ["secrets.json", "vapid.json", "config.json", "crosstalk.db*", "run/**", "ssh/**", "computers/**", "backups/**", "accounts/**/.credentials.json", "accounts/**/auth.json", "accounts/**/.claude.json"];
+  const files = [...PRIVATE_FILES, ...PRIVATE_FOLDERS.map((d) => `${d}/**`), ...SIGN_IN_FILES.map((f) => `accounts/**/${f}`)];
   return files.flatMap((p) => [`Read(${at(p)})`, `Edit(${at(p)})`]);
 }

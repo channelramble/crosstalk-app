@@ -304,7 +304,7 @@ def audit(pid, web):
         errors.append("Tab skipped from search past the list")
     # Check real focus stops in each group, even if the toolkit fails to
     # advertise them as focusable in the first snapshot.
-    for group in (("Chats", "Screen", "Bookmarks", "Terminal", "Settings"),
+    for group in (("Screen", "Bookmarks", "Terminal", "Settings"),
                   ("Minimize", "Maximize", "Close"), ("New chat", "Main menu")):
         if not all(label in names for label in group):
             errors.append(f"Missing Tab stops: {[label for label in group if label not in names]}")
@@ -384,7 +384,7 @@ def start_keyring():
                    stdout=subprocess.DEVNULL, check=True, timeout=10)
 
 
-def pairing_smoke(command):
+def pairing_smoke(command, inspect=None, settle=0):
     if os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted":
         raise RuntimeError("Use a fresh hosted runner")
     start_keyring()
@@ -416,6 +416,9 @@ def pairing_smoke(command):
         window = wait("Installed app pairing form over AT-SPI", visible, timeout=45)[0]
         print("Found Connect to a machine and Connect over AT-SPI in a new application.", flush=True)
         xdo("getwindowgeometry", window)
+        if inspect:
+            inspect(process)
+        time.sleep(settle)
     finally:
         if process.poll() is None:
             process.terminate()
@@ -462,7 +465,7 @@ def desktop(pictures):
     locales = subprocess.check_output(["locale", "-a"], text=True).splitlines()
     arabic = next((v for v in locales if v.startswith("ar_") and "utf" in v.lower()), "C.UTF-8")
     with large_text(), launch(LANGUAGE="ar", LC_ALL=arabic,
-                              ADW_DEBUG_HIGH_CONTRAST="1", GTK_THEME="HighContrast") as (pid, window):
+                              ADW_DEBUG_HIGH_CONTRAST="1") as (pid, window):
         xdo("windowsize", window, "1800", "1200")
         xdo("windowmove", window, "0", "0")
         wait("Restored native list in large type", lambda: named(pid, TITLE))

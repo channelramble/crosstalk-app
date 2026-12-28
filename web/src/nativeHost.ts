@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { Host, Setting, Surface, ToApp } from "@crosstalk/shared/native";
+import type { Host, Item, Menu, OwnUpdate, Setting, Surface, ToApp } from "@crosstalk/shared/native";
 import type { SavedMachines } from "./machines";
 import type { ChatCommand } from "./native/commands";
 import type { ListInput } from "./native/list";
@@ -9,6 +9,8 @@ declare global {
     crosstalkNative?: Host;
     crosstalkNativeSession?: unknown;
     crosstalkNativeReceive?: (json: string) => void;
+    /** Whether closing the page now would take something away: asked before the app restarts for an update. */
+    crosstalkNativeBusy?: () => boolean;
   }
 }
 
@@ -24,6 +26,8 @@ export interface Native {
   ended(why: string): void;
   post(msg: ToApp): void;
   file(t: "save" | "preview" | "share", path: string, name: string, baseUrl?: string): boolean;
+  /** The app's own menu at a place on the page; `pick` gets the choice, and nothing when it's closed without one. */
+  menu(items: Item[], at: Menu["at"], pick: (act: string) => void): void;
   bar(el: HTMLElement, id: string, title?: string, close?: (then: () => void) => void): () => void;
   chatCommands(room: string, items: ChatCommand[]): () => void;
   list(input: ListInput): void;
@@ -31,6 +35,8 @@ export interface Native {
   /** The app's own rows for Settings → This device: they change as the app says so (`subscribe`). */
   readonly settings: Setting[];
   setting(act: string, value?: boolean): void;
+  /** How its own update stands, for an app that installs them by itself; null before it said, and for any other. */
+  readonly update: OwnUpdate | null;
   /** Whether its preview shows a file of this name. */
   previews(name: string): boolean;
   followsSystem(): boolean;
@@ -49,6 +55,7 @@ export function useNativeDraws(surface: Surface) {
   return useSyncExternalStore(native?.subscribe ?? noop, () => native?.draws(surface) ?? false, () => false);
 }
 export const useNativeList = () => useNativeDraws("list");
+export const useOwnUpdate = () => useSyncExternalStore(native?.subscribe ?? noop, () => native?.update ?? null, () => null);
 export const useLargeText = () => useSyncExternalStore(native?.subscribe ?? noop, () => native?.largeText() ?? false, () => false);
 
 export const forgetProfile = "This clears all sign-ins, drafts and settings in this app. Chats stay on their machines. Pair again to come back.";

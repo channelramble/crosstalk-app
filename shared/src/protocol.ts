@@ -3,9 +3,9 @@
 
 import { settingsPath, settingsSection } from "./settingsPages";
 
-export type Provider = "claude" | "codex" | "muse" | "gemini" | "antigravity" | "builtin" | "opencode" | "mock";
+export type Provider = "claude" | "codex" | "muse" | "gemini" | "antigravity" | "builtin" | "opencode" | "duet" | "mock";
 
-export const PROVIDERS: Provider[] = ["claude", "codex", "muse", "antigravity", "gemini", "builtin", "opencode", "mock"];
+export const PROVIDERS: Provider[] = ["claude", "codex", "muse", "antigravity", "gemini", "builtin", "opencode", "duet", "mock"];
 
 export interface ProviderInfo {
   id: Provider;
@@ -92,6 +92,19 @@ export const PROVIDER_INFO: Record<Provider, ProviderInfo> = {
     defaultHandle: "opencode",
     docsUrl: "https://opencode.ai/docs",
   },
+  // Claude Duet (hub/src/duet): Claude's own agent, which works in Claude and reaches this machine through Crosstalk's
+  // connector: it takes the chat's messages from there and works in its folder. There's nothing to install or sign in to
+  // here. Set up in Settings → Accounts → Claude Duet, which adds its one account.
+  duet: {
+    id: "duet",
+    name: "Claude Duet",
+    vendor: "Anthropic",
+    color: "#C46686",
+    initials: "Du",
+    defaultHandle: "duet",
+    docsUrl: "https://support.claude.com/en/articles/17631495-get-started-with-claude-duet",
+    usageUrl: "https://claude.ai/settings/usage",
+  },
   mock: {
     id: "mock",
     name: "Test agent",
@@ -164,7 +177,7 @@ export type ChatProvider = (typeof CHAT_PROVIDERS)[number];
  * the hub says they work (a service's check lists them, today for Refuseless and NanoGPT), and are never agents a chat
  * starts with on their own (CHAT_PROVIDERS).
  */
-export const SERVICE_AGENTS = ["claude", "codex", "builtin", "opencode"] as const;
+export const SERVICE_AGENTS = ["claude", "codex", "builtin", "opencode", "duet"] as const;
 export type ServiceAgent = (typeof SERVICE_AGENTS)[number];
 export const isServiceAgent = (p: unknown): p is ServiceAgent => (SERVICE_AGENTS as readonly unknown[]).includes(p);
 
@@ -172,8 +185,14 @@ export const isServiceAgent = (p: unknown): p is ServiceAgent => (SERVICE_AGENTS
  * The agents that run only on an AI service: they have no sign-in or plan of their own, their accounts are the services
  * they run on, and every list of agents to start something with leaves them out.
  */
-export const SERVICE_ONLY_AGENTS = ["builtin", "opencode"] as const;
+export const SERVICE_ONLY_AGENTS = ["builtin", "opencode", "duet"] as const;
 export type ServiceOnlyAgent = (typeof SERVICE_ONLY_AGENTS)[number];
+/** Claude Duet's one account: there while its connector is set up (hub/src/duet). */
+export const DUET_ACCOUNT = "claude";
+export const isDuet = (p: unknown): boolean => p === "duet";
+/** The agents you can add an AI service for yourself: Claude Duet's account comes with its connector instead. */
+export const RUNS_SERVICES = ["claude", "codex", "builtin", "opencode"] as const;
+export const runsServices = (p: unknown): p is (typeof RUNS_SERVICES)[number] => (RUNS_SERVICES as readonly unknown[]).includes(p);
 /**
  * The OpenCode this Crosstalk was checked against (hub/test/opencode-real.test.ts): what its Install puts on a machine, and
  * what the app compares a machine's own against. It moves when that check has been run against a newer one.
@@ -188,7 +207,7 @@ export const isServiceOnlyAgent = (p: unknown): p is ServiceOnlyAgent => (SERVIC
 export const NO_REWIND_AGENTS = ["opencode"] as const;
 export const isNoRewindAgent = (p: unknown): boolean => (NO_REWIND_AGENTS as readonly unknown[]).includes(p);
 /** One-agent chats' agents that read a message that went into their reply at their next step, and can't be made to sooner. */
-export const NO_READ_NOW_AGENTS = ["builtin"] as const;
+export const NO_READ_NOW_AGENTS = ["builtin", "duet"] as const;
 export const isNoReadNowAgent = (p: unknown): boolean => (NO_READ_NOW_AGENTS as readonly unknown[]).includes(p);
 
 /**
@@ -290,6 +309,18 @@ export function permissionInfo(provider: Provider, mode: PermissionMode): Permis
         return { label, short: mode === "auto" ? "Auto" : "Can edit", tone: "green", help: "Edits files on its own, and can read any file on the machine. Asks you before commands and the browser, except ones you've already allowed." };
       case "full":
         return { label, short: "Full access", tone: "red", help: "Nothing asks and nothing is checked: can run any command on the machine. Only for throwaway setups." };
+    }
+  }
+  if (provider === "duet") {
+    // What its connector asks about (hub/src/duet/turn.ts). It works from Claude's side, so reading has a limit too.
+    switch (mode) {
+      case "ask":
+        return { label, short: "Asks first", tone: "", help: "Can read the chat's folder. Asks you before reading elsewhere, and before file edits and commands, except ones you've already allowed." };
+      case "edits":
+      case "auto":
+        return { label, short: mode === "auto" ? "Auto" : "Can edit", tone: "green", help: "Edits files in the chat's folder on its own. Asks you before anything outside it, and before commands, except ones you've already allowed." };
+      case "full":
+        return { label, short: "Full access", tone: "red", help: "Nothing asks and nothing is checked: Duet can run any command on the machine. Only for throwaway setups." };
     }
   }
   if (provider === "opencode") {
@@ -1747,6 +1778,7 @@ export function agentHasSignIn(p: Provider): boolean {
  * /api/accounts) all answer 409 "not_signin" with it, and the sign-in sheet then offers Open AI services.
  */
 export function noSignInWords(p: Provider): string {
+  if (p === "duet") return `Claude Duet has no sign-in here: it works in Claude, through its connector (${settingsPath("agent-duet")}).`;
   return `${p === "builtin" ? "Crosstalk's own agent" : PROVIDER_INFO[p]?.name ?? "This agent"} has no sign-in: it runs on an account's key. Check that key in ${settingsPath("ai-services")}.`;
 }
 export const NO_SIGN_IN_WORDS = noSignInWords("builtin");
@@ -1922,6 +1954,47 @@ export function helperAtWork(t: Pick<BackgroundTask, "status" | "kind" | "backgr
   return t.status === "running" && (t.kind !== "local_bash" || t.background);
 }
 
+/**
+ * Claude Duet's connector on this machine (Settings → Accounts → Claude Duet): how Duet, on Claude's side, takes this hub's
+ * chats as jobs. Its key is never in here (GET /api/duet/key, for the person's own devices).
+ */
+export interface DuetStatus {
+  on: boolean;
+  /**
+   * How far its way in from the internet is. `sign-in`, `approval` and `allow` wait for the person (`link`); `naming`: it's
+   * open, and its new address isn't known everywhere yet; `open`: Claude can reach it.
+   */
+  step: "off" | "getting" | "starting" | "sign-in" | "approval" | "allow" | "naming" | "open" | "trouble";
+  /** The name its device has in the person's Tailscale network: what they should see on the page `link` opens. */
+  device: string | null;
+  link: string | null;
+  /** The connector's address, for Claude. */
+  address: string | null;
+  /** What's wrong, in words. */
+  problem: string | null;
+  /** How much of the program for it has been downloaded (getting). */
+  percent: number | null;
+  /** The key can still be read here (it can't any more once Claude has used it for a while). */
+  hasKey: boolean;
+  /** When Claude first and last used the connector with this key; null: it hasn't. */
+  firstAt: number | null;
+  usedAt: number | null;
+  /** When Duet last took a message with it; null: it hasn't, so the last step of setting it up is still to do. */
+  workedAt: number | null;
+  /** Duet waits for a message right now. */
+  listening: boolean;
+  /** Messages nobody has taken yet, and ones Duet works on. */
+  waiting: number;
+  working: number;
+}
+
+/** What a reply that waits for Claude Duet to take it shows (Member.statusDetail): the chat then says how to wake it. */
+export const DUET_WAITING = "Waiting for Claude Duet";
+/** What the person tells Duet to make it take what waits here. */
+export const DUET_WAKE = "Do my Crosstalk jobs";
+/** Where they tell it. */
+export const DUET_URL = "https://claude.ai/duet";
+
 export type ServerEvent =
   | { t: "hello"; device: Device; hub: HubInfo }
   /** What this hub says of itself changed while devices are connected (HubInfo.messagesFlow, on hubs before 0.8): they go by this from now on. */
@@ -1960,6 +2033,8 @@ export type ServerEvent =
   | { t: "models"; catalog: ModelCatalog }
   /** The AI image editor was switched on or off, or its state changed. */
   | { t: "imageEditor"; status: ImageEditorStatus }
+  /** Claude Duet's connector was switched on or off, got further, or took a message (GET /api/duet has the same). */
+  | { t: "duet"; status: DuetStatus }
   /** On a Mac hub: a privacy dialog went up on the Mac's screen, or was answered, or dismissed. */
   | { t: "macDialogs"; dialogs: MacDialog[] }
   /** An ask (a question to another agent about a message) started, progressed or ended. */

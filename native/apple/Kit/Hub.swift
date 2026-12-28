@@ -71,7 +71,9 @@ public final class Hub: NSObject, ObservableObject {
     }
     private var receivedLink = false
     private var pendingLink: (room: String, machine: String)?
+    #if os(iOS)
     private var pendingUpdate: (id: String, update: AppUpdate)?
+    #endif
     private var pendingPair: (id: String, value: Pairing, previous: String)?
     private var drafts: [IncomingDraft] = []
     private var activeDraft: UUID?
@@ -485,6 +487,7 @@ public final class Hub: NSObject, ObservableObject {
         }
     }
 
+    #if os(iOS)
     private func download(_ update: AppUpdate) {
         guard let session, resourceTask == nil, onResource != nil,
               let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String else { return }
@@ -493,9 +496,9 @@ public final class Hub: NSObject, ObservableObject {
             let dir = URL.temporaryDirectory.appending(component: "Crosstalk-" + UUID().uuidString)
             do {
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-                let (file, verifiedHash) = try await update.download(current: version, to: dir, progress: self?.progress("Downloading update"))
+                let (file, _) = try await update.fetch(current: version, to: dir, progress: self?.progress("Downloading update"))
                 guard !Task.isCancelled, self?.session == session, let show = self?.onResource else { throw CancellationError() }
-                show(SharedResource(file, action: .save, directory: dir, verifiedHash: verifiedHash))
+                show(SharedResource(file, action: .save, directory: dir))
             } catch {
                 try? FileManager.default.removeItem(at: dir)
                 if !Task.isCancelled {
@@ -504,6 +507,7 @@ public final class Hub: NSObject, ObservableObject {
             }
         }
     }
+    #endif
 
     public func disconnect() {
         let unreadable = readFailed
@@ -529,7 +533,9 @@ public final class Hub: NSObject, ObservableObject {
         network = nil
         resourceTask?.cancel()
         uploadTask?.cancel()
+        #if os(iOS)
         pendingUpdate = nil
+        #endif
         cachedNames = []
         activeConnection = ActiveConnection()
         pendingPair = nil
@@ -563,6 +569,19 @@ public final class Hub: NSObject, ObservableObject {
         if profile.production { send(["t": "settings", "items": appSettings]) }
     }
 
+    /// How this app's own update stands. (An iPhone's comes through TestFlight, or by hand.)
+    func sendUpdate() {
+        #if os(macOS)
+        if profile.production { send(SelfUpdate.shared.message) }
+        #endif
+    }
+
+    /// Whether closing this window's page now would take something away: a file on its way, words that aren't kept yet.
+    func busy() async -> Bool {
+        guard activeDraft == nil, resourceTask == nil, uploadTask == nil else { return true }
+        return (try? await webView.evaluateJavaScript("window.crosstalkNativeBusy?.() === true")) as? Bool ?? false
+    }
+
     func refreshSettings() {
         guard profile.production, let session, let origin else { return }
         installBootstrap(session: session, origin: origin)
@@ -578,12 +597,15 @@ public final class Hub: NSObject, ObservableObject {
         var draws = ["bar", "list", "tabs"]
         #else
         let platform = "macos"
-        var can: [String] = ["windows"]
+        var can: [String] = profile.production ? ["windows", "update.self"] : ["windows"]
         var draws = ["bar", "list", "menubar"]
         #endif
         can.append("listOutlines")
         if dialogs || onResource != nil { can += ["save", "share", "preview"] }
         if profile.production { can += ["notes", "badge", "update." + AppUpdate.target] }
+        #if os(iOS)
+        if profile.production && WatchLink.shared.paired { can.append("watch") }
+        #endif
         if dialogs || onAlert != nil { draws.append("alerts") }
         if dialogs || onMenu != nil { draws.append("menus") }
         let host: [String: Any] = [
@@ -740,6 +762,7 @@ public final class Hub: NSObject, ObservableObject {
             if let lastState { send(lastState) }
             // Permission may have changed between script injection and this document's ready.
             sendSettings()
+            sendUpdate()
             if profile.production { Notifications.shared.flush(in: self) }
             return
         }
@@ -765,19 +788,24 @@ public final class Hub: NSObject, ObservableObject {
             }
         case .composed(let id, let ok):
             acknowledgeDraft(id, accepted: ok)
-        case .update(let update):
-            guard profile.production, let onAlert, pendingUpdate == nil, resourceTask == nil else { return }
+        case .update(let update, let now):
+            #if os(macOS)
+            if profile.production { SelfUpdate.shared.offered(update, now: now) }
+            #else
+            guard now, profile.production, let onAlert, pendingUpdate == nil, resourceTask == nil else { return }
             let id = UUID().uuidString
             pendingUpdate = (id, update)
-            #if os(macOS)
-            let instructions = "Save and open the verified archive. Quit Crosstalk before replacing it in Applications. macOS may ask for permission to use your saved sign-in again. If macOS doesn’t open it, choose Open Anyway in System Settings → Privacy & Security."
-            #else
-            let instructions = "Save the unsigned app to Files. You’ll need to sign it on your Mac before installing."
-            #endif
             onAlert(AlertRequest(id: id, title: "Download the Crosstalk update?",
-                body: "The app will verify the release from GitHub. " + instructions,
+                body: "The app will verify the release from GitHub. Save the unsigned app to Files. You’ll need to sign it on your Mac before installing.",
                 buttons: [.init(id: "cancel", label: "Cancel", role: "cancel"),
                           .init(id: "download", label: "Download", role: "main")], field: nil))
+            #endif
+        #if os(macOS)
+        case .setting("native.update.auto", let on?):
+            if profile.production { SelfUpdate.shared.automatic = on }
+        case .setting("native.update.now", _):
+            if profile.production { Task { await SelfUpdate.shared.install(visible: true) } }
+        #endif
         case .setting("notifications", let enabled?):
             if profile.production { Task { await Notifications.shared.enable(enabled, in: self) } }
         case .setting(let act, let value):
@@ -1073,11 +1101,13 @@ public final class Hub: NSObject, ObservableObject {
             if (value as? [String: Any])?["button"] as? String == "forget" { disconnect() }
             return
         }
+        #if os(iOS)
         if let pending = pendingUpdate, pending.id == id {
             pendingUpdate = nil
             if (value as? [String: Any])?["button"] as? String == "download" { download(pending.update) }
             return
         }
+        #endif
         if let pair = pendingPair, pair.id == id {
             pendingPair = nil
             if (value as? [String: Any])?["button"] as? String == "connect" {
@@ -1192,7 +1222,9 @@ extension Hub: WKNavigationDelegate, WKUIDelegate {
         timing.mark("commitMs")
         #endif
         finishConfirm(false)
+        #if os(iOS)
         pendingUpdate = nil
+        #endif
         if let id = confirmation?.id { acknowledgeDraft(id, accepted: false) }
         synchronizing = false
         refreshNeeded = false

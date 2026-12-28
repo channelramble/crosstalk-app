@@ -87,7 +87,7 @@ struct ChatSidebar: View {
                 Section {
                     if !section.folded {
                         ForEach(section.rows) { row in
-                            ChatRow(row: row, textScale: textScale)
+                            ChatRow(row: row, hub: hub, textScale: textScale)
                                 .tag(row.id)
                                 .contextMenu {
                                     if let target = row.target {
@@ -107,27 +107,12 @@ struct ChatSidebar: View {
                         }
                     }
                 } header: {
-                    if let act = section.act, !act.isEmpty {
-                        Button { hub.act(act) } label: {
-                            HStack(spacing: 5) {
-                                Text(section.title).font(.system(size: 11 * textScale, weight: .semibold))
-                                Image(systemName: section.folded ? "chevron.forward" : "chevron.down")
-                                    .font(.system(size: 9, weight: .bold))
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityValue(section.folded ? "Collapsed" : "Expanded")
-                    } else {
-                        Text(section.title)
-                            .font(.system(size: 11 * textScale, weight: .semibold))
-                            .foregroundStyle(hub.color("ink") ?? Color.primary)
-                            .accessibilityAddTraits(.isHeader)
-                    }
+                    heading(section)
                 }
             }
         }
         .listStyle(.sidebar)
+        .contentMargins(.top, 6, for: .scrollContent)
         .scrollContentBackground(highContrast || hub.color("panel") != nil ? .hidden : .automatic)
         .overlay {
             if list.sections.isEmpty {
@@ -135,60 +120,85 @@ struct ChatSidebar: View {
             }
         }
     }
+
+    /// A section's name and how many chats it holds. Needs you is the one in colour: the same orange its chats' words have.
+    @ViewBuilder private func heading(_ section: ChatSection) -> some View {
+        let count = section.count ?? section.rows.count
+        let ink = section.id == "needs" ? hub.stateColor("waiting") ?? .primary : hub.color("ink2") ?? .secondary
+        let words = HStack(spacing: 5) {
+            if section.id == "pinned" { Image(systemName: "pin").font(.system(size: 10 * textScale, weight: .semibold)).accessibilityHidden(true) }
+            Text(section.title).fontWeight(.semibold)
+            Text(count, format: .number).monospacedDigit().opacity(section.id == "needs" ? 1 : 0.75)
+        }
+        .font(.system(size: 11.5 * textScale))
+        .foregroundStyle(ink)
+        if let act = section.act, !act.isEmpty {
+            Button { hub.act(act) } label: {
+                HStack {
+                    words
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(section.folded ? -90 : 0))
+                }
+                .padding(.trailing, 8)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(section.title), \(count) \(count == 1 ? "chat" : "chats")")
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityValue(section.folded ? "Collapsed" : "Expanded")
+        } else {
+            words.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+        }
+    }
 }
 
+/// A chat: its agent's picture, its name (bold with a reply no one has read) and its state in words, in the state's colour.
 private struct ChatRow: View {
     let row: Row
+    let hub: Hub
     let textScale: Double
+    /// On the row that's picked, in the system's strong colour, only its own white reads well.
+    @Environment(\.backgroundProminence) private var prominence
+
+    private var ink: Color? { prominence == .increased ? nil : hub.stateColor(row.state) }
 
     var body: some View {
         HStack(spacing: 10) {
-            AgentAvatar(row: row, size: 35)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 4) {
-                    Text(row.title)
-                        .font(.system(size: 13 * textScale, weight: row.unread ? .bold : .semibold))
-                        .lineLimit(textScale > 1.25 ? 2 : 1)
-                    Spacer(minLength: 2)
-                    if row.time != row.line, textScale < 1.5 {
-                        Text(row.time).font(.system(size: 10 * textScale)).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
+            AgentAvatar(row: row, size: 34, ground: hub.color("panel"))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.title)
+                    .font(.system(size: 13 * textScale, weight: row.unread ? .bold : .medium))
+                    .lineLimit(textScale > 1.25 ? 2 : 1)
                 HStack(spacing: 5) {
-                    stateIcon
-                    Text(row.line).font(.system(size: 12 * textScale)).foregroundStyle(.secondary)
+                    stateMark
+                    Text(row.line).font(.system(size: 11.5 * textScale))
+                        .foregroundStyle(ink.map(AnyShapeStyle.init) ?? AnyShapeStyle(.secondary))
                         .lineLimit(textScale > 1.25 ? 2 : 1)
-                    Spacer(minLength: 0)
-                    if row.count > 0 {
-                        Text(String(row.count))
-                            .font(.system(size: 10 * textScale, weight: .bold))
-                            .foregroundStyle(row.state == "waiting" ? Color.black : Color.white)
-                            .padding(.horizontal, 5)
-                            .frame(minHeight: 15)
-                            .background(row.state == "waiting" ? Color.orange : Color.indigo, in: Capsule())
-                    } else if row.unread {
-                        Circle().fill(Color.accentColor).frame(width: 7, height: 7)
-                    } else if row.pinned {
-                        Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary)
-                    }
                 }
             }
+            Spacer(minLength: 0)
+            if row.unread {
+                Circle().fill(prominence == .increased ? AnyShapeStyle(.primary) : AnyShapeStyle(.tint)).frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
+            }
         }
-        .padding(.vertical, 7)
+        .padding(.vertical, 6)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text([row.title, row.line, row.time != row.line ? row.time : ""].filter { !$0.isEmpty }.joined(separator: ", ")))
         .accessibilityValue(Text([row.unread ? "Unread" : "", row.pinned ? "Pinned" : "",
                                   row.count > 0 ? "\(row.count) pending" : ""].filter { !$0.isEmpty }.joined(separator: ", ")))
-        .help(row.line)
+        .help(row.title)
     }
 
-    @ViewBuilder private var stateIcon: some View {
+    /// A dot in the state's colour, or a ring for an agent that's working (it turns) or waits for a limit.
+    @ViewBuilder private var stateMark: some View {
         switch row.state {
-        case "working": Image(systemName: "waveform").foregroundStyle(.green)
-        case "waiting": Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
-        case "queued": Image(systemName: "clock").foregroundStyle(.indigo)
-        case "error": Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
+        case "working": ProgressView().controlSize(.mini).accessibilityHidden(true)
+        case "queued": Circle().strokeBorder(.secondary, lineWidth: 1.5).frame(width: 9, height: 9).accessibilityHidden(true)
+        case "waiting", "error":
+            Circle().fill(ink.map(AnyShapeStyle.init) ?? AnyShapeStyle(.primary)).frame(width: 7, height: 7).accessibilityHidden(true)
         default: EmptyView()
         }
     }

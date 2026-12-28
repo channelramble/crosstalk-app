@@ -1,12 +1,13 @@
 import { surfaces, type Appearance, type Colors, type Host, type Look, type Surface } from "@crosstalk/shared/native";
-import { platformPresets, devicePaint, OLED_VARS, paintOf, presetById } from "../theme";
+import { agentTile, contrasted, platformPresets, devicePaint, OLED_VARS, paintOf, presetById } from "../theme";
 import { applyNativePaint, currentTheme, onTheme } from "../themeDevice";
 import { barDrawnByApp } from "../navPlace";
 import { setSystemZoom } from "../zoom";
 import "./shell.css";
 
 const keys: Record<keyof Colors, string> = { page: "--bg", panel: "--surface", raised: "--surface-2", ink: "--text",
-  ink2: "--text-2", accent: "--accent", onAccent: "--accent-text", line: "--sep-strong", danger: "--red" };
+  ink2: "--text-2", ink3: "--text-3", accent: "--accent", onAccent: "--accent-text", line: "--sep-strong", danger: "--red",
+  good: "--green", warn: "--orange" };
 const hex = (v: unknown): v is string => typeof v === "string" && /^#[a-f\d]{6}$/i.test(v);
 
 /**
@@ -28,13 +29,19 @@ function textSize(platform: Host["platform"], scale: number) {
 
 export function appearance(host: Host, post: (v: Look) => void, changed: () => void) {
   let device = host.look;
-  // OLED is also the browser default. Remember a deliberate tap on it without
-  // changing what an ordinary browser means by a pristine theme.
-  const choice = "crosstalk.native.explicit-oled";
-  let explicit = false;
-  try { explicit = localStorage.getItem(choice) === "1"; } catch { /* Memory only. */ }
-  const followsSystem = () => !explicit && currentTheme().theme === "oled" && currentTheme().texture === "flat";
+  // An app looks as the page does everywhere else, until the person picks the system's own look. (Until 0.18 an untouched
+  // theme meant the system's, and only a tap on OLED black was kept: what's left of that is cleared.)
+  const choice = "crosstalk.native.system-look";
+  let system = false;
+  try {
+    system = localStorage.getItem(choice) === "1";
+    localStorage.removeItem("crosstalk.native.explicit-oled");
+  } catch { /* Memory only. */ }
+  const followsSystem = () => system && currentTheme().theme === "oled" && currentTheme().texture === "flat";
+  let tile = (color: string) => agentTile(color, "dark", OLED_VARS["--surface-2"]);
   let active: Surface[] = [];
+  /** The page has its own look with the system's higher contrast on top. */
+  let stronger = false;
   const listeners = new Set<() => void>();
   const update = () => {
     const settings = currentTheme();
@@ -60,7 +67,15 @@ export function appearance(host: Host, post: (v: Look) => void, changed: () => v
         if (hex(value)) paint.vars[keys[key]] = paint.vars["--device-" + key] = value;
       }
       applyNativePaint(paint);
-    } else if (paint?.attrs["data-era"]) mode = "web";
+      stronger = false;
+    } else {
+      if (paint?.attrs["data-era"]) mode = "web";
+      // Higher contrast is the person's setting for everything on this device: the page's own look follows it too.
+      const own = paint;
+      if (device.contrast && mode === "theme") paint = contrasted(own);
+      if (stronger || paint !== own) applyNativePaint(paint);
+      stronger = paint !== own;
+    }
     const vars = { ...OLED_VARS, ...paint?.vars };
     const colors = {} as Colors;
     for (const key of Object.keys(keys) as (keyof Colors)[]) {
@@ -74,7 +89,9 @@ export function appearance(host: Host, post: (v: Look) => void, changed: () => v
     barDrawnByApp(active.includes("bar"));
     root.toggleAttribute("data-native-still", !!device.reduceMotion);
     textSize(host.platform, Math.min(3.2, Math.max(.75, device.textScale || 1)));
-    post({ t: "look", mode, scheme: paint?.scheme ?? "dark", colors });
+    const shade = paint?.scheme ?? "dark";
+    tile = (color) => agentTile(color, shade, shade === "dark" ? colors.raised : colors.panel);
+    post({ t: "look", mode, scheme: shade, colors });
     listeners.forEach(cb => cb());
     changed();
   };
@@ -82,10 +99,11 @@ export function appearance(host: Host, post: (v: Look) => void, changed: () => v
   update();
   return {
     followsSystem,
+    tile: (color: string) => tile(color),
     largeText: () => host.platform === "ios" && (device.textScale || 1) > LARGEST_ORDINARY,
     selectSystem(follow: boolean) {
-      explicit = !follow;
-      try { if (follow) localStorage.removeItem(choice); else localStorage.setItem(choice, "1"); } catch { /* Memory only. */ }
+      system = follow;
+      try { if (follow) localStorage.setItem(choice, "1"); else localStorage.removeItem(choice); } catch { /* Memory only. */ }
     },
     draws: (surface: Surface) => active.includes(surface),
     subscribe: (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; },

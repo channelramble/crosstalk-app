@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.18.0
+
+- **The apps update themselves.** On Mac, Windows, Linux and Android the app gets a newer version of itself, checks that it's
+  from this project and puts it in while you aren't using it. It opens again with the same chat, and you stay signed in. No
+  website, no installer, no password. On a computer, a version that doesn't start gives way to the one before. Android asks
+  you once whether Crosstalk may install apps, and before Android 12 each time. **Settings → This device → This app** shows
+  how far it is, and switches it off. The app you have now asks you to open this version yourself, one last time.
+- **One look everywhere.** The web app and all the apps now share one chat list: each agent's picture in its own colours, what
+  it's doing in words, how many chats a section holds, and what needs you in orange. Windows, bars, menus and buttons are
+  still your system's own.
+- **An Apple Watch app.** Your chats, requests and questions on the wrist: read, approve, answer, start a chat, or put
+  Crosstalk on a watch face. It signs in through the iPhone app. Switched on in Settings, it also works without the iPhone
+  near. [The guide](https://github.com/channelramble/crosstalk-app/blob/main/docs/APPS.md#apple-watch) has the steps.
+- **The iPhone app got a thorough going-over.** Chats no longer slide sideways. Swiping back works from anywhere in a chat and
+  in Settings. Pictures and files open with a tap, and a long press copies, saves or shares them. Tables, long lists and
+  headings read well on a small screen and with large text. The note that it's reconnecting no longer covers the buttons.
+- **On a request,** "Always allow …" sits next to Approve and Deny where there's room, and a waiting question says that it
+  waits for your answer, not your approval.
+- **A message to Claude Duet** while it's busy with another chat tells you what to send it.
+
+Coming from 0.17.1 or older? Then 0.17.2 below is new to you too: Claude Duet as an agent in your chats.
+
+## 0.17.2
+
+- **Claude Duet in your chats.** Duet, which works on Anthropic's side, can now be the agent of a Crosstalk chat: it works
+  in the chat's folder on your computer, asks for your OK in the chat like the others, and is paid by your Claude plan or
+  your Duet credit. Switch it on in **Settings → Accounts → Claude Duet**; three steps set it up. Then pick it in New chat,
+  or hand it an open chat with Switch agent, and tell Duet "Do my Crosstalk jobs".
+  [The guide](https://github.com/channelramble/crosstalk-app/blob/main/docs/CLAUDE-DUET.md) says how, and what can reach
+  your computer: one address with nothing behind it but Duet's connector, a key, and only while you have it on.
+- **Crosstalk's own private files** (its keys, saved sign-ins and database) are now closed to the file tools of Crosstalk's
+  own agent too, whatever a chat allows. Claude Code and OpenCode were kept out of them already; the key for iPhone
+  notifications is on their list now as well.
+
 ## 0.17.1
 
 - **The iPhone app through TestFlight.** With a paid developer account of your own, one command uploads the app for your own

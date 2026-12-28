@@ -1,4 +1,5 @@
-import type { ChatList, Item, Row } from "@crosstalk/shared/native";
+import { PROVIDER_INFO, type ChatProvider, type Member, type Provider } from "@crosstalk/shared";
+import type { ChatList, Item, Mark, Row, Tile } from "@crosstalk/shared/native";
 import { agoWords, rowStateWords, SECTION_TITLE, type ListSection, type RowFacts } from "../chatList";
 import type { ChatIdentity } from "../chatIdentity";
 import type { RowPins } from "../views/ChatRow";
@@ -10,6 +11,7 @@ import { canNavigate } from "../navigation";
 import type { useMessageSearch } from "../useMessageSearch";
 import { foundHits, hitTime, hitWho, anyTruncated } from "../search";
 import { openHit } from "../views/useFindMessage";
+import type { AgentFacts } from "./agents";
 
 export interface ListInput {
   query: string;
@@ -27,9 +29,12 @@ export interface ListInput {
   openRoom(id: string, machine: string): void;
   setView(v: View): void;
   screen: boolean;
+  /** The agents of the machine on screen, with their limits. */
+  agents: AgentFacts[];
+  openAgent(p: ChatProvider): void;
   empty: string;
   sections: { section: ListSection; folded: boolean; fold?: () => void; rows: {
-    chat: PinRow; facts: RowFacts; identity: ChatIdentity; unread: boolean; options: RowPins;
+    chat: PinRow; facts: RowFacts; identity: ChatIdentity; group: readonly Pick<Member, "provider" | "handle">[] | null; unread: boolean; options: RowPins;
   }[] }[];
 }
 export type Actions = Map<string, (value?: string | boolean) => void>;
@@ -44,12 +49,18 @@ const actionId = (key: string) => {
 
 // The sidebar owns the sorting, matching, folding, status and pin rules. Here we only
 // translate its result and keep callbacks in the page, outside the JSON.
-export function describeList(input: ListInput, actions: Actions, compact = false): ChatList {
+export function describeList(input: ListInput, actions: Actions, compact = false, tile?: (color: string) => Tile): ChatList {
   // Each packet carries its own outlines, so rendering needs no prior revision.
   const outlines: ChatList["outlines"] = compact ? Object.create(null) : undefined;
   function item(act: string, label: string, name: string, run: () => void, extra?: Partial<Item>): Item {
     if (!extra?.off) actions.set(act, run);
     return { act, label, icon: { name }, ...extra };
+  }
+  /** The picture of an agent, a service or a group, in the colours of the look that's on. */
+  function mark(name: string, label: string, color: string, provider?: Provider): Mark {
+    const outline = provider && markPath(provider);
+    if (outlines && outline) outlines[name] = outline;
+    return { name, label, color, ...(tile && { tile: tile(color) }), ...(!compact && outline) };
   }
   const { starters, active, machines, view } = input;
   const start = [...starters.agents, ...starters.yours].map(s =>
@@ -70,12 +81,17 @@ export function describeList(input: ListInput, actions: Actions, compact = false
     t: "list", rev: 0, outlines, new: start, foot, empty: input.empty,
     search: { act: "search", label: "Search chats", value: input.query },
     machines: machines.map(m => item("machine." + actionId(m.key), m.name, "computer", () => { if (canNavigate()) input.activate(m.key); }, { on: active === m.key })),
+    ...(!input.query.trim() && { agents: input.agents.map(({ provider, ...facts }) => {
+      const act = "agent." + provider;
+      actions.set(act, () => input.openAgent(provider));
+      return { ...facts, act, mark: mark(provider, facts.title, PROVIDER_INFO[provider].color, provider) };
+    }) }),
     sections: input.sections.map(({ section, folded, fold, rows }) => {
       const act = fold ? "fold." + section : "";
       if (fold) actions.set(act, fold);
       return {
-        id: section, title: SECTION_TITLE[section], folded, act,
-        rows: rows.map(({ chat: { room, machine }, facts, identity, unread, options }): Row => {
+        id: section, title: SECTION_TITLE[section], count: rows.length, folded, act,
+        rows: rows.map(({ chat: { room, machine }, facts, identity, group, unread, options }): Row => {
           const id = actionId(machine.key) + "." + room.id;
           const selected = view === "room" && input.roomId === room.id && machine.key === active;
           const open = "open." + id;
@@ -89,16 +105,17 @@ export function describeList(input: ListInput, actions: Actions, compact = false
             if (next >= 0 && next < place.count) menu.push(item("move." + diff + "." + id,
               diff < 0 ? "Move up" : "Move down", diff < 0 ? "up" : "down", () => options.onMove(next), { off: options.busy }));
           }
-          const name = facts.who ? "group" : identity.provider;
-          const icon = facts.who ? undefined : markPath(identity.provider);
-          if (outlines && icon) outlines[name] = icon;
+          const picture = facts.who ? mark("group", facts.who, "#888888") : mark(identity.provider, identity.name, identity.color, identity.provider);
+          // A group's picture is its first two agents', as the page stacks them.
+          const marks = group?.slice(0, 2).map((m) => mark(m.provider, "@" + m.handle, PROVIDER_INFO[m.provider].color, m.provider));
           const words = rowStateWords(facts);
           const state = facts.state;
           return {
             id, room: room.id, machine: machine.key, title: room.name, act: open, selected, unread, pinned: options.pinned,
-            mark: { name, label: facts.who || identity.name, color: identity.color, ...(!compact && icon) },
+            mark: picture, ...(marks && marks.length > 1 && { marks }),
             line: machines.length > 1 ? words + " · " + machine.name : words, time: agoWords(room.updatedAt),
             stateWords: words, count: facts.requests?.count ?? 0,
+            since: (state === "needs" ? facts.requests?.newest : state === "busy" ? facts.workingSince : null) ?? undefined,
             state: state === "needs" ? "waiting" : state === "waiting" ? "queued" : state === "error" ? "error" : state ? "working" : "idle",
             menu, swipe: { start: [pin], end: menu.slice(1) },
           };

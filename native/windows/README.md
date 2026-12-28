@@ -34,10 +34,13 @@ adds a Start menu shortcut and installs for your Windows user without elevation.
 Use **Settings → Apps → Installed apps → Crosstalk** to uninstall. Sign out
 first to remove saved sign-ins and drafts. Uninstall keeps local app data.
 
-**Settings → This device → This app** offers a Windows update when available.
-The app verifies the project's signed checksum list and the app manifest, then
-asks before downloading and opening the installer. It checks both the size
-and SHA-256 of the exact file for this processor. Installation is interactive.
+The installed app updates itself (`App/SelfUpdate.cs`). It verifies the
+project's signed checksum list and the app manifest, gets the installer for
+this processor and checks its size and SHA-256. While nobody uses the app, or
+when it quits, that installer runs without questions, keeps the version before
+until the new one has started, and brings it back if it doesn't (`Setup.iss`).
+**Settings → This device → This app** shows how far it is and switches it off.
+A copy that wasn't installed with the installer can't update itself.
 
 To build both installers on Windows with Inno Setup 6.7 and the .NET 10 SDK,
 run `./native/windows/package.ps1 -Output "$PWD/dist"` in PowerShell 7.
@@ -200,6 +203,9 @@ window, a second window in the same process, replacing the package while
 running, restart and removal. The drag test requires a physical input desktop.
 It checks that no attachment appears before confirmation, one removable file
 appears in the unsent draft, and removing it leaves the same chat open.
+
+Then `update.ps1` puts newer versions in the installed app's place: a good one, one
+that doesn't start, and one that goes in while the app quits.
 A hosted administrator run does not verify WinUI drag and drop in an ordinary
 user session. The test reports unavailable Windows text settings separately. This check does not exercise
 the public update service or click an approval button in Notification Center.

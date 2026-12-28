@@ -98,7 +98,7 @@ export function ThemeSection() {
                       about={p.for ? `${p.about} Made for the ${textureName(p.for)} texture.` : p.about}
                       on={!system && theme.theme === p.id}
                       vars={presetPreview(p.id)}
-                      onPick={() => { native?.selectSystem(p.id !== "oled"); set({ theme: p.id }); }}
+                      onPick={() => { native?.selectSystem(false); set({ theme: p.id }); }}
                       note={p.for ? (p.for === theme.texture ? "Recommended" : textureName(p.for)) : undefined}
                       recommended={!!p.for && p.for === theme.texture}
                     />
@@ -186,12 +186,12 @@ export function ThemeSection() {
         <ConfirmButton
           className="btn small"
           label="Reset theme"
-          question={native ? "Follow the system appearance and remove your own theme and picture from this device?" : "Back to OLED black and the Flat texture, and your own theme and picture are removed from this device."}
+          question="Back to OLED black and the Flat texture, and your own theme and picture are removed from this device."
           confirmLabel="Reset"
-          disabled={isPristine(theme) && (!native || system)}
+          disabled={isPristine(theme) && !system}
           onConfirm={() => {
             browse("All");
-            native?.selectSystem(true);
+            native?.selectSystem(false);
             void resetTheme();
           }}
         />

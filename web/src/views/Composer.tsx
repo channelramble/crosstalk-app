@@ -1,3 +1,4 @@
+import { useAllOnScreen } from "../cardsOnScreen";
 import { native, useLargeText } from "../nativeHost";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { CornerDownLeft, FolderUp, Loader2, Mic, Plus, ShieldAlert, Square, X } from "lucide-react";
@@ -49,6 +50,7 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
   const narrow = useMedia("(max-width: 760px)");
   const enterAddsLine = narrow || touch;
   const approvals = useStore(useShallow((s) => pendingApprovals(s, room.id)));
+  const answerable = useAllOnScreen(approvals.map((a) => a.id));
   const [reviewing, setReviewing] = useState(false);
   const toast = useStore((s) => s.toast);
   // The app keys this screen by both machine and chat. Keep that pair through asynchronous work as well.
@@ -529,7 +531,7 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
   return (
     <div ref={wrap} className={`composer-wrap ${dragging ? "file-drag" : ""}`}>
       <div className="composer-work"><WorkingPanel key={room.id} room={room} members={members} /></div>
-      {approvals.length > 0 && (
+      {approvals.length > 0 && !answerable && (
         <Arrive>
           {(entering) => (
             <div className={`composer-approvals${entering ? " m-drop" : ""}`}>

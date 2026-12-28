@@ -20,6 +20,7 @@ Check(examples.Length >= 24, "Missing common protocol examples");
 foreach (var file in examples)
 {
     var name = Path.GetFileNameWithoutExtension(file);
+    if (name == "seal") continue; // For the watch: it isn't a message.
     var decoded = Bridge.Decode(File.ReadAllText(file));
     Check(name == "future" ? decoded is null : decoded is not null, name);
     if (name == "future-chrome")
@@ -272,16 +273,19 @@ Check(notices.Take(reply.Key, "approve", true) == null && notices.Take(reply.Key
 var mockList = (Chats)Bridge.Decode(File.ReadAllText(examples.Single(f => Path.GetFileName(f) == "list.json")))!;
 var sample = mockList.Sections[0].Rows[0] with { Machine = peer.Key, Room = "garden", Line = "do-not-cache" };
 var idle = sample with { Title = "Lemon tart", Line = "29m ago", Time = "29m ago", StateWords = "29m ago" };
-Check(idle.TrailingTime == null && idle.AccessibleName("Agent") == "Lemon tart, 29m ago, Agent",
+Check(idle.AccessibleName("Agent") == "Lemon tart, 29m ago, Agent",
     "Draw and announce a timestamp once");
 var multi = idle with { Line = "29m ago · Studio" };
-Check(multi.TrailingTime == null && multi.AccessibleName(null) == "Lemon tart, 29m ago · Studio",
+Check(multi.AccessibleName(null) == "Lemon tart, 29m ago · Studio",
     "Keep the machine without repeating its timestamp");
 var busy = idle with { Line = "Working", StateWords = "Working" };
-Check(busy.TrailingTime == "29m ago" && busy.AccessibleName(null) == "Lemon tart, Working, 29m ago",
+Check(busy.AccessibleName(null) == "Lemon tart, Working, 29m ago",
     "Keep distinct times and announce a status once");
 Check(!ChatSnapshot.CanCache(mockList with { Search = new("search", "Search", "basil") }) && ChatSnapshot.CanCache(mockList),
     "Never replace the offline list with filtered names");
+Check(mockList.Sections[0] is { Rows: [{ Mark.Tile: { Ink.Length: 7, Fill.Length: 7, Edge.Length: 7 } }, ..] } pinned &&
+    pinned.Spoken == $"{pinned.Title}, {pinned.Rows.Length} chats" && (pinned with { Count = 1 }).Spoken == pinned.Title + ", 1 chat",
+    "The tile's own colours, and how many chats a section holds");
 Check((idle with { Unread = true, Count = 0 }).AccessibleName(null).Contains("New reply"), "Announce unread chat");
 var compact = mockList with { Outlines = new() { ["garden"] = new("M0 0", "0 0 10 10") } };
 Check(compact.Resolve(new("garden","Test",null))?.Path == "M0 0" && compact.Resolve(new("garden","Test",null,"M1 1"))?.Path == "M1 1",

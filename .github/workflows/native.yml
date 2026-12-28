@@ -39,6 +39,12 @@ jobs:
         run: |
           ./native/windows/package.ps1 -Output "$PWD/dist"
           python -B native/windows/Live/installed.py
+      - name: Put newer versions in the installed app's place
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path pictures | Out-Null
+          ./native/windows/update.ps1 -Installer "$PWD/dist/Crosstalk-windows-x64-setup.exe" 2>&1 | Tee-Object pictures/windows-update.log
       - if: always()
         shell: pwsh
         run: |
@@ -82,7 +88,7 @@ jobs:
         shell: bash
       - if: success() || failure()
         run: |
-          (cd native/linux && /usr/bin/python3 -B -m unittest -v test_protocol test_updates ReviewFiles test_review_notes test_review_lifecycle test_review_compat test_review_shell)
+          (cd native/linux && /usr/bin/python3 -B -m unittest -v test_protocol test_updates test_selfupdate ReviewFiles test_review_notes test_review_lifecycle test_review_compat test_review_shell)
           GDK_BACKEND=x11 GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 GTK_A11Y=none xvfb-run -a dbus-run-session -- /usr/bin/python3 -B native/linux/smoke.py
         shell: bash
       - name: Exercise the live Linux chat and cross-process file drop
@@ -101,6 +107,10 @@ jobs:
           sudo apt-get install -y ./crosstalk_*_all.deb
       - if: success() || failure()
         run: /usr/bin/python3 native/linux/installed.py pictures 2>&1 | tee pictures/linux-installed.log
+        shell: bash
+      - name: Start newer versions through the installed launcher
+        if: success() || failure()
+        run: /usr/bin/python3 -B native/linux/installed_update.py ./crosstalk_*_all.deb 2>&1 | tee pictures/linux-update.log
         shell: bash
       - if: success() || failure()
         run: |
@@ -136,6 +146,17 @@ jobs:
           sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
           ./gradlew --no-daemon testDebugUnitTest assembleDebug assembleDebugAndroidTest assembleRelease
           test -s build/outputs/apk/release/Crosstalk-release-unsigned.apk
+          # Two newer builds for the update check, with the same disposable key as the first.
+          mkdir -p build/next build/first
+          cp build/outputs/apk/debug/Crosstalk-debug.apk build/first/
+          cp ../VERSION build/version
+          for next in 98.0.0 99.0.0; do
+            echo "$next" > ../VERSION
+            GITHUB_RUN_NUMBER=$((GITHUB_RUN_NUMBER + ${next%%.*})) ./gradlew --no-daemon assembleDebug
+            cp build/outputs/apk/debug/Crosstalk-debug.apk "build/next/Crosstalk-$next.apk"
+          done
+          cp build/version ../VERSION
+          cp build/first/Crosstalk-debug.apk build/outputs/apk/debug/
       - name: Prepare the disposable Android emulator
         id: avd
         env:
@@ -145,6 +166,14 @@ jobs:
         env:
           CT_ANDROID_RUNNER: ${{ runner.environment }}
         run: bash native/android/ci-emulator.sh live
+      - name: Fresh emulator for the app's own update
+        if: ${{ !cancelled() && steps.avd.outcome == 'success' }}
+        env:
+          CT_ANDROID_RUNNER: ${{ runner.environment }}
+        run: |
+          set -o pipefail
+          mkdir -p native/android/build/pictures
+          bash native/android/ci-emulator.sh update 2>&1 | tee native/android/build/pictures/android-update.log
       - name: Fresh emulator for light mode
         if: ${{ !cancelled() && steps.avd.outcome == 'success' }}
         env:

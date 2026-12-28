@@ -35,12 +35,22 @@ jobs:
         run: bun native/scripts/release.ts plan >> "$GITHUB_OUTPUT"
       - name: Build the hub (web app embedded) for macOS and Linux
         run: bun hub/scripts/build.ts darwin-arm64 darwin-x64 linux-x64 linux-arm64
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27"
+          check-latest: true
+          cache: false
+      # A program of its own, fetched by a hub whose owner switches that on (hub/src/door.ts).
+      - name: Build the way in for Claude Duet's connector, for macOS and Linux
+        run: bash hub/door/build.sh hub/out
       - name: Collect the release files
         run: |
           mkdir dist meta
-          cp hub/out/crosstalk-hub-* dist/
+          cp hub/out/crosstalk-hub-* hub/out/crosstalk-door-* dist/
           # An ad-hoc signature, so the download runs on Apple silicon (install-macos.sh signs it again on your Mac).
           for f in dist/crosstalk-hub-darwin-*; do codesign --force --sign - --identifier com.crosstalk.hub "$f"; done
+          for f in dist/crosstalk-door-darwin-*; do codesign --force --sign - --identifier com.crosstalk.door "$f"; done
+          test "$(ls dist | grep -c '^crosstalk-\(hub\|door\)-')" = 8
           cp deploy/install-macos.sh dist/install-macos.sh
           cp deploy/install.sh dist/install-linux.sh
           cp install.sh install.ps1 dist/

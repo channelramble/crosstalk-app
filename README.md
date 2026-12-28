@@ -15,7 +15,8 @@ they run, and pick it up later on another device.
 - **Your plan, your computer.** Agents use your own Claude or ChatGPT subscription (or an API key) on your own
   hardware. Crosstalk never sees your passwords: each agent signs in through its own official sign-in.
 - **Private.** Your phone reaches your computer over [Tailscale](https://tailscale.com), a private network between
-  your own devices. Nothing is on the open internet, and there is no Crosstalk account or server.
+  your own devices. Nothing is on the open internet unless you switch on
+  [Claude Duet's connector](docs/CLAUDE-DUET.md), and there is no Crosstalk account or server.
 - **Made for phones.** It installs to the Home Screen like an app, with notifications when an agent finishes or
   needs you.
 
@@ -66,6 +67,9 @@ device. It picks the right file from the [newest release](https://github.com/cha
 | Ubuntu 24.04, Debian 13 or newer | `crosstalk_<version>_all.deb` |
 | Other Linux systems, Intel or AMD | `Crosstalk.flatpak` |
 | iPhone and iPad, iOS 18 or newer | [Built with your own Apple ID](docs/APPS.md#iphone-and-ipad) on a Mac |
+| Apple Watch, watchOS 11 or newer | [With the iPhone app](docs/APPS.md#apple-watch), from TestFlight |
+
+Once installed, the Mac, Windows, Linux and Android apps keep themselves up to date.
 
 <p align="center">
   <img src="docs/images/native-mac.webp" width="285" alt="The Mac app in dark mode: the chat list, a chat, and a file change waiting for approval">
@@ -133,6 +137,8 @@ are built is in [the technical guide](docs/NATIVE.md).
 </details>
 
 **More than Claude and ChatGPT**
+- **Claude Duet** as the agent of a chat: it works in your folder, on your plan or your Duet credit
+  ([how](docs/CLAUDE-DUET.md)).
 - Other services with an API key (OpenRouter, DeepSeek, Kimi, Mistral, Groq, xAI, Gemini and more).
 - Models on your own computer: find, download and run open models with Ollama, LM Studio or llama.cpp. Crosstalk
   says whether a model fits your machine first.
@@ -161,7 +167,8 @@ anyway.
 
 **Who can reach my computer?** Only devices on your own Tailscale network that you've paired with a code. Codes work
 once and expire. A device that sends no message for 30 days is signed out and pairs again. Remove a device any time
-in Settings → This device → Paired devices. [More on security](docs/SECURITY.md).
+in Settings → This device → Paired devices. If you let Claude Duet in, its connector alone gets a public address, with a
+key. [More on security](docs/SECURITY.md).
 
 **Can agents break things?** They're real coding agents with real access to the computer. Each has a permission level
 per chat, from "Read-only" to "Full access"; anything above it comes to your phone to approve first. Start each chat
@@ -173,7 +180,7 @@ in a project's own folder, not your home folder.
 
 ## More
 
-**Guides:** [getting started, step by step](docs/GETTING-STARTED.md) · [the screen](docs/SCREEN.md) ·
+**Guides:** [getting started, step by step](docs/GETTING-STARTED.md) · [the screen](docs/SCREEN.md) · [Claude Duet](docs/CLAUDE-DUET.md) ·
 [group chats](docs/GROUP-CHATS.md) · [the menu-bar app](docs/HUB-APP.md) ·
 [setting up with an AI agent](docs/SETUP-FOR-AGENTS.md) · [security](docs/SECURITY.md) · [what's new](CHANGELOG.md)
 

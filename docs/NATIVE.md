@@ -64,7 +64,7 @@ python3 -B native/apple/Scripts/preview.py mac --pictures pictures
 python3 -B native/apple/Scripts/package.py macos dist
 ```
 
-After an update, macOS may ask for permission to read your saved sign-in again. Choose **Always Allow** if you trust the new copy. If macOS doesn't open it, choose **Open Anyway** in **System Settings → Privacy & Security** after verifying the download.
+If you replace the app by hand, macOS asks once whether the new copy may read your saved sign-in. Choose **Always Allow** if you trust it. An update the app makes itself asks nothing: the old version hands the sign-in to the new one through a pipe, which puts it in the keychain as its own. `python3 -B native/apple/Scripts/update.py` tries that with a build under a name of its own: a good version, one that doesn't start and one that goes in while the app quits. If macOS doesn't open a download, choose **Open Anyway** in **System Settings → Privacy & Security** after verifying the download.
 
 The Mac archive supports Services and Dock drops. For the Share menu extension, open the full project, assign the same App Group to the app and extension and set `CT_APP_GROUP`, `CT_MAC_ENTITLEMENTS=Mac/Crosstalk.entitlements` and `CT_MAC_SHARE_ENTITLEMENTS=Mac/ShareExtension/Share.entitlements` with matching profiles.
 
@@ -150,4 +150,11 @@ Increment [native/VERSION](../native/VERSION) for a new app version. Regenerate 
 
 Only the final job can create a release. It signs one list of checksums for the hub, installers, client packages and `apps.json`. Existing releases are never overwritten. The manifest names each available package, version, minimum hub version, size, SHA-256 and notes. The hub verifies the list and manifest during its update check. A paired personal device can request this information using `GET /api/native`.
 
-Choose **Settings → This device → This app → Update**. Confirm in the native app. It selects a fixed package on the project’s GitHub release and verifies it independently. Desktop and Apple clients check the release signature. Android also requires an APK matching the installed signer, package and a newer build. The user finishes installation or signs the iOS file. A failed check stops the update. Check your network and free space, then retry from Settings.
+The page tells the app about a release, and the app does the rest: [the contract](../native/PROTOCOL.md#apps-that-update-themselves) says what each one has to do. It takes a fixed package from the project’s GitHub release and verifies it independently. Desktop clients check the release signature. Android requires an APK matching the installed signer, package and a newer build. A failed check stops the update and leaves the app as it is.
+
+| | How it changes places | A real update, tried by |
+| --- | --- | --- |
+| Mac | Swaps the two apps in one step (`Kit/SelfUpdate.swift`) | `Scripts/update.py`, on any Mac |
+| Windows | Runs the setup program without questions. It keeps the version before until the new one is up (`App/SelfUpdate.cs`, `Setup.iss`) | `update.ps1`, in the preview workflow |
+| Linux | Runs the newer signed package from the person’s data folder, checked again at every start (`selfupdate.py`, `start.py`) | `installed_update.py`, in the preview workflow |
+| Android | Hands the package to Android, which asks nothing from version 12 on if Crosstalk may install apps (`SelfUpdate.kt`) | `ci-update.sh`, in the preview workflow |

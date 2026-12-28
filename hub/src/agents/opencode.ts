@@ -30,6 +30,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import type { ApprovalDecision, ApprovalKind, PermissionMode } from "@crosstalk/shared";
 import { discoverMcp } from "../browseros";
 import { HOME, RUN_DIR } from "../config";
+import { PRIVATE_FILES, PRIVATE_FOLDERS } from "../privateFiles";
 import { alwaysAllow, commandCovered, harmlessRedirectsGone } from "../mcp/always";
 import { openCodeWrongVersion } from "../providers/opencode";
 import { challenged, challengePage, challengeWords, refuselessModel } from "../refuseless";
@@ -136,7 +137,7 @@ export function permissionRules(mode: PermissionMode, where: RuleFolders = {}): 
   const edits = mode === "ask" ? [rule("edit", "ask")] : [rule("edit", "allow"), ...[".git", ".git/*", "*/.git", "*/.git/*"].map((p) => rule("edit", "ask", p))];
   // Named this way, they also hold for a chat whose folder has the hub's inside it, where the names are relative. Not the
   // whole folder: that name is also where every project keeps a chat's uploads.
-  const hubFiles = ["run/*", "secrets.json", "accounts/*", "crosstalk.db*", "config.json", "vapid.json", "ssh/*", "backups/*"].map((f) => `*${basename(hub)}/${f}`);
+  const hubFiles = [...PRIVATE_FILES, ...PRIVATE_FOLDERS.map((d) => `${d}/*`), "accounts/*"].map((f) => `*${basename(hub)}/${f}`);
   return [
     rule("read", "allow"),
     rule("read", "ask", "*.env"),

@@ -65,27 +65,70 @@ internal sealed partial class Shell
         return new(Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
     }
 
-    Border Avatar(Mark? mark, string? state)
+    bool Dark => root.RequestedTheme == ElementTheme.Default ? root.ActualTheme == ElementTheme.Dark :
+        root.RequestedTheme == ElementTheme.Dark;
+
+    /// An agent's picture as the web app has it: its mark in its own colour, on a tile with a trace of that colour.
+    Border Avatar(Mark? mark, double size = 36)
     {
         var baseColor = Brush(mark?.Color)?.Color ?? Colors.SlateGray;
         bool high = new AccessibilitySettings().HighContrast;
-        bool dark = root.RequestedTheme == ElementTheme.Default ? root.ActualTheme == ElementTheme.Dark :
-            root.RequestedTheme == ElementTheme.Dark;
-        byte Tone(byte c) => (byte)(dark ? c * .63 + 94 : c * .68);
-        var ink = high ? new UISettings().GetColorValue(UIColorType.Foreground) :
-            Color.FromArgb(255, Tone(baseColor.R), Tone(baseColor.G), Tone(baseColor.B));
-        var icon = (IconElement?)Vector(mark?.Path, mark?.Box, ink, false, 20) ?? Glyph(mark?.Name == "group" ? "group" : "chat", 17);
+        var ink = high ? new UISettings().GetColorValue(UIColorType.Foreground) : Brush(mark?.Tile?.Ink)?.Color ?? baseColor;
+        var icon = (IconElement?)Vector(mark?.Path, mark?.Box, ink, false, size * .56) ?? Glyph(mark?.Name == "group" ? "group" : "chat", size * .5);
         icon.Foreground = new SolidColorBrush(ink);
         var tile = new Border
         {
-            Width = 34, Height = 34, CornerRadius = new CornerRadius(8),
-            BorderBrush = new SolidColorBrush(ink) { Opacity = high ? 1 : .5 },
-            Background = new SolidColorBrush(baseColor) { Opacity = high ? 0 : dark ? .18 : .12 },
-            BorderThickness = new Thickness(state == "working" ? 2 : 1),
-            Child = icon, VerticalAlignment = VerticalAlignment.Center
+            Width = size, Height = size, CornerRadius = new CornerRadius(size * .28),
+            BorderBrush = high ? new SolidColorBrush(ink) : Brush(mark?.Tile?.Edge) ?? new(baseColor) { Opacity = .56 },
+            Background = high ? null : Brush(mark?.Tile?.Fill) ?? new(baseColor) { Opacity = Dark ? .18 : .12 },
+            BorderThickness = new Thickness(1), Child = icon, VerticalAlignment = VerticalAlignment.Center
         };
         if (!string.IsNullOrEmpty(mark?.Label)) AutomationProperties.SetName(tile, mark.Label);
         return tile;
+    }
+
+    /// A chat's picture. A group chat shows its first two agents, one over the other.
+    FrameworkElement Picture(Mark?[] marks)
+    {
+        if (marks.Length < 2) return Avatar(marks.FirstOrDefault());
+        var both = new Grid { Width = 36, Height = 36, VerticalAlignment = VerticalAlignment.Center };
+        var behind = Avatar(marks[1], 25);
+        behind.HorizontalAlignment = HorizontalAlignment.Right;
+        behind.VerticalAlignment = VerticalAlignment.Top;
+        both.Children.Add(behind);
+        // A thin gap in the pane's colour keeps the two apart.
+        both.Children.Add(new Border
+        {
+            Width = 29, Height = 29, CornerRadius = new CornerRadius(9), Margin = new Thickness(-2, 0, 0, -2),
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom,
+            Background = ColorFor("panel", Dark ? "#202020" : "#F3F3F3"), Child = Avatar(marks[0], 25)
+        });
+        return both;
+    }
+
+    /// A state in words has the state's colour: orange for what waits for the person, red for what failed.
+    SolidColorBrush? StateInk(string? state) => new AccessibilitySettings().HighContrast ? null : state switch
+    {
+        "waiting" => ColorFor("warn", Dark ? "#FFB45C" : "#9A4A00"),
+        "error" => ColorFor("danger", Dark ? "#FF99A4" : "#C42B1C"),
+        _ => null
+    };
+
+    /// The state's colour beside its words: a dot, or a ring for an agent that's working (it turns) or waits for a limit.
+    FrameworkElement? StateMark(string? state)
+    {
+        var ink = StateInk(state) ?? new SolidColorBrush(Dark ? Colors.White : Colors.Black) { Opacity = .6 };
+        FrameworkElement? mark = state switch
+        {
+            "working" => new ProgressRing { IsActive = true, Width = 12, Height = 12, MinWidth = 12, MinHeight = 12 },
+            "queued" => new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 9, Height = 9, StrokeThickness = 1.5, Stroke = ink },
+            "waiting" or "error" => new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 8, Height = 8, Fill = ink },
+            _ => null
+        };
+        if (mark is ProgressRing && ColorFor("accent") is { } accent) ((ProgressRing)mark).Foreground = accent;
+        // The words beside it say the same.
+        if (mark != null) AutomationProperties.SetAccessibilityView(mark, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+        return mark;
     }
 
     static void Label(FrameworkElement element, string label, string? hint = null)
@@ -228,16 +271,22 @@ internal sealed partial class Shell
         }
     }
 
+    /// A section's name and how many chats it holds. Needs you is the one in colour: the same orange its chats' words have.
     object Heading(Section section, SolidColorBrush? ink)
     {
+        if (section.Id == "needs") ink = StateInk("waiting") ?? ink;
         if (string.IsNullOrEmpty(section.Act))
         {
-            var heading = new NavigationViewItemHeader { Content = section.Title };
+            // Every section's name starts where its chats' tiles do. Windows sets this kind a little further left.
+            var heading = new NavigationViewItemHeader { Content = $"{section.Title}  {section.Size}", Margin = new Thickness(7, 0, 0, 0) };
+            AutomationProperties.SetName(heading, section.Spoken);
             if (ink != null) heading.Foreground = ink;
             heading.Loaded += (sender, _) =>
             {
                 if (sender is not NavigationViewItemHeader current || SectionText(current) is not { } text) return;
                 AutomationProperties.SetHeadingLevel(text, Microsoft.UI.Xaml.Automation.Peers.AutomationHeadingLevel.Level2);
+                AutomationProperties.SetName(text, section.Spoken);
+                text.FontWeight = FontWeights.SemiBold;
                 if (ink != null) text.Foreground = ink;
 #if CROSSTALK_FIXTURE
                 text.FontSize = 13 * fixtureTextScale;
@@ -245,13 +294,22 @@ internal sealed partial class Shell
             };
             return heading;
         }
+        var line = new Grid { Width = 284, ColumnSpacing = 6 };
+        int start = 0;
+        if (section.Id == "pinned")
+        {
+            line.ColumnDefinitions.Add(AutoColumn());
+            Place(line, Glyph("pin", 12), column: start++);
+        }
+        foreach (var column in new[] { AutoColumn(), StretchColumn(), AutoColumn() }) line.ColumnDefinitions.Add(column);
         var label = Text(section.Title, 13, true);
-        if (ink != null) label.Foreground = ink;
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
-        panel.Children.Add(Glyph(section.Folded ? "right" : "down", 11));
-        panel.Children.Add(label);
-        var item = new NavigationViewItem { Content = panel, SelectsOnInvoked = false, Tag = section.Act };
-        Label(item, section.Title + (section.Folded ? ", collapsed" : ", expanded"));
+        var count = Text(section.Size.ToString(), 13, false, .72);
+        if (ink != null) label.Foreground = count.Foreground = ink;
+        Place(line, label, column: start);
+        Place(line, count, column: start + 1);
+        Place(line, Glyph(section.Folded ? "right" : "down", 11), column: start + 2);
+        var item = new NavigationViewItem { Content = line, SelectsOnInvoked = false, Tag = section.Act };
+        Label(item, section.Spoken + (section.Folded ? ", collapsed" : ", expanded"));
         return item;
     }
 
@@ -304,7 +362,7 @@ internal sealed partial class Shell
         foreach (var section in data.Sections)
         {
             if (!sections.Add(section.Id)) continue;
-            string key = JsonSerializer.Serialize(new { section.Title, section.Act, section.Folded });
+            string key = JsonSerializer.Serialize(new { section.Title, section.Act, section.Folded, section.Size });
             if (!sectionControls.TryGetValue(section.Id, out var heading) || key != heading.Data)
                 sectionControls[section.Id] = heading = (key, Heading(section, sectionInk));
             wanted.Add(heading.Header);
@@ -330,12 +388,14 @@ internal sealed partial class Shell
         foreach (string id in rowControls.Keys.Where(k => !rows.Contains(k)).ToArray()) rowControls.Remove(id);
         if (wanted.Count == 0 && data.Empty != null) wanted.Add(new NavigationViewItemHeader { Content = data.Empty });
         Reconcile(sidebar.MenuItems, wanted);
-        var footerKey = JsonSerializer.Serialize(data.Foot);
+        // As on the web: the chats themselves are right above.
+        var others = data.Foot.Where(item => item.Act != "view.rooms").ToArray();
+        var footerKey = JsonSerializer.Serialize(others);
         if (footerData != footerKey)
         {
             footerData = footerKey;
             sidebar.FooterMenuItems.Clear();
-            foreach (var action in data.Foot)
+            foreach (var action in others)
             {
                 var foot = new NavigationViewItem
                 {
@@ -351,8 +411,8 @@ internal sealed partial class Shell
                 sidebar.FooterMenuItems.Add(foot);
             }
         }
-        for (int i = 0; i < data.Foot.Length; i++)
-            if (data.Foot[i].On == true) selected = (NavigationViewItem)sidebar.FooterMenuItems[i];
+        for (int i = 0; i < others.Length; i++)
+            if (others[i].On == true) selected = (NavigationViewItem)sidebar.FooterMenuItems[i];
         if (!ReferenceEquals(sidebar.SelectedItem, selected)) sidebar.SelectedItem = selected;
         if (focused != null && wanted.Contains(focused) && !HasFocus(focused)) focused.Focus(FocusState.Keyboard);
         if (chrome?.Screen.Modal == true) Enable(false);
@@ -364,35 +424,47 @@ internal sealed partial class Shell
         grid.ColumnDefinitions.Add(AutoColumn());
         grid.ColumnDefinitions.Add(StretchColumn());
         grid.ColumnDefinitions.Add(AutoColumn());
-        var mark = chats!.Resolve(row.Mark ?? row.Marks?.FirstOrDefault());
-        Place(grid, Avatar(mark, row.State));
+        var marks = (row.Mark != null ? [row.Mark] : row.Marks ?? []).Select(chats!.Resolve).ToArray();
+        var mark = marks.FirstOrDefault();
+        Place(grid, Picture(marks));
         var words = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        var name = Text(row.Title, 14, row.Selected || row.Unread);
-        if (largeText) { name.TextWrapping = TextWrapping.Wrap; name.MaxLines = 2; }
+        var name = Text(row.Title, 14, row.Unread);
         words.Children.Add(name);
-        if (!string.IsNullOrWhiteSpace(row.Line)) words.Children.Add(Text(row.Line, 12, false, 0.71));
-        Place(grid, words, column: 1);
-        var status = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        if (!string.IsNullOrWhiteSpace(row.TrailingTime))
-            (largeText ? words : status).Children.Add(Text(row.TrailingTime, 11, false, .72));
-        var details = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, HorizontalAlignment = HorizontalAlignment.Right };
-        if (row.State == "working")
+        if (!string.IsNullOrWhiteSpace(row.Line))
         {
-            var working = new ProgressRing { IsActive = true, Width = 16, Height = 16 };
-            AutomationProperties.SetName(working, row.StateWords ?? "Working");
-            details.Children.Add(working);
+            var ink = StateInk(row.State);
+            var line = Text(row.Line, 12, false, ink == null ? .71 : 1);
+            if (ink != null) line.Foreground = ink;
+            if (largeText) { line.TextWrapping = TextWrapping.Wrap; line.MaxLines = 2; }
+            var second = new Grid { ColumnSpacing = 6 };
+            second.ColumnDefinitions.Add(AutoColumn());
+            second.ColumnDefinitions.Add(StretchColumn());
+            if (StateMark(row.State) is { } state) Place(second, state);
+            else second.ColumnSpacing = 0;
+            Place(second, line, column: 1);
+            words.Children.Add(second);
         }
-        else if (row.State != "idle") details.Children.Add(Glyph(row.State, 14));
-        else if (row.Pinned) details.Children.Add(Glyph("pin", 12));
+        if (largeText) { name.TextWrapping = TextWrapping.Wrap; name.MaxLines = 2; }
+        Place(grid, words, column: 1);
         if (row.Unread)
         {
-            var unread = new InfoBadge { Value = row.Count > 0 ? row.Count : -1, MinWidth = 8, MinHeight = 8 };
-            AutomationProperties.SetName(unread, row.Count > 0 ? $"{row.Count} unread" : "Unread");
-            details.Children.Add(unread);
+            var unread = new InfoBadge { Value = -1, MinWidth = 9, MinHeight = 9, VerticalAlignment = VerticalAlignment.Center };
+            if (ColorFor("accent") is { } accent) unread.Background = accent;
+            AutomationProperties.SetName(unread, "Unread");
+            Place(grid, unread, column: 2);
         }
-        if (details.Children.Count != 0) status.Children.Add(details);
-        if (status.Children.Count != 0) Place(grid, status, column: 2);
-        var card = reused ?? new NavigationViewItem { MinHeight = 62 };
+        var card = reused ?? new NavigationViewItem { MinHeight = 60 };
+        if (reused == null && !new AccessibilitySettings().HighContrast)
+        {
+            // The open chat, tinted in its agent's colour.
+            var tint = Brush(mark?.Color)?.Color ?? Colors.SlateGray;
+            Color At(byte alpha) => Color.FromArgb(alpha, tint.R, tint.G, tint.B);
+            LinearGradientBrush Tint(byte strong, byte faint) => new(new GradientStopCollection
+                { new() { Color = At(strong), Offset = 0 }, new() { Color = At(faint), Offset = 1 } }, 0);
+            card.Resources["NavigationViewItemBackgroundSelected"] = Tint(72, 28);
+            card.Resources["NavigationViewItemBackgroundSelectedPointerOver"] = Tint(88, 40);
+            card.Resources["NavigationViewItemBackgroundSelectedPressed"] = Tint(60, 24);
+        }
         if (isDesktop)
         {
             grid.Background = new SolidColorBrush(Colors.Transparent);
@@ -462,7 +534,7 @@ internal sealed partial class Shell
         header.Children.Clear();
         var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 0, 10, 0) };
         foreach (var item in data.Leading) left.Children.Add(ButtonFor(item, true));
-        if (data.Screen.Mark != null) left.Children.Add(Avatar(data.Screen.Mark, data.Screen.State));
+        if (data.Screen.Mark != null) left.Children.Add(Avatar(data.Screen.Mark));
         Place(header, left);
         var lines = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         lines.Children.Add(Text(data.Screen.Title, 18, true));
@@ -537,7 +609,7 @@ internal sealed partial class Shell
             copies.Click += async (_, _) => await ReviewFailedReplies();
             menu.Items.Add(copies);
             var quit = new MenuFlyoutItem { Text = "Quit" };
-            quit.Click += (_, _) => Desktop.Quit();
+            quit.Click += (_, _) => Desktop.Leave();
             menu.Items.Add(quit);
         }
         var button = new Button { Content = Glyph("more"), Flyout = menu, Background = null, BorderThickness = new Thickness(0) };

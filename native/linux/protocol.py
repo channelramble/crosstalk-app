@@ -21,8 +21,8 @@ ICONS = {
     "group": "system-users-symbolic", "list": "view-list-symbolic",
     "pin": "view-pin-symbolic", "plus": "list-add-symbolic",
     "screen": "video-display-symbolic", "search": "system-search-symbolic",
-    "settings": "preferences-system-symbolic", "share": "send-to-symbolic",
-    "sliders": "emblem-system-symbolic", "terminal": "utilities-terminal-symbolic",
+    "settings": "emblem-system-symbolic", "share": "send-to-symbolic",
+    "terminal": "utilities-terminal-symbolic",
     "up": "go-up-symbolic",
 }
 LAN = tuple(ipaddress.ip_network(n) for n in (

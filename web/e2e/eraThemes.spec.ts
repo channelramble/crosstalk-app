@@ -110,7 +110,7 @@ async function faint(page: Page, where: string) {
     return found;
   }, where);
   expect(words.length, `words in ${where}`).toBeGreaterThan(0);
-  const hide = await page.addStyleTag({ content: "*, *::before, *::after { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; } svg { visibility: hidden !important; }" });
+  const hide = await page.addStyleTag({ content: "*, *::before, *::after { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; } svg, .jump-latest { visibility: hidden !important; }" });
   const drawn = await photo(page);
   await hide.evaluate((el) => (el as HTMLElement).remove());
   return words.map(({ text, ink, box: [left, top, right, bottom] }) => {

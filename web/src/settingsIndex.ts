@@ -1,6 +1,6 @@
 // The one line under each page's name in Settings' list: its state when the app knows it ("2 signed in · 1 not signed
 // in", "Weekly limit 43% used"), else what's in the page. Pure, for the unit tests; views/SettingsIndex.tsx draws it.
-import { CHAT_PROVIDERS, isServiceOnlyAgent, type AccountSpend, type AgentAccount, type HubSettings, type ImageEditorStatus, type StorageStatus, type UsageSnapshot } from "@crosstalk/shared";
+import { CHAT_PROVIDERS, isDuet, isServiceOnlyAgent, type AccountSpend, type AgentAccount, type HubSettings, type ImageEditorStatus, type StorageStatus, type UsageSnapshot } from "@crosstalk/shared";
 import { costLabel } from "./money";
 import { SETTINGS_PAGES, type SettingsPageId } from "./settingsTabs";
 
@@ -27,7 +27,7 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
 const freeWords = (bytes: number) => (bytes >= 9.95 * GB ? `${Math.round(bytes / GB)} GB` : bytes >= GB ? `${(bytes / GB).toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`);
 
 /** The accounts Settings → Accounts lists: Claude Code's and Codex's, and the services the other agents run on. */
-const listed = (accounts: Record<string, AgentAccount>) => Object.values(accounts).filter((a) => (CHAT_PROVIDERS as readonly string[]).includes(a.provider) || (isServiceOnlyAgent(a.provider) && a.kind === "endpoint"));
+const listed = (accounts: Record<string, AgentAccount>) => Object.values(accounts).filter((a) => (CHAT_PROVIDERS as readonly string[]).includes(a.provider) || (isServiceOnlyAgent(a.provider) && !isDuet(a.provider) && a.kind === "endpoint"));
 
 export function pageLine(page: SettingsPageId, f: IndexFacts): string {
   const about = SETTINGS_PAGES.find((p) => p.id === page)!.about;

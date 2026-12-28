@@ -1,4 +1,4 @@
-"""Only open a Linux installer whose manifest and bytes match a signed release."""
+"""Only use a Linux package whose manifest and bytes match a signed release."""
 from __future__ import annotations
 
 from base64 import b64decode
@@ -61,14 +61,18 @@ def version(number):
 
 
 def newer_installed(running):
+    """The person's software manager put a newer package in while this version runs."""
     try:
-        return version((Path(__file__).resolve().parents[1] / "VERSION").read_text().strip()) > version(running)
+        from start import BASE
+        return version((BASE / "VERSION").read_text().strip()) > version(running)
     except (OSError, ValueError):
         return False
 
 
-def installer(tag, installed, directory, cancelled, *, kind=KIND, keys=KEYS, opener=None):
-    """No session, hub URL, supplied path or auth header participates in this download."""
+def installer(tag, installed, directory, cancelled, *, kind=KIND, keys=KEYS, opener=None, progress=None):
+    """No session, hub URL, supplied path or auth header participates in this download.
+
+    The signed list stays beside the package, so its next reader can check it again."""
     if not valid_tag(tag):
         raise ValueError("Invalid release tag")
     base = RELEASE + tag + "/"
@@ -84,7 +88,8 @@ def installer(tag, installed, directory, cancelled, *, kind=KIND, keys=KEYS, ope
         return data
 
     sums = fetch("SHA256SUMS", 256 * 1024)
-    check_signature(sums, fetch("SHA256SUMS.sig", 1024), keys)
+    signature = fetch("SHA256SUMS.sig", 1024)
+    check_signature(sums, signature, keys)
     raw = fetch("apps.json", 1024 * 1024)
     if checksum(sums, "apps.json") != hashlib.sha256(raw).hexdigest():
         raise ValueError("Invalid release metadata checksum")
@@ -111,8 +116,12 @@ def installer(tag, installed, directory, cancelled, *, kind=KIND, keys=KEYS, ope
                 raise ValueError("Unexpected download size")
             actual.update(block)
             sink.write(block)
+            if progress:
+                progress(sink.tell() * 100 // size)
         if cancelled():
             raise InterruptedError
         if sink.tell() != size or actual.hexdigest() != digest:
             raise ValueError("Invalid installer checksum")
+    (directory / "SHA256SUMS").write_bytes(sums)
+    (directory / "SHA256SUMS.sig").write_bytes(signature)
     return result, manifest["version"]

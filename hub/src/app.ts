@@ -46,6 +46,8 @@ import { Bus } from "./bus";
 import { Auth } from "./auth";
 import { Engine, HttpError } from "./engine/engine";
 import { createDriver } from "./agents";
+import { Duet, type DuetDeps } from "./duet";
+import { READ_ELSEWHERE } from "./duet/turn";
 import type { AgentEndpoint, McpLaunch } from "./agents/driver";
 import { HOME, HUB_VERSION, RUN_DIR, readSecrets, writeSecret, type HubConfig } from "./config";
 import { newId, secretToken } from "./util/ids";
@@ -89,6 +91,8 @@ import { Setup } from "./setup";
 import { Templates } from "./templates";
 import { systemProbes } from "./setup/system";
 import { SignIns, isPersonDevice } from "./signin";
+import { Watches } from "./watch";
+import { WatchDoor } from "./watchDoor";
 import { BusyFile } from "./busyFile";
 import { Switches } from "./switchAgent";
 
@@ -97,6 +101,8 @@ const log = logger("app");
 export interface AppOptions {
   config: HubConfig;
   dbPath: string;
+  /** Tests: another entrance for Claude Duet's connector, and shorter waits. */
+  duet?: Partial<DuetDeps>;
 }
 
 /** Handles that address more than one agent (or the human), so no agent can be called them. */
@@ -158,6 +164,11 @@ export class App {
   readonly templates: Templates;
   /** Agent accounts found signed out, and sign-ins started from the phone (signin.ts). */
   readonly signIns: SignIns;
+  /** The person's Apple Watches (watch.ts), and the entrance they use away from their iPhone (watchDoor.ts). */
+  readonly watches: Watches;
+  readonly watchDoor: WatchDoor;
+  /** Claude Duet's connector (Settings → Accounts → Claude Duet): Duet takes its chats' messages through it. */
+  readonly duet: Duet;
   /** RUN_DIR/busy.json, kept from start() on (busyFile.ts). */
   private busy: BusyFile | null = null;
   private busySince = new Map<string, number>();
@@ -185,6 +196,8 @@ export class App {
     this.templates = new Templates(this);
     this.push = new Push(this.store, () => this.config.publicUrl);
     this.auth.onRevoked((id) => this.push.removeDevice(id));
+    this.watches = new Watches(this);
+    this.watchDoor = new WatchDoor(this);
     // Rooms from before the two-mode setup (lead, relay, round-robin) now work like Off.
     this.store.normalizeRoomModes();
     this.computers = new Computers(this.store, opts.dbPath === ":memory:" ? scratchDir("crosstalk-ssh-") : join(dirname(opts.dbPath), "ssh"));
@@ -192,10 +205,19 @@ export class App {
     this.switches = new Switches(this);
     // Before the engine, which asks it about replies whose agent's sign-in stopped working.
     this.signIns = new SignIns(this);
+    this.duet = new Duet({
+      dir: inMemory ? scratchDir("crosstalk-door-") : join(HOME, "door"),
+      kvGet: (key) => this.store.kvGet(key),
+      kvSet: (key, value) => this.store.kvSet(key, value),
+      machine: () => this.machineName(),
+      account: (on) => this.providers.keepDuet(on),
+      changed: (status) => this.bus.emit({ t: "duet", status }),
+      ...opts.duet,
+    });
     this.engine = new Engine({
       store: this.store,
       bus: this.bus,
-      createDriver,
+      createDriver: (ctx) => (ctx.member.provider === "duet" ? this.duet.driver(ctx) : createDriver(ctx)),
       mcpLaunch: (m) => this.mcpLaunch(m),
       agentEnv: (m) => this.providers.agentEnv(m.provider, memberAccount(m)),
       resolveBin: (p) => this.providers.which(p),
@@ -433,6 +455,7 @@ export class App {
 
   async start() {
     await this.push.init();
+    this.push.work.changed();
     this.bus.on((e) => this.notify(e));
     // What it's busy with that its database doesn't show (background work, wake-ups agents owe), for the restart scripts.
     this.busy = new BusyFile(this.opts.dbPath === ":memory:" ? null : join(RUN_DIR, "busy.json"), () => this.engine.busyWork(), (fn) => this.bus.on(fn));
@@ -481,6 +504,10 @@ export class App {
     if (this.opts.dbPath !== ":memory:") this.updater.start();
     // And a newer release on GitHub is looked for now and then (selfUpdate.ts).
     if (this.opts.dbPath !== ":memory:") this.selfUpdate.start();
+    // The Apple Watch's entrance, if the person has it open (watchDoor.ts).
+    this.watchDoor.start();
+    // Claude Duet's way in opens again if it was open (duet/index.ts).
+    this.duet.start();
     // And Claude Code is kept up to date the way it keeps itself in a terminal (claudeUpdates.ts).
     if (this.opts.dbPath !== ":memory:") this.claudeUpdates.start();
   }
@@ -590,6 +617,7 @@ export class App {
   }
 
   private notify(e: import("@crosstalk/shared").ServerEvent) {
+    if (e.t === "member" || e.t === "approval" || e.t === "turn" || e.t === "member.deleted" || e.t === "room.deleted") this.push.work.changed();
     if (e.t === "usage") this.limitWarnings.seen(e.usage);
     // Answered (or expired): a phone that hasn't shown its notification yet doesn't, nor shows it again.
     if (e.t === "approval" && e.approval.status !== "pending") this.push.drop(e.approval.id, e.approval.status === "expired" ? "No longer waiting for you" : "Already answered");
@@ -722,7 +750,8 @@ export class App {
    */
   workingChats(): string[] {
     const ids = new Set<string>();
-    for (const r of this.store.listRooms()) if (this.engine.isBusy(r.id)) ids.add(r.id);
+    // A message that only waits for Claude Duet to take it isn't work: it goes on waiting after a restart.
+    for (const r of this.store.listRooms()) if (this.engine.isBusy(r.id) && !this.duet.jobs.onlyWaitsIn(r.id)) ids.add(r.id);
     for (const b of this.engine.busyWork()) ids.add(b.roomId);
     const names = [...ids].map((id) => this.store.getRoom(id)?.name ?? "a chat");
     try {
@@ -1540,7 +1569,7 @@ export class App {
         ...(a.files ? [{ id: `${key}:files:`, label: key === "opencodeAllowed" ? "File changes in this chat's folder" : "File changes" }] : []),
         ...(a.commands ?? []).map((c) => ({ id: `${key}:commands:${c}`, label: ruleLabel(ruleText({ toolName: "Bash", ruleContent: c })) })),
         ...(a.hosts ?? []).map((h) => ({ id: `${key}:hosts:${h}`, label: `Fetching from ${h}` })),
-        ...(a.tools ?? []).map((t) => ({ id: `${key}:tools:${t}`, label: t === "browseros_*" ? "BrowserOS neo" : t })),
+        ...(a.tools ?? []).map((t) => ({ id: `${key}:tools:${t}`, label: t === "browseros_*" ? "BrowserOS neo" : t === READ_ELSEWHERE ? "Reading outside this chat's folder" : t })),
       ];
     };
     return [
@@ -1620,12 +1649,15 @@ export class App {
     log.info("shutting down");
     // First, so a shutdown that macOS cuts short (it's restarting) still counts as stopping on purpose (see mac.ts).
     this.mac.stop();
+    // Nothing comes in from outside any more. What Duet was at is taken up again after the start, like every other reply.
+    const doorShut = this.duet.shutdown();
     this.screen.shutdown();
     this.updater.stop();
     this.selfUpdate.stop();
     this.claudeUpdates.stop();
     this.providers.stop();
     this.push.stopRetries();
+    this.watchDoor.stop();
     this.busy?.stop();
     this.storage.stop();
     this.memory.stop();
@@ -1637,6 +1669,7 @@ export class App {
     // Sign-ins started from the phone: their processes never outlive the hub.
     await this.signIns.shutdown();
     await this.engine.shutdown();
+    await doorShut;
     // A usage-limit note still settling would go out after the database has closed.
     for (const note of this.limitNotes.values()) clearTimeout(note.timer);
     this.limitNotes.clear();

@@ -81,6 +81,8 @@ interface State extends Omit<HubData, "conn"> {
   refreshAccounts(): Promise<void>;
   /** The active machine's image editor (see HubActions.imageEditorCall). */
   imageEditorCall(on?: boolean, force?: boolean): Promise<ImageEditorStatus>;
+  /** The active machine's Claude Duet connector (see HubActions.loadDuet). */
+  loadDuet(): Promise<void>;
   /** The active machine as a Mac server (see HubActions.loadMac, openOnMac, dismissMacDialog). */
   loadMac(): Promise<MacStatus>;
   openOnMac(pane: "fullDisk" | "login" | "energy" | "updates" | "privacy"): Promise<void>;
@@ -139,7 +141,7 @@ export interface Machine {
 export const useMachines = create<{ list: Machine[] }>(() => ({ list: [] }));
 
 /** The hub fields mirrored from the active machine's store. */
-const HUB_FIELDS = ["status", "syncing", "syncSlow", "syncError", "downSince", "loadedAt", "updateReady", "hub", "device", "rooms", "roomActivity", "members", "approvals", "usage", "accounts", "providers", "logins", "ptys", "roomData", "tasks", "storage", "memory", "imageEditor", "macDialogs", "asks", "spend", "templates", "signIns", "signInSessions", "bookmarked", "replyStarts"] as const;
+const HUB_FIELDS = ["status", "syncing", "syncSlow", "syncError", "downSince", "loadedAt", "updateReady", "hub", "device", "rooms", "roomActivity", "members", "approvals", "usage", "accounts", "providers", "logins", "ptys", "roomData", "tasks", "storage", "memory", "imageEditor", "duet", "macDialogs", "asks", "spend", "templates", "signIns", "signInSessions", "bookmarked", "replyStarts"] as const;
 type HubField = (typeof HUB_FIELDS)[number];
 
 function pickHub(s: HubData): Pick<State, HubField | "conn"> {
@@ -337,7 +339,9 @@ export const useStore = create<State>((set, get) => {
       // Signed out for going quiet: say so, or it reads as something having gone wrong.
       const quiet = why === "idle" ? ` because it sent no message for ${IDLE_SIGN_OUT_DAYS} days` : "";
       // An app loads its page from this machine: it asks for a new code there, and keeps all else.
-      if (!key) native?.ended(`This device was signed out of ${name}${quiet}. Pair it again with a new code.`);
+      // Signed out before the page heard its name: "This machine" would read as the phone itself.
+      const known = store?.getState().hub ? ` of ${name}` : "";
+      if (!key) native?.ended(`This device was signed out${known}${quiet}. Pair it again with a new code.`);
       get().removeMachine(key);
       get().toast(
         "error",
@@ -477,6 +481,10 @@ export const useStore = create<State>((set, get) => {
     imageEditorCall(on, force) {
       const store = hubs.get(get().active);
       return store ? store.getState().imageEditorCall(on, force) : Promise.reject(new Error("No machine is connected. Pair one first."));
+    },
+
+    async loadDuet() {
+      await hubs.get(get().active)?.getState().loadDuet();
     },
 
     loadMac() {

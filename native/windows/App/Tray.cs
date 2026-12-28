@@ -122,7 +122,7 @@ internal sealed class Tray : IDisposable
             {
                 case 1: Desktop.Show(); break;
                 case 2: Desktop.Open(); break;
-                case 3: Desktop.Quit(); break;
+                case 3: Desktop.Leave(); break;
             }
         }
         finally { DestroyMenu(menu); }

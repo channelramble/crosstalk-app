@@ -1,4 +1,4 @@
-import { MEMORY_WAIT, limitWaitWords, type Activity, type Member } from "@crosstalk/shared";
+import { DUET_WAITING, MEMORY_WAIT, limitWaitWords, type Activity, type Member } from "@crosstalk/shared";
 
 /** A chat's status line: what the agent is doing in a few plain words, and a second line when there's more to say. */
 export interface StatusWords {
@@ -79,7 +79,7 @@ export function statusWords(member: Pick<Member, "status" | "statusDetail" | "pr
   // the hub's (the hub's sentence stands in for an older hub). Nothing to do, so it isn't the attention style.
   if (member.status === "waiting") return { text: member.wait ? limitWaitWords(member.wait, now) : detail || "Waiting for its usage limit to reset", note: null, attention: false };
   // Held back because the machine is nearly out of memory (the hub's memory guard): it says so rather than "Starting…".
-  if (member.status === "queued") return { text: detail === MEMORY_WAIT ? MEMORY_WAIT : "Starting…", note: null, attention: false };
+  if (member.status === "queued") return { text: detail === MEMORY_WAIT || detail === DUET_WAITING ? detail : "Starting…", note: null, attention: false };
   const retry = detail ? retryWords(detail, member.provider) : null;
   if (retry) return { text: retry, note: null, attention: true };
   for (const [re, words] of PLAIN) if (re.test(detail)) return { text: detail.replace(re, words), note: null, attention: false };

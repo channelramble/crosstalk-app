@@ -154,7 +154,7 @@ class Lifecycle(unittest.TestCase):
 
     def test_quit_closes_picture_dialog_before_asking_webkit_and_can_be_cancelled(self):
         controller = desktop.Desktop.__new__(desktop.Desktop)
-        controller.app, controller.quitting = Mock(), False
+        controller.app, controller.quitting, controller.own = Mock(), False, None
         w, picture = self.w, Mock()
         w.closing_view = None
         controller.app.get_windows.return_value = [w]

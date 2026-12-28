@@ -121,7 +121,6 @@ internal sealed partial class Shell : Window
         Place(body, tabs, 1);
         var notices = new StackPanel();
         notices.Children.Add(reconnect);
-        notices.Children.Add(updates);
         notices.Children.Add(transfers);
         var bars = new ScrollViewer { Content = notices, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         body.SizeChanged += (_, _) => bars.MaxHeight = body.ActualHeight * .5;
@@ -141,6 +140,7 @@ internal sealed partial class Shell : Window
         Activated += (_, args) =>
         {
             active = args.WindowActivationState != WindowActivationState.Deactivated;
+            left = Environment.TickCount64;
             if (active)
             {
                 Wake();
@@ -690,7 +690,7 @@ internal sealed partial class Shell : Window
             try
             {
                 var payload = Bridge.Decode(message);
-                if (payload is Ready) { Diagnostics.At(Stage.Ready); ready = true; legacyPage = false; LoadedPage(); chrome = null; chats = null; State(); RefreshDeviceSettings(); DeliverPending(); return; }
+                if (payload is Ready) { Diagnostics.At(Stage.Ready); ready = true; legacyPage = false; LoadedPage(); chrome = null; chats = null; State(); RefreshDeviceSettings(); TellUpdate(); DeliverPending(); return; }
                 // A pre-bridge page has no ready event. It can still remove a
                 // sign-in through the guarded, in-memory legacy storage shim.
                 if (!ready && payload is not Session) return;
@@ -718,8 +718,14 @@ internal sealed partial class Shell : Window
                         if (this.session?.Machines.FirstOrDefault(m => m.Key == (seen.Machine ?? "")) is { } source)
                             Notifications.Remove(source, seen.Tag);
                         break;
+                    // The page noticed it by itself, whichever window is in front.
+                    case ActionMessage { T: "setting", Act: "native.update.found" } found when isDesktop:
+                        SelfUpdate.Start(SelfUpdate.Offered(found.Value.GetString()!, now: false));
+                        break;
                     case ActionMessage { T: "setting" } setting when isDesktop && active:
-                        if (setting.Act == "native.update") await UpdateApp(setting.Value.GetString()!);
+                        if (setting.Act == "native.update") SelfUpdate.Start(SelfUpdate.Offered(setting.Value.GetString()!, now: true));
+                        else if (setting.Act == "native.update.now") SelfUpdate.Start(SelfUpdate.Install(asked: true));
+                        else if (setting.Act == "native.update.auto") SelfUpdate.Start(SelfUpdate.Automatic(setting.Value.GetBoolean()));
                         else if (setting.Act == "windows.notifications") await SetNotifications(setting.Value.GetBoolean());
                         else if (setting.Act == "preferences") await PreferencesDialog();
                         else if (setting.Act == "new.window") Desktop.Open();

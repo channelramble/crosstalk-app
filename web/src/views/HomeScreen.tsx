@@ -90,7 +90,7 @@ export function HomeScreen() {
 
           {approvals.length > 0 && (
             <section style={{ marginTop: 22 }} aria-label="Waiting for you">
-              <h3 className="section-title">Waiting for you</h3>
+              <h3 className="section-title needs">Waiting for you<span className="n">{approvals.length}</span></h3>
               {approvals.map(({ a, machine }) => (
                 <div key={`${machine.key}/${a.id}`} className="waiting-item">
                   <div className="waiting-chat">

@@ -454,7 +454,8 @@ export class Spend {
     const budgets = this.budgets();
     const list = this.app.providers.accounts();
     const keys = new Set([...total.keys(), ...Object.keys(budgets)]);
-    for (const a of list) if (a.kind === "apikey" || a.kind === "endpoint") keys.add(`${a.provider}:${a.id}`);
+    // What Claude Duet costs is Claude's to say: nothing of it passes through here.
+    for (const a of list) if ((a.kind === "apikey" || a.kind === "endpoint") && a.provider !== "duet") keys.add(`${a.provider}:${a.id}`);
     const none = (): SpendTotals => ({ usd: 0, replies: 0, unpriced: 0, estimated: 0, inputTokens: 0, outputTokens: 0 });
     const rank = { apikey: 0, endpoint: 1, signin: 2 };
     return [...keys]

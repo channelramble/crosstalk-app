@@ -92,7 +92,7 @@ def run(output):
                 env = dict(clean_env(), HOME=directory, TMPDIR=directory, GDK_BACKEND="x11", GSK_RENDERER="cairo",
                            LIBGL_ALWAYS_SOFTWARE="1", WEBKIT_DISABLE_DMABUF_RENDERER="1", GTK_A11Y="none")
                 if scale == 200:
-                    env.update(ADW_DEBUG_HIGH_CONTRAST="1", GTK_THEME="HighContrast", LANGUAGE="ar", LANG="ar_EG.UTF-8")
+                    env.update(ADW_DEBUG_HIGH_CONTRAST="1", LANGUAGE="ar", LANG="ar_EG.UTF-8")
                 subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 1920x1400x24", "dbus-run-session", "--",
                                 "bash", "-ec", 'xsettingsd -c "$1" & m=$!; trap "kill $m" EXIT; sleep .5; shift; "$@"',
                                 "settings", config, sys.executable, "-B", __file__, str(scale), output],

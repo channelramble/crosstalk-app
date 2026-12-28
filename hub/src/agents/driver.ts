@@ -92,7 +92,8 @@ export interface TurnSink {
   usage(u: Partial<TurnUsage> & LedgerFigures): void;
   /** Report plan/rate-limit info observed during the turn. */
   rateLimit(u: Partial<UsageSnapshot>): void;
-  status(detail: string | null, state?: "thinking" | "working"): void;
+  /** `queued`: nobody works on it yet (a message waiting for Claude Duet to take it). */
+  status(detail: string | null, state?: "thinking" | "working" | "queued"): void;
   /** Persist provider session identifiers (Claude session id, Codex thread id, ...). */
   saveSession(patch: Record<string, unknown>): void;
   /** The agent is alive but has nothing to show (e.g. a keep-alive): resets the engine's stall watchdog. */

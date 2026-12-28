@@ -16,55 +16,33 @@
 // call written out as text and an empty answer are sent back (toolText.ts), and a reply that changed files and ran nothing
 // after is asked once to check them before it ends.
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, platform } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { settingsPath, serviceKeyWords, type ApprovalDecision, type ApprovalKind, type PermissionMode } from "@crosstalk/shared";
-import { endGroup } from "../util/process";
+import { dirname, join, resolve } from "node:path";
+import { settingsPath, serviceKeyWords, type ApprovalDecision, type ApprovalKind } from "@crosstalk/shared";
 import { discoverMcp } from "../browseros";
 import { RUN_DIR } from "../config";
 import { sameHost } from "../featherless";
-import { alwaysAllow, commandCovered } from "../mcp/always";
+import { alwaysAllow } from "../mcp/always";
 import { REFUSELESS_ORIGIN, challengePage, challengeWords, refuselessModel } from "../refuseless";
 import { newId } from "../util/ids";
 import { logger } from "../util/log";
 import { ALONGSIDE } from "./alongside";
 import { COMPACT_COMMAND, serviceCompactLimit, type AgentDriver, type DriverContext, type TurnInput, type TurnResult, type TurnSink } from "./driver";
-import { editText } from "./editMatch";
 import { textLimitHit } from "./limits";
 import { McpClient, type McpTool } from "./mcpClient";
+import { BROWSER_TOOLS, CARD_OUTPUT_CHARS, COMMAND_MAX_SECONDS, COMMAND_SECONDS, LIST_MAX, MODEL_OUTPUT_CHARS, OwnTools, READ_LINES, SEARCH_MAX, asks, clip, describe, hostOf, pageText, planCard, projectNotes, type BuiltinAllowed, type Need, type ProjectNote } from "./ownTools";
 import { EMPTY_ANSWER_NUDGE, TEXT_TOOL_CALL_GAVE_UP, TEXT_TOOL_CALL_NUDGE, textToolCallAt, withoutTextToolCall } from "./toolText";
 
 const log = logger("builtin");
+
+export { asks, clip, describe, pageText, projectNotes, type BuiltinAllowed, type ProjectNote };
 
 /**
  * The most model calls one reply may take (each tool round is one): enough for a long batch of work start to finish. A
  * reply past it stops and says so.
  */
 export const MAX_STEPS = 500;
-/** What a tool's output may put in front of the model at once: the start and the end, the middle cut. */
-const MODEL_OUTPUT_CHARS = 30_000;
-/** What a command's output may show on the phone (the activity card), from the end. */
-const CARD_OUTPUT_CHARS = 20_000;
-/** How long a command may run unless it asks for longer, and the most it may ask for. */
-const COMMAND_SECONDS = 120;
-const COMMAND_MAX_SECONDS = 1800;
-/** How often a running command says it's alive, whatever it prints: the engine ends a turn silent for 15 minutes. */
-const COMMAND_HEARTBEAT_MS = 60_000;
-/**
- * How long a command's output is still read after its shell has ended. Something it left running in the background can
- * hold the output open for hours, and the reply doesn't wait for that.
- */
-const OUTPUT_DRAIN_MS = 2000;
-/** Lines of a file one read gives, and characters of each line. */
-const READ_LINES = 2000;
-const READ_LINE_CHARS = 2000;
-/** Names one list gives, and lines one search gives. */
-const LIST_MAX = 500;
-const SEARCH_MAX = 200;
-/** What a fetched page may put in front of the model, and how many redirects it follows to get there. */
-const FETCH_CHARS = 40_000;
-const FETCH_REDIRECTS = 10;
 /** Messages a summary keeps as they were, at the end of the conversation; fewer when the service said it doesn't fit. */
 const KEEP_LAST = 8;
 const KEEP_LAST_WHEN_FULL = 2;
@@ -74,8 +52,6 @@ const SUMMARY_MESSAGE_CHARS = 4000;
 const SUMMARY_RETRIES = 3;
 /** BrowserOS neo's tools go to the model under this prefix, so they never clash with the agent's own. */
 const BROWSER_PREFIX = "browseros__";
-/** The most of the project's AGENTS.md / CLAUDE.md files that goes into the instructions (Codex's own cap is 32 KiB). */
-const PROJECT_NOTES_CHARS = 32_000;
 /** The longest a "busy, try again in N seconds" is waited out inside a reply, and how many times in a row. */
 const WAIT_MAX_SECONDS = 60;
 const WAITS = 6;
@@ -90,8 +66,6 @@ const MAX_CUT_OFFS = 3;
 const CUT_OFF_GAVE_UP = "The model's answers kept running into the output limit, so it was stopped and the work may not be finished. Send a message to let it carry on, or pick another model in this chat's settings.";
 /** The answer a tool call gets when it goes to the service with none kept: the hub stopped while it ran, or never heard how it ended. */
 const UNFINISHED = "Not known to have finished: Crosstalk stopped or restarted while this ran. It may have done part of its work, or may still be running. Check before repeating it.";
-/** BrowserOS neo in what's always allowed: all its tools, as OpenCode's grant names them. */
-const BROWSER_TOOLS = "browseros_*";
 /** What a reply that changed files and ran nothing after is told, the first time it would end. */
 export const CHECK_NUDGE = "You changed files and ran nothing after the last change. Run the project's own checks for what you changed, read git status and git diff, fix what fails, and then finish.";
 
@@ -121,21 +95,6 @@ export interface Saved {
   turns: { at: number; ids: string[] }[];
 }
 
-/**
- * What "Always allow" allowed in a chat, kept in the member's session (`builtinAllowed`), where the chat's settings list it
- * and take it back: file changes, tools (BROWSER_TOOLS), commands by the rules of mcp/always.ts (`git status:*`, or one
- * exact command), and the web hosts fetch_url may reach.
- */
-export interface BuiltinAllowed {
-  files?: boolean;
-  tools?: string[];
-  commands?: string[];
-  hosts?: string[];
-}
-
-/** What a tool needs before it runs, given the chat's permission setting. */
-type Need = "read" | "fetch" | "file" | "command" | "browser";
-
 /** How a summary went: made, too little yet to summarise, not made (too long for the model, or nothing came back), or the service's own answer instead. */
 type Compacted = "done" | "nothing" | "failed" | ServiceError;
 
@@ -164,35 +123,6 @@ class ServiceError extends Error {
   ) {
     super(message);
   }
-}
-
-/** Text cut to `max` characters: the start and the end, with a note where the middle went. */
-export function clip(text: string, max: number): string {
-  if (text.length <= max) return text;
-  const head = Math.floor(max / 3);
-  const tail = max - head;
-  return `${text.slice(0, head)}\n\n[… ${text.length - max} characters cut …]\n\n${text.slice(-tail)}`;
-}
-
-/** The host an address fetches from ("" for what isn't an address): the same reading of it fetchUrl uses, so a check can't be fooled. */
-function hostOf(url: string): string {
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return "";
-  }
-}
-
-/**
- * Whether an action asks the person first, under the chat's permission setting and what was always allowed. `what` is the
- * command, or the address of a fetch: reading a file asks nothing, so a fetch is how it would leave the machine.
- */
-export function asks(mode: PermissionMode, need: Need, allowed: BuiltinAllowed, what = ""): boolean {
-  if (mode === "full" || need === "read") return false;
-  if (need === "file") return mode === "ask" && !allowed.files;
-  if (need === "browser") return !allowed.tools?.includes(BROWSER_TOOLS);
-  if (need === "fetch") return !allowed.hosts?.includes(hostOf(what));
-  return !commandCovered(what, allowed.commands ?? []);
 }
 
 /** Roughly how many tokens messages come to, at four characters a token: what the service counts is known only once it has answered. */
@@ -416,52 +346,6 @@ const OWN_TOOLS = [
 
 const OWN_NEEDS: Record<string, Need> = { run_command: "command", read_file: "read", write_file: "file", edit_file: "file", list_files: "read", search_files: "read", fetch_url: "fetch", update_plan: "read" };
 
-/** One of the project's instruction files, as it goes into the agent's instructions. */
-export interface ProjectNote {
-  path: string;
-  text: string;
-}
-
-/**
- * The project's own instructions for agents, read the way Codex reads them: an AGENTS.md (else a CLAUDE.md) in each folder
- * from the project's root (the folder with .git) down to the working folder — only the working folder's own when it
- * isn't in a git project. At most PROJECT_NOTES_CHARS in all, the working folder's file kept whole first.
- */
-export function projectNotes(cwd: string, max = PROJECT_NOTES_CHARS): ProjectNote[] {
-  const dirs: string[] = [];
-  for (let dir = resolve(cwd); ; ) {
-    dirs.push(dir);
-    if (existsSync(join(dir, ".git"))) break;
-    const up = dirname(dir);
-    if (up === dir || dirs.length >= 16) {
-      dirs.splice(1);
-      break;
-    }
-    dir = up;
-  }
-  // Nearest first while cutting, so the working folder's own file keeps its room; then the root's first, as they read.
-  let left = max;
-  const kept: ProjectNote[] = [];
-  for (const dir of dirs) {
-    for (const name of ["AGENTS.md", "CLAUDE.md"]) {
-      const path = join(dir, name);
-      let text = "";
-      try {
-        if (statSync(path).isFile()) text = readFileSync(path, "utf8").trim();
-      } catch {
-        // Not there, or not readable: the next name.
-      }
-      if (!text) continue;
-      // One that doesn't fit at all is still named, so the agent knows to read it.
-      const shown = left < 400 ? `[Not included here, for length: read it with read_file ${path}]` : text.length > left ? `${text.slice(0, left)}\n[… cut here: read the rest with read_file ${path}]` : text;
-      kept.push({ path, text: shown });
-      left -= Math.min(shown.length, left);
-      break;
-    }
-  }
-  return kept.reverse();
-}
-
 /** The agent's standing instructions: where it is, what it has, how to work and how to write for a phone. */
 export function systemPrompt(o: { cwd: string; browser: boolean; notes?: string | null; now?: Date; project?: ProjectNote[] }): string {
   const now = o.now ?? new Date();
@@ -506,23 +390,6 @@ export function systemPrompt(o: { cwd: string; browser: boolean; notes?: string 
   }
   if (o.notes?.trim()) lines.push("", "# Notes for this chat", o.notes.trim());
   return lines.join("\n");
-}
-
-/** Plain text out of an HTML page: no scripts or styles, tags gone, entities read, blank runs closed up. */
-export function pageText(html: string): string {
-  return html
-    .replace(/<(script|style|noscript|svg)[\s\S]*?<\/\1>/gi, " ")
-    .replace(/<br\s*\/?>|<\/(p|div|li|h[1-6]|tr|section|article)>/gi, "\n")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/[ \t]+/g, " ")
-    .replace(/\n\s*\n\s*\n+/g, "\n\n")
-    .trim();
 }
 
 /** What a service said in an error body: its message, else the text as it came (never "[object Object]"), kept short. */
@@ -766,7 +633,7 @@ export class BuiltinDriver implements AgentDriver {
   /** Which of the member's conversations `saved` is: the id its session named, or null for a file under the member's own name. */
   private conversation: string | null = null;
   private abort: AbortController | null = null;
-  private child: ReturnType<typeof Bun.spawn> | null = null;
+  private readonly tools: OwnTools;
   /** A reply is running: what stopping it clears, unless a newer one has started since. */
   private running = false;
   /** Resolved when the newest reply has ended. */
@@ -803,6 +670,17 @@ export class BuiltinDriver implements AgentDriver {
     private readonly deps: BuiltinDeps = {},
   ) {
     this.kept = ctx.session;
+    this.tools = new OwnTools({
+      cwd: ctx.room.cwd,
+      env: ctx.env,
+      agent: "builtin",
+      asksFetch: (url) => asks(ctx.member.permissionMode, "fetch", this.allowed(), url),
+      fetch: deps.fetch,
+      heartbeatMs: deps.heartbeatMs,
+      changed: (path) => this.unchecked.add(path),
+      ran: () => this.unchecked.clear(),
+      closing: () => this.closing,
+    });
   }
 
   private get file(): string {
@@ -1362,6 +1240,8 @@ export class BuiltinDriver implements AgentDriver {
     const tool = browser.find((t) => toolName(t.name) === name);
     if (!tool && !(name in OWN_NEEDS)) return `There is no tool called ${name}.`;
     const need: Need = tool ? "browser" : OWN_NEEDS[name];
+    const refused = tool ? null : this.tools.refuses(name, args);
+    if (refused) return refused;
     const what = describe(name, args, this.ctx.room.cwd, tool?.name);
     const command = String(args.command ?? "");
     const url = String(args.url ?? "");
@@ -1397,7 +1277,7 @@ export class BuiltinDriver implements AgentDriver {
       sink.updateActivity(id, { appendDetail: shown >= CARD_OUTPUT_CHARS ? `${part}\n[… more output: the agent reads all of it …]` : part });
     };
     try {
-      const out = tool ? await this.browserCall(tool, args, signal) : await this.own(name, args, signal, progress, () => sink.heartbeat?.());
+      const out = tool ? await this.browserCall(tool, args, signal) : await this.tools.run(name, args, signal, progress, () => sink.heartbeat?.());
       sink.updateActivity(id, { status: out.failed ? "error" : "done", ...(need === "command" ? {} : { detail: clip(`${what.detail ? `${what.detail}\n\n` : ""}${out.text}`, CARD_OUTPUT_CHARS) }) });
       return out.text;
     } catch (e) {
@@ -1412,16 +1292,11 @@ export class BuiltinDriver implements AgentDriver {
    * date in place — ✓ done, ▸ in progress, · still to do.
    */
   private plan(a: Record<string, unknown>, sink: TurnSink): string {
-    const steps = (Array.isArray(a.steps) ? a.steps : [])
-      .map((x) => (x && typeof x === "object" ? (x as Record<string, unknown>) : {}))
-      .filter((x) => typeof x.step === "string" && x.step.trim())
-      .slice(0, 50);
-    if (!steps.length) return "The plan needs its steps: a list of {step, status}, status pending, in_progress or done.";
-    const mark = (x: Record<string, unknown>) => (x.status === "done" || x.status === "completed" ? "✓" : x.status === "in_progress" ? "▸" : "·");
-    const detail = steps.map((x) => `${mark(x)} ${String(x.step).trim()}`).join("\n");
-    if (this.planCard) sink.updateActivity(this.planCard, { detail });
-    else this.planCard = sink.activity({ kind: "plan", title: "Plan", detail, status: "done" });
-    return `Plan updated: ${steps.filter((x) => mark(x) === "✓").length} of ${steps.length} done.`;
+    const plan = planCard(a.steps);
+    if (!plan) return "The plan needs its steps: a list of {step, status}, status pending, in_progress or done.";
+    if (this.planCard) sink.updateActivity(this.planCard, { detail: plan.detail });
+    else this.planCard = sink.activity({ kind: "plan", title: "Plan", detail: plan.detail, status: "done" });
+    return plan.said;
   }
 
   /** One of BrowserOS neo's tools. A connection that broke is opened again once (the browser restarted). */
@@ -1436,190 +1311,6 @@ export class BuiltinDriver implements AgentDriver {
       this.browser = null;
       throw new Error(`BrowserOS neo didn't answer (${e instanceof Error ? e.message : e}). Is it still open?`);
     }
-  }
-
-  /** The agent's own tools. */
-  private async own(name: string, a: Record<string, unknown>, signal: AbortSignal, progress: (chunk: string) => void, alive: () => void): Promise<{ text: string; failed: boolean }> {
-    const cwd = this.ctx.room.cwd;
-    const at = (p: unknown) => {
-      const raw = String(p ?? "").trim() || ".";
-      const expanded = raw === "~" ? homedir() : raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw;
-      return isAbsolute(expanded) ? expanded : resolve(cwd, expanded);
-    };
-    switch (name) {
-      case "run_command":
-        return this.command(String(a.command ?? ""), Math.min(Math.max(Number(a.timeout_seconds) || COMMAND_SECONDS, 1), COMMAND_MAX_SECONDS), signal, progress, alive);
-      case "read_file": {
-        const path = at(a.path);
-        if (!existsSync(path)) return { text: `No such file: ${path}`, failed: true };
-        if (statSync(path).isDirectory()) return { text: `${path} is a folder: use list_files.`, failed: true };
-        const buf = readFileSync(path);
-        if (buf.subarray(0, 8000).includes(0)) return { text: `${path} is a binary file (${buf.length} bytes).`, failed: false };
-        // With LF line endings, the view edit_file matches against: a file's own endings are its business.
-        const lines = buf.toString("utf8").replaceAll("\r\n", "\n").split("\n");
-        const from = Math.max(Number(a.offset) || 1, 1);
-        const count = Math.min(Math.max(Number(a.limit) || READ_LINES, 1), READ_LINES);
-        const shown = lines.slice(from - 1, from - 1 + count).map((l, i) => `${from + i}\t${l.length > READ_LINE_CHARS ? `${l.slice(0, READ_LINE_CHARS)}…` : l}`);
-        const more = from - 1 + count < lines.length ? `\n[${lines.length} lines in all: read on with offset ${from + count}]` : "";
-        return { text: (shown.join("\n") || "(empty file)") + more, failed: false };
-      }
-      case "write_file": {
-        const path = at(a.path);
-        mkdirSync(dirname(path), { recursive: true });
-        const content = String(a.content ?? "");
-        const existed = existsSync(path);
-        writeFileSync(path, content);
-        this.unchecked.add(path);
-        return { text: `${existed ? "Replaced" : "Created"} ${path} (${content.split("\n").length} lines).`, failed: false };
-      }
-      case "edit_file": {
-        const path = at(a.path);
-        if (!existsSync(path)) return { text: `No such file: ${path}. Use write_file to create it.`, failed: true };
-        if (statSync(path).isDirectory()) return { text: `${path} is a folder, not a file.`, failed: true };
-        const old = String(a.old_string ?? "");
-        const now = String(a.new_string ?? "");
-        if (!old) return { text: "old_string is empty: say which text to replace.", failed: true };
-        if (old === now) return { text: "old_string and new_string are the same, so there is nothing to change.", failed: true };
-        const bytes = readFileSync(path);
-        const text = bytes.toString("utf8");
-        // Written back, whatever isn't UTF-8 would be damaged all through the file, far from the edit.
-        if (!Buffer.from(text).equals(bytes)) return { text: `${path} isn't UTF-8 text, so edit_file would damage it. Change it with run_command instead.`, failed: true };
-        const edit = editText(text, old, now, a.replace_all === true);
-        if (edit.result === "missing") return { text: `old_string isn't in ${path}. Read the file again and copy the exact text, spaces included.${edit.hint ? `\n\n${edit.hint}` : ""}`, failed: true };
-        if (edit.result === "several") return { text: `old_string appears ${edit.places} times in ${path}. Include more of the surrounding text to make it unique, or set replace_all.`, failed: true };
-        if (edit.result === "unchanged") return { text: `That edit leaves ${path} as it was. Line endings follow the file: to change them, write \\r in old_string or new_string.`, failed: true };
-        writeFileSync(path, edit.text);
-        this.unchecked.add(path);
-        return { text: `Edited ${path} (${edit.places === 1 ? "1 place" : `${edit.places} places`}).`, failed: false };
-      }
-      case "list_files":
-        return this.listFiles(at(a.path), typeof a.pattern === "string" ? a.pattern : "", signal);
-      case "search_files":
-        return this.search(String(a.pattern ?? ""), at(a.path), typeof a.glob === "string" ? a.glob : "", a.ignore_case === true, signal);
-      case "fetch_url":
-        return this.fetchUrl(String(a.url ?? ""), signal);
-    }
-    return { text: `There is no tool called ${name}.`, failed: true };
-  }
-
-  /**
-   * A command, in the chat's folder, with its output shown live on the phone and stopped at its time limit or on Stop. It
-   * says it's alive all the while, whatever it prints: a quiet build, or a test run that printed a lot early on, isn't a
-   * frozen agent. Only while its shell runs, though, which its time limit bounds: the engine's watchdog still catches
-   * anything else that hangs.
-   */
-  private async command(command: string, seconds: number, signal: AbortSignal, progress: (chunk: string) => void, alive: () => void): Promise<{ text: string; failed: boolean }> {
-    if (!command.trim()) return { text: "The command is empty.", failed: true };
-    const shell = process.env.SHELL && existsSync(process.env.SHELL) ? process.env.SHELL : existsSync("/bin/zsh") ? "/bin/zsh" : "/bin/sh";
-    // In a process group of its own: stopping only the shell would leave the rest of a list or a pipeline running.
-    const child = Bun.spawn([shell, "-lc", command], { cwd: this.ctx.room.cwd, env: { ...this.ctx.env, CROSSTALK_AGENT: "builtin" }, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
-    this.child = child;
-    this.unchecked.clear();
-    let out = "";
-    let timedOut = false;
-    let done = false;
-    // Not only while the shell lives: what ignored the first signal may well have outlived it.
-    const kill = () => endGroup(child.pid);
-    const timer = setTimeout(() => {
-      timedOut = true;
-      kill();
-    }, seconds * 1000);
-    signal.addEventListener("abort", kill, { once: true });
-    const heartbeat = setInterval(alive, this.deps.heartbeatMs ?? COMMAND_HEARTBEAT_MS);
-    const pump = async (stream: ReadableStream<Uint8Array>) => {
-      const decoder = new TextDecoder();
-      for await (const chunk of stream) {
-        // Read to its end even when nobody wants it: a closed pipe would end a server the command left running.
-        if (done) continue;
-        const t = decoder.decode(chunk, { stream: true });
-        out = (out + t).slice(-2_000_000);
-        progress(t);
-      }
-    };
-    const drained = Promise.all([pump(child.stdout as ReadableStream<Uint8Array>), pump(child.stderr as ReadableStream<Uint8Array>)]).then(
-      () => true,
-      () => true,
-    );
-    const code = await child.exited;
-    clearInterval(heartbeat);
-    clearTimeout(timer);
-    signal.removeEventListener("abort", kill);
-    if (this.child === child) this.child = null;
-    let drain: ReturnType<typeof setTimeout> | undefined;
-    const whole = await Promise.race([drained, new Promise<boolean>((resolve) => (drain = setTimeout(resolve, signal.aborted ? 0 : OUTPUT_DRAIN_MS, false)))]);
-    clearTimeout(drain);
-    done = true;
-    const held = whole || signal.aborted || timedOut ? "" : "\n[Something it left running in the background still holds its output open, so the rest of that output isn't read. Send the output of what runs in the background to a log file.]";
-    const end = timedOut ? `\n[Stopped after ${seconds} seconds.]` : signal.aborted ? (this.closing ? "\n[Stopped because Crosstalk restarted.]" : "\n[Stopped by the user.]") : `\n[exit code ${code}]`;
-    return { text: `${clip(out, MODEL_OUTPUT_CHARS - 400).trimEnd()}${end}${held}`, failed: timedOut || code !== 0 };
-  }
-
-  /** Files under a folder: ripgrep's list where it's installed, else a walk that skips .git and node_modules. */
-  private async listFiles(dir: string, pattern: string, signal: AbortSignal): Promise<{ text: string; failed: boolean }> {
-    if (!existsSync(dir)) return { text: `No such folder: ${dir}`, failed: true };
-    const rg = Bun.which("rg", { PATH: this.ctx.env.PATH ?? process.env.PATH });
-    let names: string[];
-    if (rg) {
-      const r = await run([rg, "--files", ...(pattern ? ["-g", pattern] : []), dir], signal);
-      names = r.split("\n").filter(Boolean);
-    } else {
-      names = [];
-      const walk = (d: string) => {
-        if (names.length > LIST_MAX * 4) return;
-        for (const e of readdirSync(d, { withFileTypes: true })) {
-          if (e.name === ".git" || e.name === "node_modules") continue;
-          const p = join(d, e.name);
-          if (e.isDirectory()) walk(p);
-          else names.push(p);
-        }
-      };
-      walk(dir);
-      if (pattern) {
-        const re = globRegex(pattern);
-        names = names.filter((n) => re.test(relative(dir, n)));
-      }
-    }
-    const shown = names.slice(0, LIST_MAX).map((n) => relative(this.ctx.room.cwd, n) || n);
-    return { text: (shown.join("\n") || "No files.") + (names.length > LIST_MAX ? `\n[${names.length} in all: narrow it with a pattern]` : ""), failed: false };
-  }
-
-  /** Lines matching a regular expression: ripgrep where it's installed, else grep. */
-  private async search(pattern: string, path: string, glob: string, ignoreCase: boolean, signal: AbortSignal): Promise<{ text: string; failed: boolean }> {
-    if (!pattern) return { text: "The pattern is empty.", failed: true };
-    const rg = Bun.which("rg", { PATH: this.ctx.env.PATH ?? process.env.PATH });
-    const argv = rg
-      ? [rg, "-n", "--no-heading", "--max-columns", "300", ...(ignoreCase ? ["-i"] : []), ...(glob ? ["-g", glob] : []), "-e", pattern, path]
-      : ["grep", "-rnE", ...(ignoreCase ? ["-i"] : []), ...(glob ? [`--include=${glob}`] : []), "--exclude-dir=.git", "--exclude-dir=node_modules", "-e", pattern, path];
-    const lines = (await run(argv, signal)).split("\n").filter(Boolean);
-    const shown = lines.slice(0, SEARCH_MAX).map((l) => (l.startsWith(this.ctx.room.cwd) ? l.slice(this.ctx.room.cwd.length + 1) : l));
-    return { text: (shown.join("\n") || "No matches.") + (lines.length > SEARCH_MAX ? `\n[${lines.length} matches in all: narrow the search]` : ""), failed: false };
-  }
-
-  private async fetchUrl(url: string, signal: AbortSignal): Promise<{ text: string; failed: boolean }> {
-    let u: URL;
-    try {
-      u = new URL(url);
-    } catch {
-      return { text: `${url} isn't a web address.`, failed: true };
-    }
-    if (u.protocol !== "http:" && u.protocol !== "https:") return { text: "Only http and https addresses can be fetched.", failed: true };
-    const stop = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
-    let res: Response;
-    for (let hops = 0; ; hops++) {
-      res = await this.get(u, { headers: { "user-agent": "Mozilla/5.0 (Crosstalk agent)", accept: "text/html,application/json,text/plain,*/*" }, signal: stop, redirect: "manual" });
-      const to = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
-      if (!to || hops >= FETCH_REDIRECTS) break;
-      // Raw bytes in the header come out one character each: put back as what they were.
-      const next = new URL(to.replace(/[\x80-\xff]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`), u);
-      if (next.protocol !== "http:" && next.protocol !== "https:") return { text: `${u.href} redirects to ${next.href}, which isn't an http or https address, so it wasn't followed.`, failed: true };
-      // What was approved, or always allowed, is one site: a redirect mustn't carry the address on to another unasked.
-      if (next.hostname !== u.hostname && asks(this.ctx.member.permissionMode, "fetch", this.allowed(), next.href)) return { text: `${u.href} redirects to ${next.href}, another site. Fetch that address to go on.`, failed: false };
-      u = next;
-    }
-    const type = res.headers.get("content-type") ?? "";
-    const body = await res.text();
-    const text = /html/i.test(type) ? pageText(body) : body;
-    return { text: `${res.status} ${res.statusText} · ${type || "unknown type"} · ${res.url}\n\n${clip(text, FETCH_CHARS)}`, failed: !res.ok };
   }
 
   async steer(text: string, messageIds?: string[]): Promise<boolean> {
@@ -1640,7 +1331,7 @@ export class BuiltinDriver implements AgentDriver {
 
   /** It runs inside the hub; only the command it is running is a process of its own. */
   pids(): number[] {
-    return this.child?.pid ? [this.child.pid] : [];
+    return this.tools.pids();
   }
 
   canEndWhenIdle(): boolean {
@@ -1660,11 +1351,7 @@ export class BuiltinDriver implements AgentDriver {
 
   async interrupt(): Promise<void> {
     this.abort?.abort();
-    try {
-      this.child?.kill("SIGTERM");
-    } catch {
-      // Already gone.
-    }
+    this.tools.stop();
     // Until the reply has ended, so a killed command's answer goes in before the next message, and what the reply used is
     // booked. A command gets its SIGKILL at 3 s; a run stuck past this doesn't hold anything up.
     await Promise.race([this.ended, Bun.sleep(3500)]);
@@ -1676,65 +1363,4 @@ export class BuiltinDriver implements AgentDriver {
     await this.browser?.client.close();
     this.browser = null;
   }
-}
-
-/** The card a tool call shows, and the words of its approval: what it does, in a line, and the detail under it. */
-export function describe(name: string, a: Record<string, unknown>, cwd: string, browserTool?: string): { title: string; detail: string } {
-  const rel = (p: unknown) => {
-    const s = String(p ?? "");
-    return isAbsolute(s) && s.startsWith(`${cwd}/`) ? s.slice(cwd.length + 1) : s || ".";
-  };
-  if (browserTool) {
-    const where = typeof a.url === "string" ? ` ${a.url}` : "";
-    const code = typeof a.code === "string" ? `\n\n${clip(a.code, CARD_OUTPUT_CHARS)}` : "";
-    const rest = Object.fromEntries(Object.entries(a).filter(([k]) => k !== "code" && k !== "session" && k !== "agentName"));
-    return { title: `BrowserOS neo: ${browserTool}${where}`, detail: `${Object.keys(rest).length ? JSON.stringify(rest, null, 2) : ""}${code}`.trim() };
-  }
-  switch (name) {
-    case "run_command": {
-      // Approve runs all of it, so a title with its middle cut has the whole command under it.
-      const command = String(a.command ?? "");
-      const title = clip(command, 200);
-      return { title, detail: title === command ? "" : command };
-    }
-    case "read_file":
-      return { title: `Read ${rel(a.path)}`, detail: "" };
-    case "write_file":
-      return { title: `Write ${rel(a.path)}`, detail: clip(String(a.content ?? ""), CARD_OUTPUT_CHARS) };
-    case "edit_file":
-      return { title: `Edit ${rel(a.path)}`, detail: `- ${clip(String(a.old_string ?? ""), CARD_OUTPUT_CHARS / 2).split("\n").join("\n- ")}\n+ ${clip(String(a.new_string ?? ""), CARD_OUTPUT_CHARS / 2).split("\n").join("\n+ ")}` };
-    case "list_files":
-      return { title: `List ${rel(a.path)}${a.pattern ? ` (${a.pattern})` : ""}`, detail: "" };
-    case "search_files":
-      return { title: `Search for ${String(a.pattern ?? "")}${a.path ? ` in ${rel(a.path)}` : ""}`, detail: "" };
-    case "fetch_url":
-      return { title: `Fetch ${String(a.url ?? "")}`, detail: "" };
-    case "update_plan":
-      return { title: "Plan", detail: "" };
-  }
-  return { title: name, detail: JSON.stringify(a) };
-}
-
-/** A glob (**, *, ?) as a regular expression over a path. */
-function globRegex(glob: string): RegExp {
-  const re = glob
-    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-    .replace(/\*\*\//g, "(?:.*/)?")
-    .replace(/\*\*/g, ".*")
-    .replace(/\*/g, "[^/]*")
-    .replace(/\?/g, "[^/]");
-  return new RegExp(`(^|/)${re}$`);
-}
-
-/** A helper command's output (ripgrep, grep): what it printed, stopped with the reply. */
-async function run(argv: string[], signal: AbortSignal): Promise<string> {
-  const child = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
-  const kill = () => child.kill();
-  signal.addEventListener("abort", kill, { once: true });
-  const timer = setTimeout(kill, 30_000);
-  const text = await new Response(child.stdout).text();
-  await child.exited;
-  clearTimeout(timer);
-  signal.removeEventListener("abort", kill);
-  return text.slice(0, 2_000_000);
 }

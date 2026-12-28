@@ -4,6 +4,7 @@ import { createPrivateKey, sign, type KeyObject } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { connect } from "node:http2";
 import type { PushPayload } from "./push";
+import type { WorkState } from "./workActivity";
 import { pushPayload, type SubscriptionKeys } from "./pushPayload";
 
 export type AppleRequest = { host: string; path: string; headers: Record<string,string>; body: string };
@@ -74,7 +75,8 @@ export class ApplePush {
     return "bearer " + this.jwt;
   }
 
-  async send(token: string, keys: SubscriptionKeys, note: PushPayload, topic: string) {
+  /** `topic`: what it's about (a newer one takes its place). `watch`: the token is the watch app's. */
+  async send(token: string, keys: SubscriptionKeys, note: PushPayload, topic: string, watch = false) {
     // APNs caps the whole JSON object at 4096 bytes, including base64 expansion.
     const encrypted = pushPayload(note, keys, 2750).toString("base64url");
     const withdrawal = "t" in note;
@@ -85,9 +87,22 @@ export class ApplePush {
     if (Buffer.byteLength(body) > 4096) throw Error("Notification too large");
     return this.transport({
       host:this.host, path:"/3/device/" + token, body,
-      headers:{authorization:this.authorization(),"apns-topic":this.settings.topic,"apns-collapse-id":topic,
+      headers:{authorization:this.authorization(),"apns-topic":this.settings.topic + (watch ? ".watchkitapp" : ""),"apns-collapse-id":topic,
         "apns-push-type":withdrawal ? "background" : "alert","apns-priority":withdrawal ? "5" : "10",
         "apns-expiration":String(Math.floor(Date.now()/1000)+86400),"content-type":"application/json"},
+    });
+  }
+
+  /** One change of a Live Activity, or its end (`state` null). Apple reads this one: it never has a name or a word of a chat. */
+  async activity(token: string, state: WorkState | null, staleS: number, urgent: boolean) {
+    const now = Math.floor(Date.now() / 1000);
+    const aps = state
+      ? { timestamp: now, event: "update", "content-state": state, "stale-date": now + staleS }
+      : { timestamp: now, event: "end", "dismissal-date": now };
+    return this.transport({
+      host: this.host, path: "/3/device/" + token, body: JSON.stringify({ aps }),
+      headers: { authorization: this.authorization(), "apns-topic": this.settings.topic + ".push-type.liveactivity", "apns-push-type": "liveactivity",
+        "apns-priority": urgent ? "10" : "5", "apns-expiration": String(now + staleS), "content-type": "application/json" },
     });
   }
 }

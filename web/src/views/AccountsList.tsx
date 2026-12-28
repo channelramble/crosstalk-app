@@ -3,7 +3,7 @@
 // Before this an account showed twice (a row under "AI services" saying "Press Sign in under Claude Code below", and
 // the agent card's own Accounts row a long scroll lower), with four different add buttons. What the rows say is
 // accountsList.ts; the dialogs and the hub calls behind every action are the ones Settings always had.
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type RefObject } from "react";
 import { ChevronRight, Cpu, Download, KeyRound, Loader2, LogIn, Plus, RefreshCw } from "lucide-react";
 import { CHAT_PROVIDERS, MULTI_ACCOUNT_PROVIDERS, PROVIDER_INFO, helpersOf, memberAccount, settingsPath, type AccountSpend, type AgentAccount, type ChatProvider, type LoginFlow, type Member, type Provider, type ProviderStatus, type Room, type ServicePlan, type ServiceTestResult } from "@crosstalk/shared";
 import { api, ApiError } from "../api";
@@ -25,6 +25,7 @@ import { AddServiceSheet, type SheetStart } from "./AddServiceSheet";
 import { InstallBox, noteStatus, useAgentInstall } from "./AgentInstall";
 import { FeatherlessPlanLine, FoundOnThisMachine, FundsLine } from "./AiServices";
 import { LimitDialog } from "./LimitDialog";
+import { DuetSection } from "./DuetSection";
 import { useMachineName } from "./MachinePicker";
 import { ServiceLines } from "./ServiceLines";
 import { ApiKeyAccountDialog, EndpointDialog, LoginDialog, startLogin } from "./SetupPage";
@@ -71,7 +72,11 @@ export function AccountsList() {
       )}
       {loading && none && !error && <p className="help">Loading accounts…</p>}
       {groups.map((g) => (
-        <Group key={g.id} group={g} status={g.agent ? providers[g.agent] : undefined} onUse={setFound} />
+        <Fragment key={g.id}>
+          {/* The agents first, then what else can answer. */}
+          {g.id === "services" && <DuetSection />}
+          <Group group={g} status={g.agent ? providers[g.agent] : undefined} onUse={setFound} />
+        </Fragment>
       ))}
       {found && <AddServiceSheet start={found} onClose={() => setFound(null)} />}
     </>

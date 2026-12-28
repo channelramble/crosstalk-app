@@ -367,6 +367,7 @@ export class Switches {
     };
     const account = text(b.account, "account", /^\S{1,100}$/) ?? DEFAULT_ACCOUNT;
     const to: Target = { provider, account, model: text(b.model, "model", /^\S{1,200}$/), effort: text(b.effort, "effort", /^[a-z]{2,12}$/) };
+    if (provider === "duet" && !this.app.duet.on) throw new HttpError(400, `Claude Duet's connector is off. Turn it on in ${settingsPath("agent-duet")} first.`);
     if (isServiceOnlyAgent(provider) ? !providers.endpointOf(provider, account) : !providers.hasAccount(provider, account)) throw new HttpError(400, isServiceOnlyAgent(provider) ? `${PROVIDER_INFO[provider].name} needs an account to run on: add one for it in ${settingsPath("ai-services")}.` : "That account doesn't exist for this agent");
     return { room, member, to };
   }

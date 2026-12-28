@@ -56,7 +56,7 @@ struct PushKey: Codable, Sendable {
     }
 }
 
-#if os(iOS)
+#if os(iOS) || os(watchOS)
 enum AppleKeys {
     static var group: String? {
         guard let name = Bundle.main.object(forInfoDictionaryKey: "CTPushGroup") as? String,

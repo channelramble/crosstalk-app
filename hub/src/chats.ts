@@ -135,6 +135,7 @@ export class Chats {
   private provider(p: unknown, account?: unknown): ServiceAgent {
     // Crosstalk's own agent and OpenCode run only on an AI service: a chat with one names one of its accounts.
     if (isServiceOnlyAgent(p)) {
+      if (p === "duet" && !this.app.duet.on) throw new HttpError(400, `Claude Duet's connector is off. Turn it on in ${settingsPath("agent-duet")}, then start the chat.`);
       if (typeof account !== "string" || !this.app.providers.endpointOf(p, account)) throw new HttpError(400, `${PROVIDER_INFO[p].name} needs an account to run on: add one for it in ${settingsPath("ai-services")}, then start the chat on it.`);
       return p;
     }

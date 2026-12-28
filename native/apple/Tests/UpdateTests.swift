@@ -49,25 +49,81 @@ import Testing
 }
 
 #if os(macOS)
-@MainActor @Test func openingSavedUpdateRequiresVerifiedBytesAndNativeIntent() throws {
-    let dir = URL.temporaryDirectory.appending(component: UUID().uuidString)
-    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
-    defer { try? FileManager.default.removeItem(at: dir) }
-    let copy = dir.appending(component: AppUpdate.name)
-    let bytes = Data("sample archive".utf8)
-    try bytes.write(to: copy)
-    let plain = SharedResource(copy, action: .save)
-    #expect(!plain.isMacUpdate)
-    #expect(!plain.matchesUpdate(copy))
-    let update = SharedResource(copy, action: .save, verifiedHash: AppUpdate.digest(SHA256.hash(data: bytes)))
-    #expect(update.matchesUpdate(copy))
-    let custom = dir.appending(component: "new name.zip")
-    try bytes.write(to: custom)
-    #expect(update.matchesUpdate(custom))
-    let renamed = dir.appending(component: "untrusted.command")
-    try bytes.write(to: renamed)
-    #expect(!update.matchesUpdate(renamed))
-    try Data("changed bytes".utf8).write(to: copy)
-    #expect(!update.matchesUpdate(copy))
+/// A small app of its own, signed the way a release without a certificate is.
+private func sampleApp(_ name: String, version: String, in folder: URL) throws -> URL {
+    let app = folder.appending(component: name, directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: app.appending(path: "Contents/MacOS"), withIntermediateDirectories: true)
+    try FileManager.default.copyItem(at: URL(filePath: "/usr/bin/true"), to: app.appending(path: "Contents/MacOS/Sample"))
+    let info: NSDictionary = ["CFBundleIdentifier": "app.crosstalk.sample", "CFBundleExecutable": "Sample",
+                              "CFBundlePackageType": "APPL", "CFBundleShortVersionString": version, "LSMinimumSystemVersion": "15.0"]
+    try info.write(to: app.appending(path: "Contents/Info.plist"))
+    try sh("/usr/bin/codesign", "--force", "--sign", "-", app.path)
+    return app
+}
+
+private func sh(_ program: String, _ arguments: String...) throws {
+    let process = Process()
+    process.executableURL = URL(filePath: program)
+    process.arguments = arguments
+    process.standardError = FileHandle.nullDevice
+    try process.run()
+    process.waitUntilExit()
+    #expect(process.terminationStatus == 0)
+}
+
+private func version(of app: URL) -> String? {
+    NSDictionary(contentsOf: app.appending(path: "Contents/Info.plist"))?["CFBundleShortVersionString"] as? String
+}
+
+@Test func aFetchedAppIsUnpackedCheckedAndSwappedIn() async throws {
+    let folder = URL.temporaryDirectory.appending(component: UUID().uuidString)
+    let applications = folder.appending(component: "Applications"), work = folder.appending(component: "Updates")
+    for part in [applications, work] { try FileManager.default.createDirectory(at: part, withIntermediateDirectories: true) }
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let installed = try sampleApp("Crosstalk.app", version: "1.0.0", in: applications)
+    let release = try sampleApp("Crosstalk.app", version: "1.1.0", in: folder)
+    let zip = work.appending(component: AppUpdate.name)
+    try sh("/usr/bin/ditto", "-c", "-k", "--keepParent", release.path, zip.path)
+
+    let new = try await SelfUpdate.unpack(zip, in: work, as: "app.crosstalk.sample", version: "1.1.0")
+    #expect(version(of: new) == "1.1.0")
+    #expect(!FileManager.default.fileExists(atPath: zip.path))
+    #expect(getxattr(new.path, "com.apple.quarantine", nil, 0, 0, 0) == -1)
+    // Another app, another version, or one that was changed after it was signed.
+    #expect(throws: SelfUpdate.Problem.self) { try SelfUpdate.check(new, as: "app.crosstalk.other", version: "1.1.0") }
+    #expect(throws: SelfUpdate.Problem.self) { try SelfUpdate.check(new, as: "app.crosstalk.sample", version: "1.2.0") }
+
+    let place = try SelfUpdate.replaceable(installed)
+    let old = try SelfUpdate.swap(new, place)
+    #expect(version(of: installed) == "1.1.0" && version(of: old) == "1.0.0")
+    // And back, as when the new one doesn't start.
+    _ = try SelfUpdate.swap(old, place)
+    #expect(version(of: installed) == "1.0.0")
+    try Data("changed".utf8).write(to: new.appending(path: "Contents/extra"))
+    #expect(throws: SelfUpdate.Problem.self) { try SelfUpdate.check(new, as: "app.crosstalk.sample", version: "1.1.0") }
+}
+
+@Test func anAppThatCantBeReplacedSaysWhy() throws {
+    for path in ["/private/var/folders/x/AppTranslocation/ABC/d/Crosstalk.app", "/Volumes/Crosstalk/Crosstalk.app", "/usr/bin/true"] {
+        #expect(throws: SelfUpdate.Problem.self) { try SelfUpdate.replaceable(URL(filePath: path)) }
+    }
+    #expect(throws: SelfUpdate.Problem.self) { try SelfUpdate.replaceable(URL(filePath: "/System/Applications/Calculator.app")) }
+}
+
+@MainActor @Test func anUpdateThatDidntStartIsSaidOnceAndNotTriedAgain() throws {
+    let name = "crosstalk-test-" + UUID().uuidString
+    let settings = try #require(UserDefaults(suiteName: name))
+    defer { settings.removePersistentDomain(forName: name) }
+    let folder = URL.temporaryDirectory.appending(component: name)
+    let updates = SelfUpdate(place: URL(filePath: "/usr/bin/true"), folder: folder, settings: settings)
+    #expect(updates.automatic && updates.message["step"] as? String == "none")
+    settings.set("9.9.9 v9.9.9", forKey: "update-tried")
+    updates.launched()
+    #expect(updates.message["step"] as? String == "failed" && updates.message["version"] as? String == "9.9.9")
+    let release = try #require(AppUpdate("v9.9.9"))
+    updates.offered(release, now: false)
+    #expect(updates.message["step"] as? String == "failed")
+    updates.automatic = false
+    #expect(updates.message["auto"] as? Bool == false)
 }
 #endif

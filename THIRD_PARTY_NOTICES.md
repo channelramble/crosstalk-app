@@ -19,6 +19,10 @@ at the end.
 | [Tauri](https://github.com/tauri-apps/tauri), in the menu bar app | MIT or Apache 2.0 | Tauri Programme within The Commons Conservancy |
 | [Bun](https://github.com/oven-sh/bun), which the hub's program is made with | MIT and [the licenses it lists](https://bun.com/docs/project/license) | Oven |
 
+The way in for Claude Duet's connector (`crosstalk-door`, from `hub/door`) is made with [Go](https://github.com/golang/go)
+and [Tailscale](https://github.com/tailscale/tailscale) (both BSD, 3 clauses) and the libraries those use. The whole list,
+with every license in full, is in [hub/door/licenses.txt](hub/door/licenses.txt), and `crosstalk-door --licenses` says it.
+
 The agents' marks in `web/src/agentMarks.tsx` (Claude Code, Codex, Muse Code, Antigravity CLI, Gemini CLI, OpenCode) come
 from [Lobe Icons](https://github.com/lobehub/lobe-icons) (`@lobehub/icons-static-svg`, MIT, 2023 LobeHub). The marks
 themselves are their companies' trademarks, used only to show which agent is which.

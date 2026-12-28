@@ -3,7 +3,7 @@ import { ScreenBar } from "../ScreenBar";
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { ArrowLeftRight, Clock, Copy, FastForward, History, MonitorSmartphone, Pencil, RotateCcw, Sparkles, SlidersHorizontal, Square, Undo2, X } from "lucide-react";
-import { DEFAULT_ACCOUNT, EFFORT_LABELS, OTHER_MODELS_WORK, PROVIDER_INFO, helperAtWork, isNoReadNowAgent, isNoRewindAgent, isServiceKeyRefusal, turnOrder, type Approval, type ChatProvider, type Member, type Message, type Room, type SignInNeed, type Turn } from "@crosstalk/shared";
+import { DEFAULT_ACCOUNT, EFFORT_LABELS, OTHER_MODELS_WORK, PROVIDER_INFO, helperAtWork, isDuet, isNoReadNowAgent, isNoRewindAgent, isServiceKeyRefusal, turnOrder, type Approval, type ChatProvider, type Member, type Message, type Room, type SignInNeed, type Turn } from "@crosstalk/shared";
 import { olderThan } from "../version";
 import { ApiError, api } from "../api";
 import { memberAccount, plansOf } from "../accounts";
@@ -415,7 +415,8 @@ export function ChatScreen({ room }: { room: Room }) {
   const effort = typeof member?.config?.effort === "string" ? member.config.effort : "";
   // The model by the name the chips under the message box give it ("Opus 5.5"), once the agent's list has it.
   const { catalog: headCatalog } = useCatalog(member && !group && member.provider !== "mock" ? member.provider : null, member ? memberAccount(member) : null);
-  const modelName = member && (member.resolvedModel ?? member.model) ? modelWord(member, headCatalog?.models ?? []) : null;
+  // Claude Duet's is picked in Duet, so there's none to name here.
+  const modelName = member && !isDuet(member.provider) && (member.resolvedModel ?? member.model) ? modelWord(member, headCatalog?.models ?? []) : null;
   // Which agent it is, the avatar and the message box say: the line has room for the model and the folder. A group
   // chat's line names its agents. An account you added is always named, the main one while another is signed in too: until
   // then there's nothing to tell apart.
@@ -1091,7 +1092,6 @@ function NotAnswered({ room, sentAt, label = "Not answered" }: { room: Room; sen
   return (
     <div className={`not-answered${entering ? " m-drop" : ""}`} role="status" onClick={(e) => e.stopPropagation()}>
       <span>{label}</span>
-      <span aria-hidden="true">·</span>
       <button className="btn small primary" disabled={asking} onClick={answer}>
         {asking ? "Asking…" : always ? "Try again" : "Answer now"}
       </button>

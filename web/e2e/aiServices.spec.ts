@@ -161,7 +161,7 @@ test("the list shows every account with its kind, status, models and what it cos
   ] });
   await expect(page.getByText("An account is who answers a chat: your Claude or ChatGPT plan, an API key, another service, or a model of your own.", { exact: true })).toBeVisible();
   // One list, under plain headings, with one Add.
-  await expect(page.locator(".acct-group .settings-heading")).toHaveText(["Claude Code", "Codex", "Other services", "Your own models"]);
+  await expect(page.locator(".acct-group .settings-heading")).toHaveText(["Claude Code", "Codex", "Claude Duet", "Other services", "Your own models"]);
   const kimi = row(page, "Codex · Kimi K3.1 Pro");
   await expect(kimi.getByText("api.moonshot.ai · runs with Codex", { exact: true })).toBeVisible();
   await expect(kimi.getByText("Not tested yet", { exact: true })).toBeVisible();

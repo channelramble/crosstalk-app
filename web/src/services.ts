@@ -1,7 +1,7 @@
 // What Settings → Accounts shows and sends for a service or a model of your own, as plain functions (the screens in
 // views/AccountsList.tsx and views/AddServiceSheet.tsx only draw it): reading a check, choosing the agent and models,
 // the body that saves the account, and the words under each row. accountsList.ts is the list itself.
-import { OPENCODE_VERSION, PROVIDER_INFO, SERVICE_MAX_MODELS, isServiceAgent, isServiceOnlyAgent, serviceAgentFor, serviceModelPick, serviceModelsKept, type AccountSpend, type AgentAccount, type Allowance, type ServiceAgent, type CatalogFilter, type CatalogModel, type CatalogName, type CatalogSearch, type ChatProvider, type LocalServer, type ModelCatalog, type Protocol, type Provider, type ProviderStatus, type ServiceFunds, type ServiceOnlyAgent, type ServiceTestResult, type TokenPrice } from "@crosstalk/shared";
+import { OPENCODE_VERSION, PROVIDER_INFO, SERVICE_MAX_MODELS, runsServices, isServiceOnlyAgent, serviceAgentFor, serviceModelPick, serviceModelsKept, type AccountSpend, type AgentAccount, type Allowance, type ServiceAgent, type CatalogFilter, type CatalogModel, type CatalogName, type CatalogSearch, type ChatProvider, type LocalServer, type ModelCatalog, type Protocol, type Provider, type ProviderStatus, type ServiceFunds, type ServiceOnlyAgent, type ServiceTestResult, type TokenPrice } from "@crosstalk/shared";
 import { costLabel } from "./money";
 import type { ServicePreset } from "./presets";
 
@@ -180,8 +180,8 @@ export function agentChoiceHelp(agents: ServiceAgent[], picked: ServiceAgent): s
 }
 
 /** The styles each agent can be given: Codex the Responses API, or Chat Completions through the hub's translator; Claude Code Messages. */
-/** Crosstalk's own agent and OpenCode speak Chat Completions to the service themselves. */
-const AGENT_PROTOCOLS: Record<ServiceAgent, Protocol[]> = { claude: ["messages"], codex: ["responses", "chat"], builtin: ["chat"], opencode: ["chat"] };
+/** Crosstalk's own agent and OpenCode speak Chat Completions to the service themselves. Claude Duet runs on no service but Claude. */
+const AGENT_PROTOCOLS: Record<ServiceAgent, Protocol[]> = { claude: ["messages"], codex: ["responses", "chat"], builtin: ["chat"], opencode: ["chat"], duet: [] };
 
 /**
  * What the saved account speaks for an agent: "chat" when the hub's translator is in between. A preset can pin one
@@ -478,7 +478,7 @@ export function saveBody(i: SaveInput): Record<string, unknown> {
  * check only ever says "ready", so a key the service refused, what their chats' replies send you here about, would never show).
  */
 export function testBody(a: AgentAccount): { baseUrl: string; accountId: string; provider?: ChatProvider; chatPath?: string } | null {
-  if (!isServiceAgent(a.provider) || a.kind !== "endpoint" || !a.endpoint) return null;
+  if (!runsServices(a.provider) || a.kind !== "endpoint" || !a.endpoint) return null;
   return { baseUrl: a.endpoint.baseUrl, accountId: a.id, ...(isServiceOnlyAgent(a.provider) ? {} : { provider: a.provider }), ...(a.endpoint.chatPath ? { chatPath: a.endpoint.chatPath } : {}) };
 }
 

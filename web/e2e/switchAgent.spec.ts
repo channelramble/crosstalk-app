@@ -40,10 +40,13 @@ test("hide a request, reach a usage limit, and let Codex continue in place", asy
   const size = page.viewportSize()!;
   for (const width of [390, 393]) {
     await page.setViewportSize({ width, height: 844 });
-    const ways = await page.locator(".limit-wait button").evaluateAll((all) => all.map((b) => b.getBoundingClientRect()).map((r) => ({ top: Math.round(r.top), height: r.height })));
-    expect(ways).toHaveLength(3);
-    expect(new Set(ways.map((w) => w.top)).size).toBe(1);
-    for (const w of ways) expect(w.height).toBeGreaterThanOrEqual(44);
+    // Coming from a computer's width, the list beside the chat goes a moment later.
+    await expect(async () => {
+      const ways = await page.locator(".limit-wait button").evaluateAll((all) => all.map((b) => b.getBoundingClientRect()).map((r) => ({ top: Math.round(r.top), height: r.height })));
+      expect(ways).toHaveLength(3);
+      expect(new Set(ways.map((w) => w.top)).size).toBe(1);
+      for (const w of ways) expect(w.height).toBeGreaterThanOrEqual(44);
+    }).toPass({ timeout: 5_000 });
   }
   await page.setViewportSize(size);
   await change.click();

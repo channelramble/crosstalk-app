@@ -17,6 +17,13 @@ struct Conversation: View {
     }
     private var customBack: Bool { modal || (chrome?.back != nil && chrome?.screen.id != "room") }
 
+    /// How wide a button beside the title is: the rest of the bar is the title's.
+    private static let button: CGFloat = 34
+    private static let phone = UIDevice.current.userInterfaceIdiom == .phone
+
+    /// The bar's symbols are plain, as on the web: the accent is for what's on or asks for something.
+    private var ink: Color { hub.themeColor("ink") ?? .primary }
+
     private func choose(_ act: String) {
         guard !covered else { return }
         hub.act(act)
@@ -32,10 +39,16 @@ struct Conversation: View {
             }
             Page(hub: hub, edgeToEdge: true)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // A phone on its side: the page goes on beside the camera, and its bar with it. It keeps what's read and
+                // pressed clear of there itself.
+                .ignoresSafeArea(.container, edges: Self.phone ? .horizontal : [])
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pageFrame = $0 }
+                // Over the page, so nothing in it jumps when the connection comes and goes.
+                .overlay(alignment: .top) { ConnectionNotes(hub).allowsHitTesting(!covered) }
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
-        .background(hub.themeColor("page"))
+        // Beside the camera too, when the phone lies on its side.
+        .background(hub.themeColor("page") ?? Color(uiColor: .systemBackground), ignoresSafeAreaEdges: .all)
         .background {
             if covered {
                 // The page also extends *behind* the glass. Give the bar an
@@ -52,25 +65,16 @@ struct Conversation: View {
             if let chrome {
                 ToolbarItem(placement: .principal) {
                     // A covered screen intentionally has no action IDs. Preserve its
-                    // title layout without retaining or dispatching the old action.
+                    // title without retaining or dispatching the old action.
                     if chrome.screen.titleAct != nil || (covered && menuScreen == chrome.screen.id) {
-                        Menu {
-                            Button("Rename chat", systemImage: "pencil") {
-                                guard !covered, let act = chrome.screen.titleAct, hub.chrome?.screen.titleAct == act else { return }
-                                hub.act(act)
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                heading(chrome)
-                                Image(systemName: "chevron.down.circle.fill")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                        }
+                        Button {
+                            guard !covered, let act = chrome.screen.titleAct, hub.chrome?.screen.titleAct == act else { return }
+                            hub.act(act)
+                        } label: { heading(chrome) }
                         .buttonStyle(.plain)
                         .allowsHitTesting(!covered)
                         .accessibilityHidden(covered)
+                        .accessibilityHint("Renames the chat")
                         .accessibilityShowsLargeContentViewer { expandedHeading(chrome) }
                     } else {
                         heading(chrome).accessibilityShowsLargeContentViewer { expandedHeading(chrome) }
@@ -85,32 +89,30 @@ struct Conversation: View {
                                 Image(systemName: "chevron.backward").font(.headline)
                                     .frame(minWidth: 30, minHeight: 40).accessibilityHidden(true)
                             } else if let back = chrome.back, !covered && customBack {
-                                Button(back.label) { hub.act(back.act) }
+                                Button(back.label, systemImage: "chevron.backward") { hub.act(back.act) }.font(.headline)
                             }
                             Actions(items: chrome.leading, covered: covered, pick: choose)
                         }
                         .labelStyle(.iconOnly)
+                        .tint(ink)
                         .allowsHitTesting(!covered)
                         .accessibilityHidden(covered)
                     }
                 }
-                if !chrome.trailing.isEmpty {
+                if !chrome.trailing.isEmpty || !chrome.more.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
-                        HStack(spacing: 14) {
-                            Actions(items: chrome.trailing, covered: covered, pick: choose)
+                        HStack(spacing: 0) {
+                            Actions(items: chrome.trailing, covered: covered, size: Self.button, pick: choose)
+                            if !chrome.more.isEmpty {
+                                Menu {
+                                    Actions(items: chrome.more, covered: covered, pick: choose)
+                                } label: {
+                                    Label("More", systemImage: "ellipsis").frame(width: Self.button, height: 44).contentShape(Rectangle())
+                                }
+                            }
                         }
                         .labelStyle(.iconOnly)
-                        .allowsHitTesting(!covered)
-                        .accessibilityHidden(covered)
-                    }
-                }
-                if !chrome.more.isEmpty {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Menu {
-                            Actions(items: chrome.more, covered: covered, pick: choose)
-                        } label: {
-                            Label("More", systemImage: "ellipsis")
-                        }
+                        .tint(ink)
                         .allowsHitTesting(!covered)
                         .accessibilityHidden(covered)
                     }
@@ -125,29 +127,12 @@ struct Conversation: View {
     }
 
     private func heading(_ chrome: Chrome) -> some View {
-        // Let the system scale the text. If both lines no longer fit in the
-        // navigation bar, keep the title and expose the subtitle to VoiceOver.
-        let subtitle = chrome.screen.subtitle ?? ""
-        let title = Text(chrome.screen.title).font(.headline)
-            .foregroundStyle(hub.themeColor("ink") ?? .primary)
-        return ViewThatFits(in: .vertical) {
-            if !subtitle.isEmpty {
-                VStack(spacing: 0) {
-                    title
-                    Text(subtitle).font(.caption)
-                        .foregroundStyle(hub.themeColor("ink2") ?? Color.primary.opacity(0.72))
-                }
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            // Keep the bar's own size environment. Imposing the full device
-            // setting here can put the title behind the Back button. Long
-            // presses show both lines at the user's chosen accessibility size.
-            title
-        }
-        .lineLimit(1)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(chrome.screen.title))
-        .accessibilityValue(Text(subtitle))
+        Heading(screen: chrome.screen, paint: hub.paint)
+            // The bar asks its title for its size once. A phone turned on its side has more room for it, and asks again.
+            .frame(idealWidth: Self.phone && chrome.screen.id == "room" ? pageFrame.width : nil)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(chrome.screen.title))
+            .accessibilityValue(Text(chrome.screen.subtitle ?? ""))
     }
 
     private func expandedHeading(_ chrome: Chrome) -> some View {
@@ -166,6 +151,46 @@ struct Conversation: View {
         Picker("Section", selection: Binding(get: { items.first { $0.on == true }?.act ?? "" }, set: choose)) {
             ForEach(items) { item in Text(item.label).tag(item.act) }
         }.pickerStyle(.segmented)
+    }
+}
+
+/// What this screen is. A chat has its agent's picture with its state, its name and the line below it in one capsule of
+/// glass. It fills the space between Back and the chat's own buttons and never goes under them: a long name ends in "…",
+/// as on the web.
+private struct Heading: View {
+    let screen: CrosstalkKit.Screen
+    let paint: Paint
+
+    var body: some View {
+        if screen.id == "room" {
+            HStack(spacing: 9) {
+                if let mark = screen.mark {
+                    AgentAvatar(marks: [mark], size: 30, dot: paint.state(screen.state), ground: paint["page"])
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    title.font(.system(size: 15, weight: .semibold))
+                    if let words = screen.subtitle, !words.isEmpty {
+                        Text(words).font(.system(size: 11.5)).foregroundStyle(paint["ink2"] ?? Color.primary.opacity(0.72))
+                    }
+                }
+                .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 7).padding(.trailing, 14)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Capsule())
+            // Behind it, not around it: glass tints what's drawn in it, and the picture keeps its own colours.
+            .background { Color.clear.modifier(GlassCapsule()) }
+        } else { title.font(.headline).lineLimit(1) }
+    }
+    private var title: Text { Text(screen.title).foregroundStyle(paint["ink"] ?? .primary) }
+}
+
+/// The system's glass, or the material its bars had before it.
+struct GlassCapsule: ViewModifier {
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26, *) { content.glassEffect(.regular.interactive(), in: .capsule) }
+        else { content.background(.thinMaterial, in: Capsule()) }
     }
 }
 

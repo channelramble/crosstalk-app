@@ -371,4 +371,4 @@ export const onTheme = subscribe;
 
 // A live system palette is transient. Saving it would replace the user's own choice.
 export const currentTheme = () => settings;
-export const applyNativePaint = (paint: Paint) => apply(paint);
+export const applyNativePaint = (paint: Paint | null) => apply(paint);

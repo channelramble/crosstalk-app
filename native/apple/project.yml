@@ -86,7 +86,7 @@ targets:
     templates: [Device]
     type: app-extension
     platform: iOS
-    sources: [Extensions/Widgets, Extensions/Common, PrivacyInfo.xcprivacy]
+    sources: [Extensions/Widgets, Extensions/Common, Kit/AgentTile.swift, PrivacyInfo.xcprivacy]
     settings:
       # A Live Activity works without an App Group. The optional groups.yml enables the other widgets.
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) CT_STANDALONE"

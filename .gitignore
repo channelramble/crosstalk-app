@@ -14,3 +14,6 @@ web/playwright-report/
 .crosstalk/
 .env
 .env.*
+
+# Keys are never part of the code: they have a branch of their own.
+/keys/

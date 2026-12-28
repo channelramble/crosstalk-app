@@ -48,11 +48,11 @@ export function ActivityBlock({ activities, live, statusUnknown = false, thinkin
     <details className={`activity${fresh}${tapped ? " m-tapped" : ""}`} open={startOpen ? true : undefined}>
       <summary onClick={() => setTapped(true)}>
         {live && running.length ? <Loader2 size={13} className="spin" /> : errors ? <CircleAlert size={13} color="var(--red)" /> : unconfirmed ? <Info size={13} /> : <CheckCircle2 size={13} color="var(--green)" />}
-        <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+        <span className="activity-said">
           {live && current ? current.title : summary(activities)}
           {!live && unconfirmed ? statusUnknown ? " · status unknown" : " · outcome not reported" : ""}
-          {errors ? ` · ${errors} failed` : ""}
         </span>
+        {errors > 0 && <span className="activity-failed">{errors} failed</span>}
         <ChevronRight size={13} className="activity-chevron" />
       </summary>
       <EntranceScope>

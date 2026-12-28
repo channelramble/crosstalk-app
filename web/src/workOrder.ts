@@ -18,7 +18,7 @@ export function workOrder(room: Room, members: Member[], turns: Turn[]) {
     if (m.id === builder?.id) return turn?.origin === "loop" || (turn?.origin == null && (turn?.hop ?? 0) > 0) ? "Improving" : "Building";
     return "Working";
   };
-  const steps = running.map((member) => ({ member, when: "Now", action: member.status === "approval" ? "Waiting for your approval" : role(member) }));
+  const steps = running.map((member) => ({ member, when: "Now", action: member.status === "approval" ? (member.statusDetail?.startsWith("Asks:") ? "Waiting for your answer" : "Waiting for your approval") : role(member) }));
   for (const member of queued) steps.push({ member, when: queued.length === 1 ? "Next" : "Queued", action: role(member) });
   let note = "";
   let round: number | null = null;

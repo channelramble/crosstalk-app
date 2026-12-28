@@ -1,19 +1,20 @@
 import { native } from "./nativeHost";
 import { AgentMark } from "./agentMarks";
-import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, isValidElement, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, ChevronDown, ChevronUp, Copy, Globe, Server, X } from "lucide-react";
-import { MEMORY_WAIT, PROVIDER_INFO, limitWaitWords, type Member, type Provider } from "@crosstalk/shared";
+import { DUET_WAITING, MEMORY_WAIT, PROVIDER_INFO, limitWaitWords, type Member, type Provider } from "@crosstalk/shared";
 import { SERVICE_COLOR, type ChatIdentity, type ServiceWhere } from "./chatIdentity";
-import { Attachment, FolderAttachment, ProjectFileLink, ProjectImage, isAttachmentUrl, isFolderUrl, isImageName } from "./views/Attachment";
+import { Attachment, FilePlace, FolderAttachment, ProjectFileLink, ProjectImage, isAttachmentUrl, isFolderUrl, isImageName } from "./views/Attachment";
 import { projectPath, urlTransform } from "./links";
 import { codeBlockView } from "./codeblock";
 import { layoutZoom, onZoom } from "./zoom";
 import { currentPosture, onPosture } from "./viewport";
 import { EntranceScope, fadeIn, leave } from "./motion";
 import { openedOver } from "./back";
+import { pullable } from "./sheetPull";
 import { useKeepFocus } from "./useKeepFocus";
 
 /** The room whose messages are being shown, so file links in them can download from its project folder. */
@@ -79,7 +80,7 @@ export function statusLabel(m: Member): string {
     case "idle":
       return "Ready";
     case "queued":
-      return m.statusDetail === MEMORY_WAIT ? MEMORY_WAIT : "Waiting for its turn";
+      return m.statusDetail === MEMORY_WAIT || m.statusDetail === DUET_WAITING ? m.statusDetail : "Waiting for its turn";
     case "thinking":
       return m.statusDetail ?? "Thinking…";
     case "working":
@@ -201,6 +202,8 @@ export function Dialog({ title, onClose, children, footer, wide, icon, dirty = f
     return discarding || dirty;
   };
   useEffect(() => openedOver(() => back.current()), []);
+  // On a phone, pulled down by its head.
+  useEffect(() => pullable(dialog.current!, () => request.current()), []);
   // Closing: this one goes in this commit; its copy slides away.
   useLayoutEffect(() => () => leave(overlay.current, "sheet", { part: ".dialog" }), []);
   // The next step's words (and title) fade in where the last ones were.
@@ -411,6 +414,19 @@ const markdownComponents: Components = {
   p: MarkdownParagraph,
   li: MarkdownListItem,
   pre: MarkdownCodeBlock,
+  td: MarkdownCell,
+  th: MarkdownHeadCell,
+  // In the direction of their own words: an Arabic list has its dots on the right, whatever the app's language is.
+  ul: ({ children, className }) => <ul dir="auto" className={className}>{children}</ul>,
+  ol: ({ children, className, start }) => <ol dir="auto" className={className} start={start}>{children}</ol>,
+  table: ({ children }) => <table dir="auto">{children}</table>,
+  blockquote: ({ children }) => <blockquote dir="auto">{children}</blockquote>,
+  h1: ({ children }) => <h1 dir="auto">{children}</h1>,
+  h2: ({ children }) => <h2 dir="auto">{children}</h2>,
+  h3: ({ children }) => <h3 dir="auto">{children}</h3>,
+  h4: ({ children }) => <h4 dir="auto">{children}</h4>,
+  h5: ({ children }) => <h5 dir="auto">{children}</h5>,
+  h6: ({ children }) => <h6 dir="auto">{children}</h6>,
 };
 
 /**
@@ -495,10 +511,74 @@ function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
   return <span>{label}</span>;
 }
 function MarkdownParagraph({ children }: { children?: ReactNode }) {
-  return <p>{highlight(children, useContext(MentionHandlesContext))}</p>;
+  const files = filesIn(children);
+  return (
+    <>
+      <p>
+        <FilePlace.Provider value={files.alone ? "line" : "words"}>{highlight(children, useContext(MentionHandlesContext))}</FilePlace.Provider>
+      </p>
+      <SpokenOf pictures={files.pictures} />
+    </>
+  );
 }
 function MarkdownListItem({ children }: { children?: ReactNode }) {
-  return <li>{highlight(children, useContext(MentionHandlesContext))}</li>;
+  const files = filesIn(children);
+  return (
+    <li className={files.alone && files.any ? "only-file" : undefined}>
+      <FilePlace.Provider value={files.alone ? "line" : "words"}>{highlight(children, useContext(MentionHandlesContext))}</FilePlace.Provider>
+      <SpokenOf pictures={files.pictures} />
+    </li>
+  );
+}
+
+/**
+ * The files a paragraph (or a list's line) links to: whether they stand there `alone`, with nothing else said, or among
+ * words. The `pictures` among words are shown under them, so the sentence stays one.
+ */
+function filesIn(children: ReactNode): { any: boolean; alone: boolean; pictures: string[] } {
+  let any = false, alone = true;
+  const pictures: string[] = [];
+  for (const node of Array.isArray(children) ? children : [children]) {
+    if (typeof node === "string") alone &&= !node.trim();
+    else if (isValidElement<{ href?: string }>(node)) {
+      if (node.type === MarkdownLink) {
+        const { href } = node.props;
+        any ||= isAttachmentUrl(href) || !!projectPath(href);
+        if (isImageName(isAttachmentUrl(href) ? href : projectPath(href))) pictures.push(href!);
+      } else if (node.type !== MarkdownImage && !(typeof node.type === "string" && /^(br|ul|ol|input)$/.test(node.type)) && node.type !== MarkdownParagraph) alone = false;
+    }
+  }
+  return { any, alone, pictures: alone ? [] : [...new Set(pictures)] };
+}
+
+/** The pictures the words above link to, small, side by side. */
+function SpokenOf({ pictures }: { pictures: string[] }) {
+  const roomId = useContext(RoomFilesContext);
+  if (!pictures.length) return null;
+  return (
+    <span className="spoken-of">
+      {pictures.map((href) => {
+        if (isAttachmentUrl(href)) return <Attachment key={href} url={href} bare />;
+        const path = roomId ? projectPath(href) : null;
+        return roomId && path ? <ProjectImage key={href} roomId={roomId} path={path} bare /> : null;
+      })}
+    </span>
+  );
+}
+
+/** How many characters a cell holds, formatting aside. */
+const lettersIn = (node: ReactNode): number =>
+  typeof node === "string" || typeof node === "number" ? String(node).length
+    : Array.isArray(node) ? node.reduce<number>((n, x) => n + lettersIn(x), 0)
+      : isValidElement<{ children?: ReactNode }>(node) ? lettersIn(node.props.children) : 0;
+/** A cell with more than a few words keeps some width, so a table on a phone scrolls sideways instead of standing on end. */
+const cellClass = (children: ReactNode) => (lettersIn(children) > 20 ? "long" : undefined);
+type CellProps = { children?: ReactNode; style?: CSSProperties };
+function MarkdownCell({ children, style }: CellProps) {
+  return <td className={cellClass(children)} style={style}>{children}</td>;
+}
+function MarkdownHeadCell({ children, style }: CellProps) {
+  return <th className={cellClass(children)} style={style}>{children}</th>;
 }
 
 const remarkPlugins = [remarkGfm];

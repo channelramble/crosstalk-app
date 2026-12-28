@@ -1,4 +1,4 @@
-import { claudeModelName, CHAT_PROVIDERS, EFFORT_LABELS, PROVIDER_INFO, heldWords, permissionInfo, type AgentDefaults, type ChatProvider, type Member, type ModelOption, type PermissionMode, type Provider } from "@crosstalk/shared";
+import { claudeModelName, CHAT_PROVIDERS, EFFORT_LABELS, PROVIDER_INFO, heldWords, permissionInfo, isDuet, type AgentDefaults, type ChatProvider, type Member, type ModelOption, type PermissionMode, type Provider } from "@crosstalk/shared";
 import { listedModel, sameModelId } from "./models";
 import { onlyFinishingHelpers } from "./sendNow";
 
@@ -27,9 +27,12 @@ export interface SheetAt {
 /** Agents whose helpers Crosstalk can hold to a model (Claude Code's subagents and workflows, Codex's spawned agents). */
 const WITH_HELPERS: Provider[] = ["claude", "codex"];
 
-/** An agent's own sections, in order. Helpers only where the agent has any; name and role only in a group chat. */
+/**
+ * An agent's own sections, in order. Helpers only where the agent has any; name and role only in a group chat. Claude
+ * Duet keeps no memory of a chat here (each message tells it what the chat was) and says nothing about usage.
+ */
 export function agentSections(provider: Provider, group: boolean): SectionId[] {
-  return ["answers", "may", ...(WITH_HELPERS.includes(provider) ? (["helpers"] as const) : []), "memory", ...(group ? (["agent"] as const) : [])];
+  return ["answers", "may", ...(WITH_HELPERS.includes(provider) ? (["helpers"] as const) : []), ...(isDuet(provider) ? [] : (["memory"] as const)), ...(group ? (["agent"] as const) : [])];
 }
 
 /** The sheet's top-level sections: a group chat's own comes first, "This chat" is always last. */
@@ -169,7 +172,8 @@ export function choiceWords(provider: ChatProvider, c: { model: string; effort: 
   const name = PROVIDER_INFO[provider].name;
   const def = models.find((m) => m.isDefault);
   // Found by the concrete name behind a model's id too: "Use these for new chats too" saves the one a chat runs.
-  const model = c.model ? listedModel(models, c.model)?.label ?? c.model : `${name}'s default model${def ? ` (${def.label})` : ""}`;
+  // Claude Duet's model is picked in Duet.
+  const model = isDuet(provider) ? null : c.model ? listedModel(models, c.model)?.label ?? c.model : `${name}'s default model${def ? ` (${def.label})` : ""}`;
   const effort = c.effort ? `${EFFORT_LABELS[c.effort] ?? c.effort}${opts.effortWord ? " effort" : ""}` : null;
   return [opts.account, model, effort, opts.permissions ? permissionInfo(provider, c.permissionMode).short : null].filter(Boolean).join(" · ");
 }

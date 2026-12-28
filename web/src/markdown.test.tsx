@@ -39,3 +39,23 @@ test("a malformed escape in an attachment link cannot crash the conversation", a
   expect(html).toContain("attachment-download");
   expect(html).toContain("broken");
 });
+
+test("a file among the words of a sentence stays a word, and one on a line of its own is a row", async () => {
+  const words = await render("Read the [plan](notes/plan.pdf) first.");
+  expect(words).toContain("file-word");
+  expect(words).not.toContain("<button");
+  expect(words).not.toContain("file-row");
+  const alone = await render("[plan](notes/plan.pdf)");
+  expect(alone).toContain("file-row");
+  expect(alone).not.toContain("file-word");
+  // In a list: a line that is a file and nothing else has no dot, one with words keeps it.
+  const list = await render("- [plan](notes/plan.pdf)\n- see [plan](notes/plan.pdf)");
+  expect(list).toContain('<li class="only-file"><span class="chat-attachment"><span class="file-row">');
+  expect(list).toContain("<li><span>see </span>");
+});
+
+test("a table's cell with more than a few words is marked, so it keeps some width on a phone", async () => {
+  const html = await render("| Bed | Plan |\n| :-- | --: |\n| North | Parsley **and** chives in partial shade |");
+  expect(html).toContain('<td style="text-align:left">North</td>');
+  expect(html).toContain('<td class="long" style="text-align:right">');
+});

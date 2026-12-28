@@ -25,7 +25,7 @@ import org.json.JSONObject
 internal fun deviceColors(): ColorScheme {
     val context = LocalContext.current
     val dark = isSystemInDarkTheme()
-    return if (Build.VERSION.SDK_INT >= 31) {
+    val scheme = if (Build.VERSION.SDK_INT >= 31) {
         if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     } else if (dark) darkColorScheme(
         primary = Color(0xFF83DBBD), onPrimary = Color(0xFF00382B),
@@ -38,23 +38,17 @@ internal fun deviceColors(): ColorScheme {
         surface = Color(0xFFF5FAF7), onSurface = Color(0xFF151D1A),
         surfaceContainer = Color(0xFFE9F1EB), surfaceContainerHigh = Color(0xFFE2ECE7),
     )
+    // The third colour is the one for what waits for the person: the same orange in every Crosstalk app.
+    return scheme.copy(tertiary = if (dark) Color(0xFFFFB45C) else Color(0xFF9A4A00))
 }
 
 internal fun isDark(colors: ColorScheme) = colors.surface.luminance() < 0.4f
 
-/** Keep the accent where it reads as text against the actual list background. */
-internal fun ColorScheme.headingColor(): Color {
-    val paper = background.luminance() + 0.05f
-    fun ratio(ink: Color): Float {
-        val text = ink.luminance() + 0.05f
-        return maxOf(paper, text) / minOf(paper, text)
-    }
-    return when {
-        ratio(primary) >= 4.5f -> primary
-        ratio(onBackground) >= 4.5f -> onBackground
-        ratio(Color.Black) > ratio(Color.White) -> Color.Black
-        else -> Color.White
-    }
+/** A chat's state in words has the state's colour, as on the web. */
+internal fun ColorScheme.stateColor(state: String) = when (state) {
+    "waiting" -> tertiary
+    "error" -> error
+    else -> onSurfaceVariant
 }
 
 private fun Color.hex() = "#%06X".format(toArgb() and 0xFFFFFF)
@@ -94,6 +88,7 @@ internal fun colorsFor(style: JSONObject?, base: ColorScheme): ColorScheme {
         secondary = accent, onSecondary = get("onAccent", base.onPrimary),
         secondaryContainer = lerp(sheet, accent, 0.16f), onSecondaryContainer = ink,
         outlineVariant = get("line", base.outlineVariant), error = get("danger", base.error),
+        tertiary = get("warn", base.tertiary),
     )
 }
 

@@ -202,7 +202,7 @@ private struct Workspace: View {
             }
         }
         .environmentObject(pages)
-        .modifier(ConnectionPanel(hub))
+        .modifier(ConnectionPanel(hub, notes: !(native && hub.list != nil)))
         .sheet(item: $resource) { item in
             ResourceSheet(item: item).ignoresSafeArea().onDisappear { item.finish() }
         }
@@ -228,6 +228,13 @@ private struct Workspace: View {
         .onOpenURL { url in
             if url.absoluteString == "crosstalk://compose" { presentNewChat() }
             else { hub.openLink(url) }
+        }
+        // The chat that's open on the watch.
+        .onContinueUserActivity("app.crosstalk.chat") { activity in
+            guard let room = activity.userInfo?["room"] as? String, let machine = activity.userInfo?["machine"] as? String else { return }
+            var link = URLComponents(string: "crosstalk://room/" + room)
+            link?.queryItems = [URLQueryItem(name: "machine", value: machine)]
+            if let url = link?.url { hub.openLink(url) }
         }
         .confirmationDialog("New chat", isPresented: $create) {
             if let list = hub.list { Actions(items: list.new) { hub.act($0) } }
@@ -315,13 +322,50 @@ extension Color {
     }
 }
 
+/// The page's colours as a value: a view that holds them is drawn again when they change. One that holds only the hub isn't.
+struct Paint: Equatable {
+    var mode = "", scheme = ""
+    var colors: [String: String] = [:]
+
+    subscript(_ key: String) -> Color? { mode == "theme" ? Color(hex: colors[key]) : nil }
+
+    /// What a chat's state is shown in, the same in every Crosstalk app: orange needs you, red failed, blue works,
+    /// grey waits, green is ready.
+    func state(_ state: String?) -> Color {
+        switch state {
+        case "waiting": self["warn"] ?? .orange
+        case "error": self["danger"] ?? .red
+        case "working": self["accent"] ?? .accentColor
+        case "queued": self["ink3"] ?? .secondary
+        default: self["good"] ?? .green
+        }
+    }
+}
+
 extension Hub {
-    func themeColor(_ key: String) -> Color? { look?.mode == "theme" ? Color(hex: look?.colors[key]) : nil }
+    var paint: Paint { look.map { Paint(mode: $0.mode, scheme: $0.scheme, colors: $0.colors) } ?? Paint() }
+    func themeColor(_ key: String) -> Color? { paint[key] }
 }
 
 private struct PairScreen: View {
     @ObservedObject var hub: Hub
     @State private var device = UIDevice.current.name
+    @FocusState private var field: Field?
+    private enum Field { case name, address, code }
+    private var isLink: Bool { hub.pairingAddress.contains("#pair=") }
+
+    private func connect() {
+        guard !hub.connecting, hub.readFailed || !hub.pairingAddress.isEmpty else { return }
+        field = nil
+        if hub.readFailed { hub.retry(); return }
+        hub.pairingName = device
+        if !hub.needsSave, isLink, let url = URL(string: hub.pairingAddress) {
+            hub.openLink(url)
+            return
+        }
+        Task { await hub.pair(address: hub.pairingAddress, code: hub.pairingCode) }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -334,15 +378,20 @@ private struct PairScreen: View {
                     }
                 }
                 Section {
+                    // The keyboard covers the button on a small iPhone: its own key goes on to the next field, and connects at the last.
                     TextField("This device’s name", text: $device).autocorrectionDisabled()
+                        .focused($field, equals: .name).submitLabel(.next).onSubmit { field = .address }
                     PairCode { url in hub.pairingName = device; hub.openLink(url) }
                     TextField("Computer address or pairing link", text: $hub.pairingAddress)
                         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .privacySensitive()
-                    if !hub.pairingAddress.contains("#pair=") {
+                        .focused($field, equals: .address).submitLabel(isLink ? .go : .next)
+                        .onSubmit { if isLink { connect() } else { field = .code } }
+                    if !isLink {
                         TextField("Pairing code", text: $hub.pairingCode)
                             .textInputAutocapitalization(.characters).autocorrectionDisabled()
                             .textContentType(.oneTimeCode)
+                            .focused($field, equals: .code).submitLabel(.go).onSubmit(connect)
                     }
                 } header: {
                     Text("Connect to Crosstalk")
@@ -351,15 +400,7 @@ private struct PairScreen: View {
                 }
                 .disabled(hub.connecting || hub.needsSave || hub.readFailed)
                 Section {
-                    Button {
-                        if hub.readFailed { hub.retry(); return }
-                        hub.pairingName = device
-                        if !hub.needsSave, hub.pairingAddress.contains("#pair="), let url = URL(string: hub.pairingAddress) {
-                            hub.openLink(url)
-                            return
-                        }
-                        Task { await hub.pair(address: hub.pairingAddress, code: hub.pairingCode) }
-                    } label: {
+                    Button(action: connect) {
                         if hub.connecting { ProgressView("Connecting…") }
                         else { Text(hub.readFailed ? "Try again" : hub.needsSave ? "Try saving again" : "Pair this device") }
                     }
@@ -369,6 +410,7 @@ private struct PairScreen: View {
                     if let error = hub.error { Text(error).foregroundStyle(.red) }
                 }
             }.navigationTitle("Crosstalk")
+            .scrollDismissesKeyboard(.interactively)
             .disabled(hub.connecting)
         }
     }

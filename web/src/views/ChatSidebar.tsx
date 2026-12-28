@@ -1,4 +1,5 @@
 import { displayFolderPath, native } from "../nativeHost";
+import { agentFacts } from "../native/agents";
 import type { ListInput } from "../native/list";
 import { useMessageSearch } from "../useMessageSearch";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
@@ -142,6 +143,7 @@ export function ChatSidebar({ drawer = false, byApp = false }: { drawer?: boolea
   const roomId = useStore((s) => s.roomId);
   const active = useStore((s) => s.active);
   const openRoom = useStore((s) => s.openRoom);
+  const openAgent = useStore((s) => s.openAgent);
   const setView = useStore((s) => s.setView);
   const hubScreen = useStore((s) => s.hub?.screen);
   const activate = useStore((s) => s.activate);
@@ -446,7 +448,8 @@ export function ChatSidebar({ drawer = false, byApp = false }: { drawer?: boolea
 
   if (byApp) return <NativeSidebar input={{
     waiting: rows.reduce((n, c) => n + (requests.get(c.machine.key)?.get(c.room.id)?.count || Number(isUnread(c.room))), 0),
-    query, setQuery, starters, create: setCreating, machines, activate, active, view, roomId, openRoom, setView,
+    query, setQuery, starters, create: setCreating, machines, activate, active, view, roomId, openRoom, setView, openAgent,
+    agents: agentFacts(machines.find((m) => m.key === active) ?? machines[0]),
     screen: hubScreen !== undefined, empty: q ? "No chats match." : loading ? "Loading chats…" : "No chats yet.",
     sections: sections.map(({ section, rows }) => {
       const fold = foldOf(section, rows);

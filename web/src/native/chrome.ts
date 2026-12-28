@@ -9,6 +9,8 @@ const icons: Record<string, string> = {
   "Chat settings": "sliders", Settings: "settings", "Watch the screen": "screen", "Show chats": "list",
   "New terminal": "terminal", "Team and permissions": "group", Cancel: "close", Close: "close", Save: "check",
 };
+/** What a chat's ⋯ offers, by the start of its command, with its picture. Not what's a tap away already (Stop, Approve). */
+const chatMenu: [string, string][] = [["find", "search"], ["rename", "edit"], ["pin.", "pin"], ["duplicate", "copy"], ["switch.", "refresh"]];
 const text = (el: Element | null) => el?.textContent?.trim().replace(/\s+/g, " ") || "";
 const buttonLabel = (b: HTMLButtonElement) => b.getAttribute("aria-label") || b.title || text(b);
 
@@ -22,7 +24,7 @@ export function observe(bar: Bar, changed: () => void) {
 
 /** `sheet`: what stands over this screen. The screen stays as it is behind it, with everything off but the way back. */
 export function describeChrome(bar: Bar, list: ChatList | undefined, actions: Actions,
-  options: { sheet?: Bar; byApp: boolean; chat: ChatCommand[]; open: (act: string) => void; rename?: () => void; share?: () => void; newChat?: () => void }): Chrome {
+  options: { sheet?: Bar; byApp: boolean; menubar?: boolean; chat: ChatCommand[]; open: (act: string) => void; rename?: () => void; share?: () => void; newChat?: () => void }): Chrome {
   const { id, el } = bar;
   const title = bar.title || text(el.querySelector(".chat-title-btn")) || text(el.querySelector(".titles h1")) || "Crosstalk";
   const subtitle = text(el.querySelector(".titles .sub"));
@@ -60,6 +62,11 @@ export function describeChrome(bar: Bar, list: ChatList | undefined, actions: Ac
   const create: Item[] = options.newChat ? [{ act: register("new", options.newChat), label: "New chat", key: "mod+n", icon: { name: "plus" } }] : [];
   const header = [...buttons, ...more.filter(i => !buttons.includes(i))];
   const commands = commandGroups(list, header, create, prefix, actions, options.chat, options.open, screen.titleAct);
+  // Without a menu bar, the ⋯ is where a chat's own commands are.
+  if (id === "room" && !options.menubar) more.unshift(...(commands.find(g => g.id === "chat")?.items ?? []).flatMap(i => {
+    const kind = chatMenu.find(([start]) => i.act.replace(prefix, "").startsWith(start));
+    return kind ? [{ ...i, icon: i.icon ?? { name: kind[1] } }] : [];
+  }));
   const chrome: Chrome = { t: "chrome", rev: 0, screen, back, leading: [], trailing, more, tabs, segments: [], commands, search: list?.search ?? null };
   const { sheet } = options;
   if (!sheet) return chrome;

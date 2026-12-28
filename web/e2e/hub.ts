@@ -59,11 +59,21 @@ const { CodexDriver } = await import("../../hub/src/agents/codex");
 registerDriver("claude", (ctx) => new ClaudeDriver(ctx, join(import.meta.dir, "../../hub/test/fixtures/fake-claude")));
 registerDriver("codex", (ctx) => new CodexDriver(ctx, join(import.meta.dir, "../../hub/test/fixtures/fake-codex-app")));
 const statePath = join(tmpdir(), "crosstalk-browser-state-8451.json");
-const app = new App({ dbPath: ":memory:", config: { port: 8451, host: "127.0.0.1", publicUrl: null, workspaceRoot: dir, maxHopsDefault: 5 } });
+// Claude Duet's way in is a stand-in that says what a test has it say, and so is Duet (screenControl's /duet/…): no test
+// opens anything to the internet or fetches the program for it.
+const { standInDoor, standInDuet } = await import("../../hub/test/fixtures/stand-in-duet");
+const door = standInDoor();
+const app = new App({
+  dbPath: ":memory:",
+  config: { port: 8451, host: "127.0.0.1", publicUrl: null, workspaceRoot: dir, maxHopsDefault: 5 },
+  duet: { door: { program: async () => door.program, lookup: async () => true }, jobs: { holdMs: 300 } },
+});
+const duet = standInDuet(() => ({ port: app.duet.port, key: app.duet.key() ?? "" }));
 const statuses = (["claude", "codex", "mock"] as Provider[]).map((provider) => ({ provider, installed: true, signedIn: true, version: "test", binPath: null, account: "Browser fixture", plan: "test", authMethod: null, error: null, checkedAt: Date.now() }));
 app.providers.which = (p) => p === "claude" || p === "codex" ? join(import.meta.dir, "../../hub/test/fixtures", p === "claude" ? "fake-claude" : "fake-codex-app") : null;
 app.providers.list = () => statuses;
-app.providers.models = async (provider) => ({ provider, live: true, models: [{ id: `${provider}-model`, label: `${provider} model`, isDefault: true, efforts: ["low", "high"] }] });
+const duetModels = app.providers.models.bind(app.providers);
+app.providers.models = async (provider, ...rest) => provider === "duet" ? duetModels(provider, ...rest) : ({ provider, live: true, models: [{ id: `${provider}-model`, label: `${provider} model`, isDefault: true, efforts: ["low", "high"] }] });
 app.providers.refreshAll = async () => statuses as never;
 app.providers.refreshUsage = async () => {};
 app.providers.refresh = async (provider) => statuses.find((s) => s.provider === provider)!;
@@ -114,6 +124,16 @@ const screenControl = Bun.serve({
       const events = screen.events.splice(0);
       return Response.json({ events, clients: screen.clients() }, { headers: cors });
     }
+    // The entrance says how it stands ({ state, url, … }); Duet asks for something ({ tool, args }), its first word a hello.
+    if (url.pathname === "/duet/door" && req.method === "POST") {
+      const { state, ...more } = (await req.json()) as { state: string };
+      door.says(state, more);
+      return Response.json({ ok: true }, { headers: cors });
+    }
+    if (url.pathname === "/duet/call" && req.method === "POST") {
+      const { tool, args } = (await req.json()) as { tool?: string; args?: unknown };
+      return Response.json(tool === "next_job" ? await duet.next() : tool ? await duet.call(tool, args) : await duet.ask("ping"), { headers: cors });
+    }
     if (url.pathname === "/paint" && req.method === "POST") {
       const b = (await req.json()) as { x: number; y: number; w: number; h: number; rgb: [number, number, number] };
       screen.paint(b.x, b.y, b.w, b.h, b.rgb);
@@ -131,6 +151,8 @@ async function close() {
   server.stop(true);
   screenControl.stop(true);
   screen.stop();
+  await app.duet.shutdown();
+  door.gone();
   await app.engine.shutdown();
   app.store.close();
   rmSync(dir, { recursive: true, force: true });

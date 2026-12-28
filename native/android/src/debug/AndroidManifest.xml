@@ -2,5 +2,7 @@
     <application>
         <provider android:name=".FixtureFolder" android:authorities="${applicationId}.fixture-folder"
             android:exported="false" />
+        <!-- The test's shell holds this permission. No app a person installs does. -->
+        <receiver android:name=".TryUpdate" android:exported="true" android:permission="android.permission.INSTALL_PACKAGES" />
     </application>
 </manifest>

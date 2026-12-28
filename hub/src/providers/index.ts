@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { settingsPath, accountBeside, accountToStartOn, isPlan, memberAccount, outUntil, DEFAULT_ACCOUNT, MULTI_ACCOUNT_PROVIDERS, PROVIDER_INFO, isServiceOnlyAgent, noSignInWords, type AgentAccount, type EndpointInfo, type EndpointProbe, type LoginFlow, type ModelCatalog, type ModelOption, type Provider, type Protocol, type ProviderStatus } from "@crosstalk/shared";
+import { DUET_ACCOUNT, runsServices, settingsPath, accountBeside, accountToStartOn, isPlan, memberAccount, outUntil, DEFAULT_ACCOUNT, MULTI_ACCOUNT_PROVIDERS, PROVIDER_INFO, isServiceOnlyAgent, noSignInWords, type AgentAccount, type EndpointInfo, type EndpointProbe, type LoginFlow, type ModelCatalog, type ModelOption, type Provider, type Protocol, type ProviderStatus } from "@crosstalk/shared";
 import type { App } from "../app";
 import { endpointOutputLimit } from "../agents/driver";
 import { HOME, HUB_VERSION, readSecrets, writeSecret } from "../config";
@@ -218,6 +218,11 @@ export function registerProvider(m: ProviderModule) {
 export function providerModule(p: Provider): ProviderModule | undefined {
   return modules.get(p);
 }
+
+/** Claude Duet's one "model": whatever is set there. */
+export const DUET_MODEL = "duet";
+/** What a job may tell it of the chat so far is a share of this (switchAgent.ts): far less than Claude holds. */
+const DUET_CONTEXT = 100_000;
 
 export class Providers {
   private statuses = new Map<Provider, ProviderStatus>();
@@ -490,7 +495,7 @@ export class Providers {
   /** Adds (or, given `id`, changes) an account that runs the agent on a model server of your own. */
   setEndpointAccount(p: Provider, input: { id?: string; label?: string; baseUrl: string; apiKey?: string | null; models: unknown; contextWindow?: unknown; protocol?: unknown; chatPath?: unknown; contexts?: unknown; extra?: unknown }): AgentAccount {
     // Crosstalk's own agent and OpenCode run only on AI services: they are their only accounts.
-    if (!API_KEY_PROVIDERS.includes(p) && !isServiceOnlyAgent(p)) throw new HttpError(400, `${PROVIDER_INFO[p]?.name ?? p} can't use your own models here`);
+    if (!runsServices(p)) throw new HttpError(400, `${PROVIDER_INFO[p]?.name ?? p} can't use your own models here`);
     const baseUrl = endpointAddress(input.baseUrl);
     // protocol, chatPath, contexts and extra: not given keeps what the account has (an older app doesn't know them), null takes them away.
     const changed = endpointFields(p, input);
@@ -527,8 +532,31 @@ export class Providers {
     return this.account(p, id);
   }
 
+  /**
+   * Claude Duet's one account: there while its connector is on (duet/index.ts), and after that as long as a chat still has
+   * Duet as its agent, so that chat can be read, switched to another agent, or go on once the connector is back.
+   */
+  keepDuet(on: boolean) {
+    const saved = this.saved();
+    const has = saved.some((a) => a.provider === "duet");
+    if (!on && has) {
+      try {
+        this.checkUnused("duet", DUET_ACCOUNT);
+        this.dropAccount("duet", DUET_ACCOUNT);
+      } catch {
+        // A chat still uses it.
+      }
+    } else if (on && !has) {
+      this.saveAccounts([...saved, { provider: "duet", id: DUET_ACCOUNT, label: PROVIDER_INFO.duet.name, kind: "endpoint", baseUrl: "https://claude.ai", models: [DUET_MODEL], contexts: { [DUET_MODEL]: DUET_CONTEXT }, protocol: "chat" }]);
+      this.accountStatus.set(`duet:${DUET_ACCOUNT}`, this.endpointStatus("duet", DUET_ACCOUNT));
+      this.emitAccount("duet", DUET_ACCOUNT);
+    }
+    void this.refresh("duet");
+  }
+
   /** A custom model counts as ready to use: there's no sign-in to check (a server that's down shows in the chat). */
   private endpointStatus(p: Provider, id: string): ProviderStatus {
+    if (p === "duet") return { ...this.blank(p), installed: true, signedIn: true, plan: "Works in Claude", authMethod: "connector", checkedAt: Date.now() };
     const a = this.saved().find((x) => x.provider === p && x.id === id);
     const bin = this.which(p);
     return { ...this.blank(p), installed: !!bin, binPath: bin, version: this.statuses.get(p)?.version ?? null, signedIn: true, account: a?.baseUrl ?? null, plan: "Your own model", authMethod: "endpoint", checkedAt: Date.now() };
@@ -782,6 +810,7 @@ export class Providers {
    * folder goes. False: it's removed, but the agent couldn't sign it out.
    */
   async removeAccount(p: Provider, id: string): Promise<boolean> {
+    if (p === "duet") throw new HttpError(409, `Claude Duet goes with its connector: switch that off in ${settingsPath("agent-duet")}.`);
     this.checkUnused(p, id);
     const a = this.account(p, id);
     let signedOut = true;
@@ -830,7 +859,7 @@ export class Providers {
   switchServiceAgent(from: Provider, id: string, to: unknown): AgentAccount {
     const ep = this.endpointOf(from, id);
     if (!ep) throw new HttpError(404, "That account isn't here any more");
-    if (!isServiceOnlyAgent(from) || !isServiceOnlyAgent(to) || from === to) throw new HttpError(400, "A service can only be moved between Crosstalk's agent and OpenCode.");
+    if (!isServiceOnlyAgent(from) || !isServiceOnlyAgent(to) || !runsServices(from) || !runsServices(to) || from === to) throw new HttpError(400, "A service can only be moved between Crosstalk's agent and OpenCode.");
     if (to === "opencode" && !this.which(to)) throw new HttpError(400, `OpenCode isn't installed on this machine yet. Install it under ${settingsPath("agent-opencode")} first.`);
     const there = this.saved().find((a) => a.provider === to && a.kind === "endpoint" && a.baseUrl === ep.baseUrl);
     const account = there
@@ -955,6 +984,14 @@ export class Providers {
       this.app.bus.emit({ t: "provider", status: st });
       return st;
     }
+    // Claude Duet works in Claude: "there" while its account is.
+    if (p === "duet") {
+      const has = this.saved().some((a) => a.provider === p);
+      Object.assign(st, { installed: has, signedIn: has });
+      this.statuses.set(p, st);
+      this.app.bus.emit({ t: "provider", status: st });
+      return st;
+    }
     const bin = this.which(p);
     this.pathCache.set(p, bin);
     if (bin) {
@@ -1055,6 +1092,8 @@ export class Providers {
   }
 
   private async askForModels(p: Provider, id: string, before: ModelCatalog | null): Promise<ModelCatalog> {
+    // Which model Duet works with, and how hard it thinks, is set in Duet.
+    if (p === "duet") return { provider: p, accountId: id, models: [{ id: DUET_MODEL, label: "As set in Duet", description: "Duet's own settings say which model it uses", efforts: [], defaultEffort: null, isDefault: true, contextWindow: DUET_CONTEXT }], live: true, error: null, checkedAt: Date.now() };
     const key = `${p}:${id}`;
     const mod = modules.get(p);
     const bin = this.which(p);

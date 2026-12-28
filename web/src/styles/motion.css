@@ -52,13 +52,14 @@
  * - Where an exit starts when it closed mid-entrance: `--m-from-x`, `--m-from-y` (% of its own size) and `--m-from-o`
  *   (how faded in it was; `--m-from-o-before` for its ::before). An exit's keyframes start from them.
  * - `.m-enter`: a part appearing on a screen that's already up (motion.ts `useEntrance()`): it rises in, or fades.
+ * - A sheet pulled down by its head (sheetPull.ts) follows the finger with an inline transform, its dim with `--dim`; its
+ *   exit starts there (`data-pulled`, % of its height).
  * - `[data-flip]`: a row motion.ts `FlipGroup` glides to its new place.
  * - Press feedback: add a selector to the two press lists below (and the reduce block's), and give it --press if it
  *   isn't a plain button (--press-icon for an icon-only button, --press-card for a row or a card).
  *
  * Not built yet (the motion spec of 2026-10-31 has them; each would follow these rules):
  * - Push and pop between screens (view transitions: only the old screen captured, so the new one takes taps at once).
- * - Swipe-to-dismiss sheets (a grabber, the head as the drag zone, velocity projection, rubber-banding).
  * - The transcript glide (the messages drawn offset by what just moved them, easing back), and with it the caret drawn
  *   inline: the caret still sits on a line of its own, so a reply's end still drops the chat about 20 px.
  * - Rows moving in Home's Recent list; ConnStrip and MacDialogStrip dropping in from behind the header; "Sending…",

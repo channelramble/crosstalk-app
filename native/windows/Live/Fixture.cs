@@ -141,6 +141,8 @@ internal sealed partial class Shell
 
     async Task CompareText(double expected)
     {
+        // The list scene picks Windows' own look. The app starts in Crosstalk's.
+        await WaitFor("window.ctPreview?.('list','light') === true");
         await WaitFor("window.ctPreview?.('chat','light') === true");
         double actual = new Windows.UI.ViewManagement.UISettings().TextScaleFactor;
         if (Math.Abs(actual - expected) > .02)
@@ -340,22 +342,20 @@ internal sealed partial class Shell
         var room = activeRoom;
         ReportConnection(new("", "Studio", "closed", true, room));
         using var cancel = new CancellationTokenSource();
-        var update = StartUpdate(cancel);
         using var line = new ProgressLine(transfers, "Saving Planting plan.pdf", cancel.Token);
         line.Reporter.Report(new TransferCount(310, 1000));
         await Until(() => reconnect.IsOpen && reconnect.ActualHeight > 0 && transfers.ActualHeight > 0);
         await Task.Delay(600);
         double bottom = 0;
-        foreach (var item in new FrameworkElement[] { header, reconnect, update, transfers, browserSlot })
+        foreach (var item in new FrameworkElement[] { header, reconnect, transfers, browserSlot })
         {
             double top = item.TransformToVisual(body).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
             if (item.ActualHeight < 1 || top + 1 < bottom) throw new InvalidDataException("Status rows overlap.");
             bottom = top + item.ActualHeight;
         }
         await Snapshot.SaveAsync(root, browser!, "a-windows-bars-light.png");
-        updates.Children.Remove(update);
         ReportConnection(new("", "Studio", "open", true, room));
-        Console.Error.WriteLine("Measured three separate status rows between the header and the page.");
+        Console.Error.WriteLine("Measured separate status rows between the header and the page.");
     }
 
     async Task CheckPaneLayout()
@@ -473,9 +473,9 @@ internal sealed partial class Shell
 
     async Task<bool> Audit()
     {
-        var heading = sidebar.MenuItems.OfType<NavigationViewItemHeader>().FirstOrDefault(h => Equals(h.Content, "Needs you"));
+        var heading = sidebar.MenuItems.OfType<NavigationViewItemHeader>().FirstOrDefault(h => h.Content is string words && words.StartsWith("Needs you"));
         bool missing = heading == null || SectionText(heading) is not
-            { Text: "Needs you", ActualWidth: > 0, ActualHeight: > 0, Visibility: Visibility.Visible, Opacity: > 0 };
+            { Text: "Needs you  1", ActualWidth: > 0, ActualHeight: > 0, Visibility: Visibility.Visible, Opacity: > 0 };
         if (missing) Console.Error.WriteLine("The Needs you header was not drawn.");
         var scan = await Scan(browser!);
         var matched = reference != null && scan.Matches(reference);
@@ -866,9 +866,10 @@ internal sealed partial class Shell
             if (!pending.length) return 0;
             const card = pending[0];
             const approve = card.querySelector('.a-actions button.primary:enabled');
+            // The card fades in. One that never gets there ends the wait.
             if (pending.length !== 1 || !card.innerText.includes('wants to run a command') ||
                 card.querySelector(':scope > .small')?.textContent.trim() !== 'make' ||
-                approve?.textContent.trim() !== 'Approve') return -1;
+                approve?.textContent.trim() !== 'Approve') return 0;
             window.fixtureApproved = true;
             return 3;
           }

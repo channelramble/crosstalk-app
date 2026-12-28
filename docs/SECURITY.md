@@ -17,6 +17,20 @@ keeps that to you.
 - **Wrong codes are limited per caller**: 20 in ten minutes, then that caller waits. Someone guessing can't lock you
   out.
 
+## The one part with a public address
+
+Only if you switch on [Claude Duet's connector](CLAUDE-DUET.md). Duet works on Anthropic's side, so it needs an address
+it can reach. Then:
+
+- **A device of its own in your Tailscale network** holds that address (Tailscale calls this Funnel). You let it in
+  yourself, on Tailscale's page. Behind it is one path, the connector, and nothing else of Crosstalk or the computer.
+- **Every call needs the key** you gave Claude, and has to come from an address Anthropic uses for this. Of a key that has
+  been in use for an hour, Crosstalk keeps only the fingerprint.
+- **The connector only does work for your own messages**: each call belongs to one message you wrote in one chat, works in
+  that chat's folder, and asks you in the chat what that chat's permissions say.
+- **Encryption ends on your computer.** Tailscale's relays pass the traffic on and can't read it.
+- Switching it off closes the address at once. **Remove** takes the device out of your network and forgets the key.
+
 ## What a web page elsewhere can't do
 
 A page on another site, open in your browser, can try to talk to addresses on your network. Crosstalk answers only:
@@ -39,8 +53,9 @@ drive chats that act without asking". A chat another machine's agent starts here
 
 ## What agents on the computer can't read
 
-Agents are real programs with real access. Crosstalk keeps Claude Code's file tools out of its own private files
-(the database, keys and saved sign-ins under `~/.crosstalk`), and those files are readable by your user only. An
+Agents are real programs with real access. Crosstalk keeps the file tools of Claude Code, OpenCode, Claude Duet and its
+own agent out of its private files (the database, keys and saved sign-ins under `~/.crosstalk`), and those files are
+readable by your user only. An
 agent with full access can still run any command: start chats in a project's folder, and give full access only where
 you'd give it to a person.
 
