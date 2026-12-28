@@ -1,7 +1,7 @@
 // The swipe back where the iPhone has none of its own. It has one wherever the app put a screen over another (a chat over
 // the list). A page of Settings is the page's own, so there the page follows the finger itself. In a chat, a code block or
 // a table that scrolls sideways takes the finger's movement even when it's at its start and has nothing more to show on
-// that side: a swipe back begun there goes back too, once the finger lets go.
+// that side: a swipe back begun there goes back too, once the finger lets go. Over a sheet it closes the sheet.
 
 import { reduced } from "../motion";
 
@@ -10,12 +10,14 @@ const ACROSS = 1.4;
 const SLOP = 10;
 /** The system's own swipe from the screen's edge. */
 const EDGE = 24;
-/** Where a finger moving across means something else. */
-const KEEPS = 'input[type="range"], textarea, select, canvas, video, audio, .xterm, [contenteditable], [data-no-swipe]';
+/** Where a finger moving across means something else (a switch is pushed over by some). */
+const KEEPS = 'input[type="range"], .switch, textarea, canvas, video, audio, .xterm, [contenteditable], [data-no-swipe]';
 
 export interface SwipeBack {
   /** What leads back from the screen that's on, if anything does; `system`: it has the phone's own swipe. */
   back(): { go: () => void; system: boolean } | null;
+  /** What closes this sheet, if a finger may. */
+  close(sheet: HTMLElement): (() => void) | null;
 }
 
 /** Whether letting go here goes back: far enough across, or a flick. */
@@ -36,8 +38,17 @@ export function swipeBack(screen: SwipeBack): () => void {
   const start = (e: TouchEvent) => {
     swipe = null;
     const target = e.target instanceof Element ? e.target : null;
-    const main = target?.closest<HTMLElement>(".main");
-    if (e.touches.length !== 1 || !target || !main || target.closest(KEEPS) || document.querySelector('[aria-modal="true"]')) return;
+    if (e.touches.length !== 1 || !target || target.closest(KEEPS)) return;
+    const sheet = target.closest<HTMLElement>('[aria-modal="true"]');
+    if (sheet) {
+      const side = sideways(target, sheet), close = screen.close(sheet);
+      if (!close || (side && side.scrollLeft > 0)) return;
+      const { clientX: x, clientY: y } = e.touches[0];
+      swipe = { x, y, on: false, by: 0, at: e.timeStamp, speed: 0, go: close, page: null };
+      return;
+    }
+    const main = target.closest<HTMLElement>(".main");
+    if (!main || document.querySelector('[aria-modal="true"]')) return;
     const way = screen.back();
     if (!way) return;
     const side = sideways(target, main);
@@ -45,7 +56,8 @@ export function swipeBack(screen: SwipeBack): () => void {
     if (side && side.scrollLeft > 0) return;
     const { clientX: x, clientY: y } = e.touches[0];
     if (way.system && (!side || x < EDGE)) return;
-    const page = way.system ? null : target.closest<HTMLElement>(".main > .page, .main > .scroll");
+    // Beside a page that's still on its way back into place, it's that page's as well.
+    const page = way.system ? null : target.closest<HTMLElement>(".main > .page, .main > .scroll") ?? (target === main ? main.querySelector<HTMLElement>(":scope > .page, :scope > .scroll") : null);
     if (!way.system && !page) return;
     swipe = { x, y, on: false, by: 0, at: e.timeStamp, speed: 0, go: way.go, page };
   };

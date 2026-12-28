@@ -13,9 +13,11 @@
 - **An Apple Watch app.** Your chats, requests and questions on the wrist: read, approve, answer, start a chat, or put
   Crosstalk on a watch face. It signs in through the iPhone app. Switched on in Settings, it also works without the iPhone
   near. [The guide](https://github.com/channelramble/crosstalk-app/blob/main/docs/APPS.md#apple-watch) has the steps.
-- **The iPhone app got a thorough going-over.** Chats no longer slide sideways. Swiping back works from anywhere in a chat and
-  in Settings. Pictures and files open with a tap, and a long press copies, saves or shares them. Tables, long lists and
-  headings read well on a small screen and with large text. The note that it's reconnecting no longer covers the buttons.
+- **The iPhone app got a thorough going-over.** Chats no longer slide sideways. A long press on words selects them, and
+  they no longer come off under your finger like a picture. Swiping back works from anywhere in a chat and in Settings,
+  and closes a sheet. Pictures and files open with a tap, and a long press copies, saves or shares them. Tables, long
+  lists and headings read well on a small screen and with large text. The note that it's reconnecting no longer covers
+  the buttons.
 - **On a request,** "Always allow …" sits next to Approve and Deny where there's room, and a waiting question says that it
   waits for your answer, not your approval.
 - **A message to Claude Duet** while it's busy with another chat tells you what to send it.

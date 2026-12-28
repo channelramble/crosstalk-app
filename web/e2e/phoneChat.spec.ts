@@ -51,6 +51,38 @@ test("a chat can't be pushed sideways, whatever is in it", async ({ page, reques
   } finally { await cleanup(); }
 });
 
+for (const finger of [true, false]) {
+  test(finger ? "selected words stay in their place on a phone" : "words dragged from the chat are never a file to attach", async ({ page, request, token }) => {
+    onPhones();
+    await page.addInitScript((coarse) => {
+      const ask = window.matchMedia.bind(window);
+      window.matchMedia = (q) => (q === "(pointer: coarse)" ? Object.defineProperty(ask(q), "matches", { value: coarse }) : ask(q));
+    }, finger);
+    const cleanup = await chat(page, request, token, ["Order the seeds in March, [from the list](https://example.org/seeds)."]);
+    try {
+      // What a system does with a long press on words, let go over the message box: some call the words a file.
+      const drag = (where: string) => page.locator(where).last().evaluate((el) => {
+        const from = el.matches("a") ? el : el.firstChild!;
+        const data = new DataTransfer();
+        data.items.add(new File(["Order the seeds"], "words", { type: "" }));
+        const send = (type: string, at: Node) => {
+          const e = new Event(type, { bubbles: true, cancelable: true });
+          Object.defineProperty(e, "dataTransfer", { value: data });
+          return at.dispatchEvent(e);
+        };
+        const lifts = send("dragstart", from);
+        if (lifts) for (const type of ["dragover", "drop"]) send(type, document.querySelector(".messages")!);
+        send("dragend", from);
+        return lifts;
+      });
+      expect(await drag(".msg.agent .md p")).toBe(!finger);
+      expect(await drag(".msg.agent .md a")).toBe(!finger);
+      await expect(page.getByText("Drop files or folders to attach them")).toHaveCount(0);
+      await expect(page.locator(".composer-files")).toHaveCount(0);
+    } finally { await cleanup(); }
+  });
+}
+
 test("a table keeps its words whole and scrolls by itself", async ({ page, request, token }) => {
   onPhones();
   const cleanup = await chat(page, request, token, [

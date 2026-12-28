@@ -635,6 +635,12 @@ public final class Hub: NSObject, ObservableObject {
             if (typeof json === 'string') window.webkit.messageHandlers.crosstalk.postMessage(json);
           };
           Object.defineProperty(window, 'crosstalkNative', { value: Object.freeze(host) });
+          if (host.platform === 'ios') document.addEventListener('DOMContentLoaded', () => {
+            // Up and down only. A page from before 0.18.0 let a finger push the whole chat sideways.
+            const rule = document.createElement('style');
+            rule.textContent = '.messages, .dialog-body { overflow-x: hidden !important; }';
+            document.head.append(rule);
+          }, {once:true});
           if (host.platform === 'macos') document.addEventListener('DOMContentLoaded', () => {
             // The console theme supplies its own bar under the Mac window controls.
             const rule = document.createElement('style');
@@ -1285,6 +1291,17 @@ extension Hub: WKNavigationDelegate, WKUIDelegate {
 #if os(iOS)
 @MainActor private final class KeyboardWebView: WKWebView {
     override var inputAccessoryView: UIView? { nil }
+
+    /// A long press on selected words picks them up to be dragged. An iPhone has nowhere to take them, and it took the
+    /// press from selecting and copying. An iPad keeps it, for other apps beside this one. WebKit sets this up again with
+    /// each new page, so it's looked at whenever the view is laid out.
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard traitCollection.userInterfaceIdiom == .phone else { return }
+        for view in scrollView.subviews {
+            for case let drag as UIDragInteraction in view.interactions where drag.isEnabled { drag.isEnabled = false }
+        }
+    }
 }
 #else
 @MainActor private final class WorkspaceWebView: WKWebView {

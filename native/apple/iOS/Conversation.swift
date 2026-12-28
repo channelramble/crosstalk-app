@@ -19,6 +19,14 @@ struct Conversation: View {
 
     /// How wide a button beside the title is: the rest of the bar is the title's.
     private static let button: CGFloat = 34
+    /// What a phone's bar leaves its title: all but Back and the capsule around the chat's own buttons, a gap beside each
+    /// and the margins. On its side the bar goes a little further out beside the camera than the page's words.
+    private func titleRoom(_ chrome: Chrome) -> CGFloat {
+        let camera = hub.webView.window?.safeAreaInsets.left ?? 0
+        let margin = max(16, camera - 24) - camera
+        let buttons = CGFloat(chrome.trailing.count + (chrome.more.isEmpty ? 0 : 1))
+        return max(44, pageFrame.width - 2 * margin - 56 - (buttons == 0 ? 0 : buttons * Self.button + 44))
+    }
     private static let phone = UIDevice.current.userInterfaceIdiom == .phone
 
     /// The bar's symbols are plain, as on the web: the accent is for what's on or asks for something.
@@ -128,8 +136,9 @@ struct Conversation: View {
 
     private func heading(_ chrome: Chrome) -> some View {
         Heading(screen: chrome.screen, paint: hub.paint)
-            // The bar asks its title for its size once. A phone turned on its side has more room for it, and asks again.
-            .frame(idealWidth: Self.phone && chrome.screen.id == "room" ? pageFrame.width : nil)
+            // The bar asks its title for its size once, and again when a phone turns on its side. After a swipe back that's
+            // let go halfway it takes that size as it is, so it has to be the room there really is.
+            .frame(idealWidth: Self.phone && chrome.screen.id == "room" ? titleRoom(chrome) : nil)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(chrome.screen.title))
             .accessibilityValue(Text(chrome.screen.subtitle ?? ""))

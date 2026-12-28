@@ -37,6 +37,7 @@ import "./styles/eras/shared.css";
 import "./styles/motion.css";
 import { App, bootApp } from "./App";
 import { candidate, native } from "./nativeHost";
+import { trackTextDrag } from "./textDrag";
 import { trackSegments, trackVisualViewport } from "./viewport";
 import { initZoom } from "./zoom";
 import { initTheme, lookReady } from "./themeDevice";
@@ -59,6 +60,8 @@ initZoom();
 initNavPlace();
 if (!candidate || !candidate.can?.includes("resizes")) trackVisualViewport();
 trackSegments();
+// Words stay in their place under a long press on a phone.
+trackTextDrag();
 // Exact springs where they run smoothly, and no smooth scrolling under Reduce Motion.
 initMotion();
 // Says when an account passes 80% of its spending limit.

@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { ChatList, Chrome, Host, ToPage, ToApp } from "@crosstalk/shared/native";
+import { SETTINGS_PAGES } from "@crosstalk/shared";
 import { test, expect } from "./fixtures";
 
 declare global {
@@ -761,6 +762,55 @@ test("dropped and pasted files, microphone refusal and dictated text stay in an 
     await dictate.click();
     await expect(input).toHaveValue("Repot the basil");
     await expect(files).toContainText("drop.txt");
+  } finally { await request.delete(HUB+"/api/rooms/"+room.id,{headers:headers(token)}); }
+});
+
+test("on an iPhone a swipe back works from anywhere on a page of Settings, and closes a sheet", async ({page,request,token}) => {
+  test.setTimeout(120_000);
+  const room = await (await request.post(HUB+"/api/chats",{headers:headers(token),data:{provider:"codex",name:"Balcony"}})).json();
+  /** A finger across the page at each of these places, let go or taken off the glass: where it did nothing. */
+  const swipe = (spots: { x: number; y: number }[], lets: "touchend" | "touchcancel") => page.evaluate(async ({ spots, lets }) => {
+    const nothing: string[] = [];
+    const at = (el: Element, type: string, x: number, y: number) => {
+      const e = new Event(type,{bubbles:true,cancelable:true});
+      Object.defineProperty(e,"touches",{value:type === lets ? [] : [{clientX:x,clientY:y}]});
+      el.dispatchEvent(e);
+    };
+    for (const { x, y } of spots) {
+      const el = document.elementFromPoint(x,y);
+      // A slider, a switch and a text box take the finger themselves.
+      if (!el || el.closest('input[type="range"], .switch, textarea')) continue;
+      at(el,"touchstart",x,y);
+      for (const by of [20,80,170]) { at(el,"touchmove",x+by,y); await new Promise(r => setTimeout(r,8)); }
+      if (lets === "touchcancel" && !document.querySelector("[data-swiped]")) nothing.push(`${el.tagName.toLowerCase()}.${[...el.classList].join(".")} in ${el.parentElement?.className} at ${x}, ${y}`);
+      at(el,lets,x+170,y);
+      while (lets === "touchcancel" && document.querySelector("[data-swiped]")) await new Promise(r => setTimeout(r,8));
+    }
+    return nothing;
+  }, { spots, lets });
+  try {
+    await launch(page,token);
+    for (const { id } of SETTINGS_PAGES) {
+      await send(page,{t:"go",url:"#/settings/"+id});
+      await expect.poll(async () => (await last(page,"chrome"))?.back?.label).toBe("Back to Settings");
+      const tall = await page.locator(".main > .page").evaluate(el => el.scrollHeight);
+      for (let top = 0; top < tall; top += 700) {
+        await page.locator(".main > .page").evaluate((el,top) => { el.scrollTop = top; }, top);
+        const spots = [90,220,350,480,610,740].flatMap(y => [8,120,300].map(x => ({ x, y })));
+        expect(await swipe(spots,"touchcancel"),id).toEqual([]);
+      }
+      await swipe([{ x: 120, y: 300 }],"touchend");
+      await expect.poll(async () => { const now = await last(page,"chrome"); return [now?.screen.title,now?.back ?? null]; }).toEqual(["Settings",null]);
+    }
+    await send(page,{t:"go",url:"#/room/"+room.id});
+    await screen(page,"room");
+    await act(page,(await last(page,"chrome"))!.trailing.find(i => i.label === "Chat settings")!.act);
+    await covered(page);
+    const sheet = page.getByRole("dialog");
+    const box = (await sheet.locator(".dialog-head").boundingBox())!;
+    await swipe([{ x: 60, y: box.y + 200 }],"touchend");
+    await expect(sheet).toHaveCount(0);
+    await screen(page,"room");
   } finally { await request.delete(HUB+"/api/rooms/"+room.id,{headers:headers(token)}); }
 });
 

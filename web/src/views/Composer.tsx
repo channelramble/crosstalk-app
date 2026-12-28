@@ -11,6 +11,7 @@ import { Dialog, MemberAvatar, useAutosize, useIsMobile, useTouchScreen, useMedi
 import { ApprovalCard } from "./ApprovalCard";
 import { Arrive, WorkingPanel } from "./WorkingPanel";
 import { droppedItems, formatBytes, pickedFolderFiles, toFolders, uuid, type FolderFile, type PendingFile, type PendingFolder } from "../folders";
+import { draggingWords } from "../textDrag";
 import { makeZip } from "../zip";
 import { UPLOAD_FAILED, deskFor, dropEmptyDesk, keepWaitingCount, type AttachmentDesk, type BoxOnScreen, type Job } from "../jobs";
 import { recipientPreview } from "../teamwork";
@@ -487,7 +488,8 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
   useEffect(() => {
     const screen = wrap.current?.closest<HTMLElement>(".main") ?? wrap.current;
     if (!screen) return;
-    const files = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
+    // A system may call selected words of this page a file: they're words, and nothing to attach.
+    const files = (e: DragEvent) => !draggingWords() && !!e.dataTransfer?.types.includes("Files");
     const over = (e: DragEvent) => {
       if (!files(e)) return;
       e.preventDefault();

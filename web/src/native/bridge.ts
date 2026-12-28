@@ -477,6 +477,11 @@ export function start(host: Host) {
       const button = [...bar.el.querySelectorAll<HTMLButtonElement>("button")].find(b => /^Back/.test(b.getAttribute("aria-label") ?? "") && !b.disabled);
       return button ? { go: () => button.click(), system: false } : null;
     },
+    close(sheet) {
+      if (!look.draws("bar") || innerWidth > 700) return null;
+      const close = sheet.querySelector<HTMLButtonElement>(":scope > .dialog-head > button:last-child");
+      return close && !close.disabled ? () => close.click() : null;
+    },
   });
   booting = false;
   incoming.forEach(receive);
