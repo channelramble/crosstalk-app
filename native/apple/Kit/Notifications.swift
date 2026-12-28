@@ -361,19 +361,24 @@ import AppKit
         }
     }
 
-    nonisolated public func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification)
-        async -> UNNotificationPresentationOptions {
-        if notification.request.content.sound == nil, notification.request.content.userInfo["ctID"] != nil {
-            return [.list]
-        }
-        return [.list, .banner, .sound]
+    // Not the async forms of these two: they end on a thread of their own, and iOS closes an app that says it's done
+    // with a tapped notification anywhere but on the main thread.
+    nonisolated public func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                                   withCompletionHandler show: @escaping (UNNotificationPresentationOptions) -> Void) {
+        let content = notification.request.content
+        show(content.sound == nil && content.userInfo["ctID"] != nil ? [.list] : [.list, .banner, .sound])
     }
 
-    nonisolated public func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard let route = Self.route(for: response.notification.request) else { return }
+    nonisolated public func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                                   withCompletionHandler done: @escaping () -> Void) {
+        let route = Self.route(for: response.notification.request)
         let id = response.actionIdentifier
         let text = (response as? UNTextInputNotificationResponse)?.userText
-        await respond(to: route, id: id, text: text)
+        nonisolated(unsafe) let done = done
+        Task { @MainActor in
+            if let route { await respond(to: route, id: id, text: text) }
+            done()
+        }
     }
 
     private func failure(_ title: String, body: String, route: NoteRoute?) async {
@@ -480,8 +485,13 @@ import AppKit
     }
 
     #if os(iOS)
+    public static let refreshTask = "app.crosstalk.ios.refresh"
+    /// The app has said what runs in the background. iOS ends an app that asks for it before that.
+    public static var canRefresh = false
+
     private func scheduleRefresh(beforeRead: Bool = false) {
-        let id = "app.crosstalk.ios.refresh"
+        guard Self.canRefresh else { return }
+        let id = Self.refreshTask
         BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: id)
         guard enabled, beforeRead || !machines.isEmpty else { return }
         let request = BGAppRefreshTaskRequest(identifier: id)

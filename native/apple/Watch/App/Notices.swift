@@ -95,17 +95,26 @@ import WatchKit
         (request.content.userInfo["route"] as? Data).flatMap { try? JSONDecoder().decode(NoteRoute.self, from: $0) }
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+    // Not the async forms of these two: they end on a thread of their own, and the system wants to hear it on the main one.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler show: @escaping (UNNotificationPresentationOptions) -> Void) {
         let room = Self.route(notification.request)?.room
-        return await MainActor.run {
-            if case .chat(_, let open)? = Model.shared.path.last, open == room { return [] }
-            return [.list, .banner, .sound]
+        nonisolated(unsafe) let show = show
+        Task { @MainActor in
+            if case .chat(_, let open)? = Model.shared.path.last, open == room { show([]) } else { show([.list, .banner, .sound]) }
         }
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard let route = Self.route(response.notification.request) else { return }
-        await answer(route, response.actionIdentifier, (response as? UNTextInputNotificationResponse)?.userText)
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler done: @escaping () -> Void) {
+        let route = Self.route(response.notification.request)
+        let action = response.actionIdentifier
+        let text = (response as? UNTextInputNotificationResponse)?.userText
+        nonisolated(unsafe) let done = done
+        Task { @MainActor in
+            if let route { await answer(route, action, text) }
+            done()
+        }
     }
 
     private func answer(_ route: NoteRoute, _ action: String, _ text: String?) async {

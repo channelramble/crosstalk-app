@@ -47,9 +47,12 @@ public final class WatchLink: NSObject, WCSessionDelegate, Sendable {
     private struct Trouble: Encodable, Error { let error: String }
 
     @MainActor private static func answer(_ data: Data) async -> Data {
-        // The watch may have woken the app for this: it stays awake until it's answered.
-        let time = UIApplication.shared.beginBackgroundTask()
-        defer { UIApplication.shared.endBackgroundTask(time) }
+        // The watch may have woken the app for this: it stays awake until it's answered, or until iOS wants the time back.
+        // An app that holds on to it then is closed.
+        var time = UIBackgroundTaskIdentifier.invalid
+        func rest() { UIApplication.shared.endBackgroundTask(time); time = .invalid }
+        time = UIApplication.shared.beginBackgroundTask { rest() }
+        defer { rest() }
         do {
             let ask = try JSONDecoder().decode(Ask.self, from: data)
             // Not readable before the first unlock: the computers are there all the same.
