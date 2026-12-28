@@ -66,6 +66,14 @@ test("the manifest only advertises sizes supported by the installer", () => {
   }
 });
 
+test("a release waits for the Mac's and iPhone's apps when GitHub had no Mac to build them on", () => {
+  const publish = jobs.publish as unknown as { needs: string[]; if: string };
+  for (const job of ["hub-app", "macos", "ios"]) {
+    expect(publish.needs).toContain(job);
+    expect(publish.if).toContain(`needs.${job}.result != 'cancelled'`);
+  }
+});
+
 test("only the signer handles Android secrets and only publish can write to a release", () => {
   const keys = ["ANDROID_KEYSTORE","ANDROID_KEYSTORE_PASSWORD"];
   const signer = jobs["android-sign"];

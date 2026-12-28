@@ -323,8 +323,12 @@ jobs:
         run: echo "complete=yes" >> "$GITHUB_OUTPUT"
 
   publish:
-    needs: [build, collect]
-    if: ${{ !cancelled() && needs.build.result == 'success' && github.ref_type == 'tag' }}
+    needs: [build, hub-app, macos, ios, collect]
+    # GitHub drops a job that found no free Mac for 15 minutes. A published release is never changed, so it doesn't go
+    # out without the Mac's and iPhone's apps for that: run the dropped jobs again ("Re-run failed jobs"), and it does.
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' && github.ref_type == 'tag'
+      && needs.hub-app.result != 'cancelled' && needs.macos.result != 'cancelled' && needs.ios.result != 'cancelled' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
