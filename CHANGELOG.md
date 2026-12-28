@@ -22,6 +22,7 @@
   allow …" sits next to Approve and Deny where there's room, and a waiting question says that it waits for your answer,
   not your approval.
 - **Fields to type in** are easier to see, in light and dark.
+- **The chat list stays where you scrolled it.** It jumped to the top when a chat further up got news.
 - **A message to Claude Duet** while it's busy with another chat tells you what to send it.
 - **Your own backup, looked after.** Put a program at `~/.crosstalk/bin/backup.sh` and Crosstalk runs it every hour.
   Settings → Machines → Storage shows when the last copy was made and runs one now, and your phone hears about it when

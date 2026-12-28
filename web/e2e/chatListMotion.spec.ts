@@ -128,7 +128,8 @@ async function watch(page: Page) {
         props,
         ms: Number(timing?.duration) || 0,
         repeats: timing?.iterations === Infinity,
-        onScreen: !!(r && list && r.bottom > list.top && r.top < list.bottom),
+        // To within a row: one that glides out past the edge may be over it by the time a busy machine's frame looks.
+        onScreen: !!(r && list && r.bottom > list.top - r.height && r.top < list.bottom + r.height),
       });
     };
     const frame = () => {
@@ -453,16 +454,24 @@ test.describe("with motion", () => {
       };
       requestAnimationFrame(tick);
     });
+    const at = await list.evaluate((el) => el.scrollTop);
     for (const [i, id] of [visible[3], visible[6], "r_many_299"].entries()) live.send({ t: "room", room: { ...given.get(id)!, updatedAt: base + 1000 * (i + 1) } });
     await expect.poll(() => codex.locator(".csb-chat-name").first().textContent()).toBe("Many 299");
     await page.waitForFunction(() => !!(window as unknown as { __gaps?: number[] }).__gaps, null, { timeout: 5000 });
     // The rows that went up over the others (at their own pace here) are back among them once they've landed.
     expect(await list.evaluate((nav) => [...nav.querySelectorAll<HTMLElement>(".csb-item")].filter((r) => r.style.zIndex).length), "no row is left lifted").toBe(0);
+    expect(await list.evaluate((el) => el.scrollTop), "the list stays where it was scrolled to").toBe(at);
+    // One alone too: the row that goes up is one you were looking at.
+    live.send({ t: "room", room: { ...given.get(visible[5])!, updatedAt: base + 9000 } });
+    await expect.poll(() => codex.locator(".csb-chat-name").first().textContent()).toBe(given.get(visible[5])!.name);
+    await settle(page);
+    expect(await list.evaluate((el) => el.scrollTop), "and again with a single chat's news").toBe(at);
     const seen = await watched(page);
-    const moved = seen.animations.filter((a) => a.line !== null);
+    // A button's colour changing as the pointer leaves it isn't the list moving.
+    const moved = seen.animations.filter((a) => a.line !== null && a.props.join() !== "color");
     expect(moved.filter((a) => a.props.includes("transform")).length, "rows on screen made room").toBeGreaterThan(0);
-    // Three changes, each moving at most what a screen shows (a glide, and a lift over the others for one going far).
-    expect(moved.filter((a) => a.props.includes("transform")).length, "at most a screenful each time").toBeLessThanOrEqual(3 * 24);
+    // Four changes, each moving at most what a screen shows (a glide, and a lift over the others for one going far).
+    expect(moved.filter((a) => a.props.includes("transform")).length, "at most a screenful each time").toBeLessThanOrEqual(4 * 24);
     expect(moved.filter((a) => !a.onScreen), "nothing off screen moves or fades").toEqual([]);
     expect(seen.copies).toBe(0);
     const gaps = await page.evaluate(() => (window as unknown as { __gaps: number[] }).__gaps);

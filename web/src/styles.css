@@ -3136,6 +3136,9 @@ html[data-native-platform] .chat-attachment :is(a, img) { -webkit-user-drag: non
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* The list stays where it's scrolled to when a chat goes up to the top. The browser's own way of holding a page still
+     would follow the rows React takes out and puts back above the ones on screen, and jump to the top of the list. */
+  overflow-anchor: none;
   padding: 2px 8px 12px;
 }
 .csb-group {
