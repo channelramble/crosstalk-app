@@ -147,7 +147,8 @@ export function ModelsHere({ library, machine, taken = 0, actions, onGet, onFold
       <div className="local-folder">
         <div className="local-folder-text">
           <span className="help">Downloads go to</span>
-          <span className="mono local-folder-path">{folderLine(library.folder)}</span>
+          <span className="mono local-folder-path">{folderLine({ ...library.folder, freeBytes: null })}</span>
+          {library.folder.freeBytes !== null && <span className="help">{bytesText(library.folder.freeBytes)} free</span>}
         </div>
         <button type="button" className="btn small" onClick={onFolder}>
           <FolderOpen size={13} aria-hidden="true" /> Change

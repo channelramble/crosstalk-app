@@ -40,6 +40,10 @@ html[data-native-draws~="bar"]:is([data-native-platform="ios"],[data-native-plat
 }
 /* A page that follows the finger on its way back (swipeBack.ts) doesn't scroll meanwhile. */
 .main > [data-swiped] { overflow: hidden !important; }
+/* The page before lies under it, and comes along at a slower pace (pageBefore.ts). */
+.main[data-back] { position: relative; overflow: hidden; }
+.main[data-back] > [data-swiped] { position: relative; z-index: 1; background: var(--bg); box-shadow: 0 0 28px rgba(0, 0, 0, 0.4); }
+.main > .page-before { position: absolute; flex: none; overflow: hidden; pointer-events: none; }
 .native-term-keys { display: flex; flex: none; gap: 4px; overflow-x: auto; }
 .native-term-keys .btn { min-width: 44px; min-height: 44px; padding-inline: 8px; flex: 1 0 auto; }
 html[data-native-platform] .term-box.tall:has(+ .native-term-keys) { min-height: 96px; height: auto; flex: 1; }

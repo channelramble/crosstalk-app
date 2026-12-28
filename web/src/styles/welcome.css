@@ -90,6 +90,24 @@
   align-items: center;
   gap: 0 8px;
 }
+/* A setting's name with its "?" right after the last word, also where the name takes two lines. */
+.together-title {
+  display: block;
+  font-weight: 600;
+}
+.together-title > span:first-child {
+  margin-inline-end: 7px;
+}
+.together-title .help-tip {
+  display: inline;
+}
+.together-title .help-tip-btn {
+  vertical-align: middle;
+}
+.together-title .help-tip-text {
+  margin-block: 4px 6px;
+  font-weight: 400;
+}
 /* A whole sentence keeps its "?" beside it, at its end, instead of alone on the line below. */
 .help.tip-line {
   align-items: flex-start;

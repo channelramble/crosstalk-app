@@ -8,7 +8,7 @@ import { rm } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
-import type { Room, StorageChatFolder, StorageCleared, StorageItem, StorageReport, StorageSettings, StorageStatus } from "@crosstalk/shared";
+import type { BackupStatus, Room, StorageChatFolder, StorageCleared, StorageItem, StorageReport, StorageSettings, StorageStatus } from "@crosstalk/shared";
 import { HttpError } from "./engine/engine";
 import { diskReserve } from "./uploads";
 import { logger } from "./util/log";
@@ -91,6 +91,8 @@ export interface StorageDeps {
   onStatus?: (status: StorageStatus) => void;
   /** Space is low (called at most twice a day). */
   onLow?: (status: StorageStatus) => void;
+  /** The owner's own backup, shown on the same page (see backup.ts). */
+  backup?: () => BackupStatus | null;
   home?: string;
   /** The running hub program: older copies kept beside it are cleared after a month. */
   execPath?: string;
@@ -282,6 +284,7 @@ export class Storage {
       trash: this.last?.trash ?? null,
       caches: this.last?.caches ?? [],
       cleared: this.cleared(),
+      backup: this.deps.backup?.() ?? null,
     };
   }
 

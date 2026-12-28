@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { HubFolders } from "@crosstalk/shared";
 import { api, type Connection } from "../api";
+import { shortPath } from "../commandRequest";
 
 export const NEW_FOLDER = "__new__";
 export const OTHER_FOLDER = "__other__";
@@ -81,7 +82,7 @@ export function FolderPicker({
         {rows.map((f) => (
           <button key={f} type="button" role="radio" aria-checked={folder === f} aria-label={`${nameOf(f)}, ${f}`} className={`choice-card ${folder === f ? "on" : ""}`} onClick={() => onPick(f, "")}>
             <span className="choice-card-title">{nameOf(f)}</span>
-            <span className="choice-card-help mono folder-path">{f}</span>
+            <span className="choice-card-help folder-path">in {shortPath(f.replace(/[\\/]+[^\\/]*[\\/]*$/, "") || "/")}</span>
           </button>
         ))}
         {listed === null && <p className="muted small folder-note">Looking for folders…</p>}

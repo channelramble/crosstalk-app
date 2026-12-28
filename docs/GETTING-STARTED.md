@@ -179,6 +179,28 @@ the service on Linux: `systemctl --user status crosstalk-hub`.
 **Where are the logs?**
 Mac: `~/Library/Logs/Crosstalk/hub.log`. Linux and Windows (inside Ubuntu): `journalctl --user -u crosstalk-hub`.
 
+## Backups
+
+Crosstalk keeps no second copy of your chats by itself. If you make one, copy these:
+
+- `~/.crosstalk`: your chats (`crosstalk.db`), settings, keys and saved sign-ins. The database is in use while Crosstalk
+  runs, so copy it with `sqlite3 ~/.crosstalk/crosstalk.db "VACUUM INTO '/path/to/copy.db'"`, not as a file.
+- `~/crosstalk-workspaces`: the chats' folders, with what you sent in them.
+- `~/.claude`, `~/.claude.json` and `~/.codex`: what the agents remember of each chat.
+
+Whoever has the copy can read your chats and use the sign-ins in it, so keep it where only you get at it.
+
+**Let Crosstalk run it.** Put your own script at `~/.crosstalk/bin/backup.sh`. Crosstalk runs it every hour, and
+Settings → Machines → Storage shows when the last copy was made. For that, the script writes how it went to
+`~/.crosstalk/backup.json`, with times in seconds since 1970 (0 for never):
+
+```json
+{ "state": "ok", "words": "Backed up.", "checked": 1767225600, "chats": 1767225600, "everything": 1767222000 }
+```
+
+`state` is `ok`, `failed` or `no-disk`; `words` is shown when it isn't `ok`. When `chats` is more than a day old, your
+phone gets a notification.
+
 ## Updating
 
 Run the install line again. Your chats, settings and accounts stay.

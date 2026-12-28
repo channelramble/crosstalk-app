@@ -111,7 +111,16 @@ type Reading = { text: string; where: string; ratio: number };
  */
 async function readings(page: Page): Promise<Reading[]> {
   // First each word's own colour and place, while the page is as a person sees it (a control's colour takes a moment
-  // to change with the theme: once that's done).
+  // to change with the theme: once that's done), and stays where it is: a part of the page that's still loading moves
+  // what's below it, and its words would be compared with what was there before.
+  let before = "";
+  await expect
+    .poll(async () => {
+      const last = before;
+      before = await page.evaluate(() => [...document.querySelectorAll("button, h1, h2, h3, p, input")].map((el) => Math.round(el.getBoundingClientRect().top)).join());
+      return before === last;
+    }, { intervals: [150] })
+    .toBe(true);
   await page.evaluate(async () => {
     await Promise.race([Promise.all(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished.catch(() => {}))), new Promise((done) => setTimeout(done, 600))]);
     const probe = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;

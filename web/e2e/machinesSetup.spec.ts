@@ -295,3 +295,38 @@ test("Storage delete names Check first items and asks twice", async ({ page }) =
   expect(deletes).toEqual([{ ids: ["i1", "i2", "i3"] }]);
   await expect(page.getByText("Deleted 3 items (4.7 GB).", { exact: true })).toBeVisible();
 });
+
+test("Storage says when the last backup was, runs one, and says what's wrong with it", async ({ page }) => {
+  const now = Date.now();
+  const backup = { state: "ok", words: "Backed up.", chatsAt: now - 40 * 60_000, everythingAt: now - 5 * 3_600_000, running: false, late: false } as NonNullable<StorageReport["backup"]>;
+  let report: StorageReport = { status: { total: 500 * 1024 ** 3, free: 40 * 1024 ** 3, reserve: 2 * 1024 ** 3, low: false }, scannedAt: now, busy: null, lastDelete: null, chats: [], items: [], trash: null, caches: [], cleared: [], backup };
+  await page.route("**/api/storage", (route) => route.fulfill({ json: report }));
+  await page.route("**/api/storage/backup", (route) => {
+    report = { ...report, backup: { ...backup, running: true } };
+    const json = report;
+    // It's done by the time the page looks again.
+    report = { ...report, backup: { ...backup, chatsAt: Date.now() } };
+    return route.fulfill({ json });
+  });
+  await page.goto("/#/settings/storage");
+  const card = page.getByRole("region", { name: "Backup", exact: true });
+  await expect(card.locator(".storage-line")).toHaveText(["Your chats40m ago", "Files, sign-ins and settings5h ago"]);
+  await expect(card.locator(".pill")).toHaveCount(0);
+  await noHorizontalOverflow(page);
+  await page.screenshot({ ...shot("storage-backup.png"), animations: "disabled" });
+  await card.getByRole("button", { name: "Back up now", exact: true }).click();
+  await expect(card.getByRole("button", { name: "Backing up…", exact: true })).toBeDisabled();
+  await expect(card.getByRole("button", { name: "Back up now", exact: true })).toBeEnabled({ timeout: 8000 });
+  await expect(card.locator(".storage-line").first()).toHaveText(/^Your chats(just )?now$/i);
+  // The disk is away, and has been for two days.
+  report = { ...report, backup: { ...backup, state: "no-disk", words: "The SSD isn't connected.", chatsAt: now - 2 * 86_400_000, late: true } };
+  await page.reload();
+  await expect(card.locator(".pill")).toHaveText("Out of date");
+  await expect(card.getByRole("alert")).toHaveText("The SSD isn't connected.");
+  await page.screenshot({ ...shot("storage-backup-late.png"), animations: "disabled" });
+  // Without a backup program there's no card at all.
+  report = { ...report, backup: null };
+  await page.reload();
+  await expect(page.getByText("Chat folders", { exact: true })).toBeVisible();
+  await expect(card).toHaveCount(0);
+});

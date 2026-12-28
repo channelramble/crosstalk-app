@@ -105,15 +105,15 @@ export function HelpersOnCard() {
   };
   return (
     <section className="card settings-target together-card" id="helpers-on" aria-label={HELPERS_ON}>
-      <div style={{ fontWeight: 600 }}>Who does helper work</div>
+      <div className="tip-line together-title">
+        <span>Who does helper work</span>
+        <HelpTip label="More about helpers on another account">
+          An agent's own helpers use the chat's account, so a plan's limits go on them too. Pick another account (the same agent on an API key, another agent, a service or one of your own models) and your agent hands helper work to it instead. A helper works in the chat's folder, may do what the chat may do without asking, and asks you for anything more with a card in that chat. Its cost is counted on its own account. Each chat can choose differently in its own settings; chats you already have keep what they have.
+        </HelpTip>
+      </div>
       {settings ? (
         <>
-          <div className="help tip-line">
-            <span>What new chats start with. A helper is an agent that your agent starts for part of a job.</span>
-            <HelpTip label="More about helpers on another account">
-              An agent's own helpers use the chat's account, so a plan's limits go on them too. Pick another account (the same agent on an API key, another agent, a service or one of your own models) and your agent hands helper work to it instead. A helper works in the chat's folder, may do what the chat may do without asking, and asks you for anything more with a card in that chat. Its cost is counted on its own account. Each chat can choose differently in its own settings; chats you already have keep what they have.
-            </HelpTip>
-          </div>
+          <div className="help">What new chats start with. A helper is an agent that your agent starts for part of a job.</div>
           <HelpersOnControl value={settings.helpers ?? null} onChange={put} />
           <Saved saving={saving} saveError={saveError} />
         </>
@@ -158,14 +158,14 @@ export function QuestionsCard() {
     <section className="card settings-target together-card" id="teamwork" aria-label={QUESTIONS}>
       <div className="row">
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontWeight: 600 }}>{QUESTIONS}</div>
+          <div className="tip-line together-title">
+            <span>{QUESTIONS}</span>
+            <HelpTip label="More about quick questions">
+              The one asked sees only the question, never your chat. It can read the folder but not change it, answers one question per reply, and isn't asked when its plan is nearly used up or its spending limit is reached. A question to an account you pay for by use costs a little there.
+            </HelpTip>
+          </div>
           {tw ? (
-            <div className="help tip-line" id="teamwork-help">
-              <span>Your agent can ask another one a question when a second opinion really helps.</span>
-              <HelpTip label="More about quick questions">
-                The one asked sees only the question, never your chat. It can read the folder but not change it, answers one question per reply, and isn't asked when its plan is nearly used up or its spending limit is reached. A question to an account you pay for by use costs a little there.
-              </HelpTip>
-            </div>
+            <div className="help" id="teamwork-help">Your agent can ask another one a question when a second opinion really helps.</div>
           ) : (
             <Loading error={error} load={load} />
           )}

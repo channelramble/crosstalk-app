@@ -149,6 +149,10 @@ export function buildRoutes(app: App): Route[] {
     route("PATCH", "/api/settings/defaults/:provider", async ({ params, body }) => app.setAgentDefaults(params.provider, await body())),
     // ---- Settings → Storage ----
     route("GET", "/api/storage", ({ url }) => app.storage.report(url.searchParams.get("rescan") === "1")),
+    route("POST", "/api/storage/backup", () => {
+      void app.backup.backUp();
+      return app.storage.report();
+    }),
     route("POST", "/api/storage/clean", () => {
       void app.storage.autoClean(true);
       return app.storage.report();

@@ -229,7 +229,7 @@ test("Get a model: search, a repo's files with their size, quant and whether eac
   const h = await hub(page);
   await settings(page);
   await expect(modelsCard(page).getByText("No models downloaded here yet. Get one from Hugging Face, then start it in llama.cpp.", { exact: true })).toBeVisible();
-  await expect(modelsCard(page).locator(".local-folder-path")).toHaveText("~/.crosstalk/models · 120 GB free");
+  await expect(modelsCard(page).locator(".local-folder-text")).toHaveText("Downloads go to~/.crosstalk/models120 GB free");
   const dialog = await openGet(page);
   await expect(dialog.locator(".local-get-machine")).toContainText(/has 16\.0 GB of memory, shared with its GPU: models can use 11\.8 GB of it\./);
   await dialog.getByLabel("Search Hugging Face, or paste a link").fill("qwen3");
@@ -332,7 +332,7 @@ test("not enough room: Download waits with what it needs, Change folder takes an
   await expect(q4.getByRole("alert")).toContainText("Free up space, change the folder, or pick a smaller file.");
   await expect(q4.getByRole("alert").getByRole("button", { name: "Change folder", exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "Close", exact: true }).click();
-  await expect(modelsCard(page).locator(".local-folder-path")).toHaveText("/Volumes/Untitled/models (on Untitled) · 900 GB free");
+  await expect(modelsCard(page).locator(".local-folder-text")).toHaveText("Downloads go to/Volumes/Untitled/models (on Untitled)900 GB free");
   await noHorizontalOverflow(page);
 });
 
@@ -581,7 +581,7 @@ test("a folder that hasn't answered the hub yet (a drive waking up) is looked at
   await settings(page);
   await expect(modelsCard(page).getByRole("alert")).toHaveText(asleep.problem);
   h.lib().folder = { path: asleep.path, shown: asleep.shown, isDefault: false, drive: "Untitled", freeBytes: 900 * GiB, totalBytes: 1000 * GiB, problem: null };
-  await expect(modelsCard(page).locator(".local-folder-path")).toHaveText("/Volumes/Untitled/models (on Untitled) · 900 GB free", { timeout: 5000 });
+  await expect(modelsCard(page).locator(".local-folder-text")).toHaveText("Downloads go to/Volumes/Untitled/models (on Untitled)900 GB free", { timeout: 5000 });
   await expect(modelsCard(page).getByRole("alert")).toHaveCount(0);
 });
 

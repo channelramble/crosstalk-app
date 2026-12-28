@@ -62,6 +62,7 @@ import { cleanupUploads, shareImages } from "./uploads";
 import { nameFrom, namedAfter } from "./chatName";
 import { Chats, NEW_CHAT } from "./chats";
 import { dropForkCopies } from "./duplicate";
+import { Backup } from "./backup";
 import { Storage, diskSpace } from "./storage";
 import { Machines } from "./machines";
 import { CrossChat } from "./xchat";
@@ -135,6 +136,7 @@ export class App {
   /** Another agent, account or service in the same chat (switchAgent.ts). */
   readonly switches: Switches;
   readonly storage: Storage;
+  readonly backup: Backup;
   readonly machines: Machines;
   readonly xchat: CrossChat;
   /** Settings → Image editor: the local AI image editor in the workspace's ai-models folder, switched on and off. */
@@ -426,7 +428,20 @@ export class App {
     // Linked machines' hubs get this one's notifications too (see machines.ts).
     this.push.onSend = (note) => this.machines.forward(note);
     this.push.onDrop = (tag, text) => this.machines.withdraw(tag, text);
+    this.backup = new Backup({
+      home: inMemory ? scratchDir("crosstalk-backup-") : HOME,
+      kvGet: (key) => this.store.kvGet(key),
+      kvSet: (key, value) => this.store.kvSet(key, value),
+      onLate: (s) =>
+        void this.push.send({
+          title: `${this.machineName()} hasn't been backed up`,
+          body: `${s.chatsAt ? "The last copy of your chats is more than a day old" : "There's no copy of your chats yet"}${s.words ? `: ${s.words}` : "."} ${settingsPath("storage")} has a button to try again.`,
+          url: "./#/settings/storage",
+          tag: "backup-late",
+        }),
+    });
     this.storage = new Storage({
+      backup: () => this.backup.status(),
       rooms: () => this.store.listRooms(),
       isBusy: (roomId) => this.engine.isBusy(roomId),
       settings: () => this.hubSettings().storage,
@@ -486,6 +501,7 @@ export class App {
     if (this.opts.dbPath !== ":memory:") {
       this.switches.start();
       this.storage.start();
+      this.backup.start();
       // Watch this machine's memory, so nothing heavy starts into a machine that is already thrashing.
       this.memory.start();
       // Finish what a restart interrupted (an unlink, connecting agents), then retry failed links every minute.
@@ -1660,6 +1676,7 @@ export class App {
     this.watchDoor.stop();
     this.busy?.stop();
     this.storage.stop();
+    this.backup.stop();
     this.memory.stop();
     this.machines.stop();
     // One-shot asks and the translator first: their agent processes and sockets never outlive the hub.

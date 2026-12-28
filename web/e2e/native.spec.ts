@@ -790,8 +790,10 @@ test("on an iPhone a swipe back works from anywhere on a page of Settings, and c
   }, { spots, lets });
   try {
     await launch(page,token);
-    for (const { id } of SETTINGS_PAGES) {
-      await send(page,{t:"go",url:"#/settings/"+id});
+    await send(page,{t:"go",url:"#/settings"});
+    await screen(page,"settings");
+    for (const { id, label } of SETTINGS_PAGES) {
+      await page.locator(".main > .page .settings-page-row",{ hasText: label }).first().click();
       await expect.poll(async () => (await last(page,"chrome"))?.back?.label).toBe("Back to Settings");
       const tall = await page.locator(".main > .page").evaluate(el => el.scrollHeight);
       for (let top = 0; top < tall; top += 700) {
@@ -799,6 +801,18 @@ test("on an iPhone a swipe back works from anywhere on a page of Settings, and c
         const spots = [90,220,350,480,610,740].flatMap(y => [8,120,300].map(x => ({ x, y })));
         expect(await swipe(spots,"touchcancel"),id).toEqual([]);
       }
+      // Under the finger lies the list it goes back to, only to be seen.
+      const under = page.locator(".main > .page-before");
+      await page.evaluate(() => {
+        const el = document.elementFromPoint(120,300)!;
+        for (const [type,x] of [["touchstart",120],["touchmove",150],["touchmove",220]] as const) {
+          const e = new Event(type,{bubbles:true}); Object.defineProperty(e,"touches",{value:[{clientX:x,clientY:300}]}); el.dispatchEvent(e);
+        }
+      });
+      await expect(under).toContainText("Agents together");
+      expect(await under.evaluate(el => [el.inert,el.querySelectorAll("[id]").length])).toEqual([true,0]);
+      await page.evaluate(() => { const e = new Event("touchcancel",{bubbles:true}); Object.defineProperty(e,"touches",{value:[]}); document.elementFromPoint(300,300)!.dispatchEvent(e); });
+      await expect(under).toHaveCount(0);
       await swipe([{ x: 120, y: 300 }],"touchend");
       await expect.poll(async () => { const now = await last(page,"chrome"); return [now?.screen.title,now?.back ?? null]; }).toEqual(["Settings",null]);
     }

@@ -91,7 +91,8 @@ test("the models here: the folder, a download with its bar, a stopped one with R
     }),
   );
   expect(html).toContain('aria-label="Models on Mac mini"');
-  expect(html).toContain("~/.crosstalk/models · 120 GB free");
+  // The path in code letters, the room beside it in words.
+  expect(html).toMatch(/mono[^>]*>~\/\.crosstalk\/models<\/span><span class="help">120 GB free</);
   expect(html).toContain(">Get a model</button>");
   expect(html).toContain('role="progressbar"');
   expect(html).toContain('aria-valuetext="50% · 3.0 GB of 6.0 GB · 30 MB/s · about 2 min left"');

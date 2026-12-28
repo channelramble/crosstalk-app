@@ -1,7 +1,7 @@
 import { ScreenBar } from "../ScreenBar";
 import { useShallow } from "zustand/react/shallow";
 import { useState } from "react";
-import { Plus, X } from "lucide-react";
+import { Plus, SquareTerminal, X } from "lucide-react";
 import type { PtyInfo } from "@crosstalk/shared";
 import { api } from "../api";
 import { useStore } from "../store";
@@ -76,8 +76,9 @@ export function TerminalPage() {
         ) : (
           <div className="empty">
             <div>
+              <SquareTerminal size={28} aria-hidden="true" />
               <div className="big">No shell open</div>
-              <p className="muted small">Open a shell to run commands on {machine} from any device.</p>
+              <p>Open a shell to run commands on {machine} from any device.</p>
               <button className="btn primary" onClick={open} disabled={opening}>
                 Open a shell
               </button>

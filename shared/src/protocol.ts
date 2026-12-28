@@ -2372,6 +2372,23 @@ export interface StorageReport {
   /** Tool caches the hub clears, with their current size. */
   caches: { what: string; bytes: number }[];
   cleared: StorageCleared[];
+  /** The owner's own backup program (~/.crosstalk/bin/backup.sh), when there is one. */
+  backup?: BackupStatus | null;
+}
+
+/** How the owner's backup is doing. Times are null when there's no copy yet. */
+export interface BackupStatus {
+  /** How the last run went; null before the first one. */
+  state: "ok" | "failed" | "no-disk" | null;
+  /** The program's own line about it. */
+  words: string;
+  /** When the copy of the chats is from. */
+  chatsAt: number | null;
+  /** When the copy of everything else is from. */
+  everythingAt: number | null;
+  running: boolean;
+  /** No copy of the chats for more than a day. */
+  late: boolean;
 }
 
 export const FACTORY_TEAMWORK: TeamworkSettings = {

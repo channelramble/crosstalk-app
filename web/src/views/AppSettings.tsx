@@ -35,6 +35,7 @@ import { MemorySection } from "./MemorySection";
 import { MachinePicker, useMachineName } from "./MachinePicker";
 import { GitHubCard } from "./SetupPage";
 import { SidebarButton } from "./ChatSidebar";
+import { keepPage } from "../native/pageBefore";
 import { HelpTip } from "./HelpTip";
 import { HelpersOnCard, QuestionsCard } from "./TogetherSettings";
 import { TipHeading } from "./Tip";
@@ -87,7 +88,10 @@ export function AppSettings() {
   /** Another page (null: the list), asking first when this one holds unsaved changes (leaving Settings asks the same way). */
   const goPage = (id: SettingsPageId | null) => {
     if (id !== now.current && !canNavigate()) return false;
-    if (now.current === null && scroller.current) listScroll.current = scroller.current.scrollTop;
+    if (now.current === null && scroller.current) {
+      listScroll.current = scroller.current.scrollTop;
+      keepPage(scroller.current);
+    }
     setPage(id);
     return true;
   };
@@ -1005,7 +1009,12 @@ function CrossChatCard() {
     <section className="card settings-target together-card" id="other-chats" aria-label={OTHER_CHATS}>
       <div className="row">
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontWeight: 600 }}>{OTHER_CHATS}</div>
+          <div className="tip-line together-title">
+            <span>{OTHER_CHATS}</span>
+            <HelpTip label="More about reaching other chats">
+              A message shows in the chat it's sent to, marked with where it came from. When that chat can do more without asking than the one that sent it, you approve the message first. After 3 messages passed between agents, they ask you before going on. Reading a chat shows it to the agent that reads it. Keep a chat out of this in its own settings. Agents on a linked machine can do the same with chats here when it's on there too, once it's on on the machine they were linked from.
+            </HelpTip>
+          </div>
           {on === null ? (
             error ? (
               <div role="alert">
@@ -1016,12 +1025,7 @@ function CrossChatCard() {
               <p className="muted small" role="status">Loading…</p>
             )
           ) : (
-            <div className="help tip-line">
-              <span>Agents can find, read and message your other chats, here and on your linked machines.</span>
-              <HelpTip label="More about reaching other chats">
-                A message shows in the chat it's sent to, marked with where it came from. When that chat can do more without asking than the one that sent it, you approve the message first. After 3 messages passed between agents, they ask you before going on. Reading a chat shows it to the agent that reads it. Keep a chat out of this in its own settings. Agents on a linked machine can do the same with chats here when it's on there too, once it's on on the machine they were linked from.
-              </HelpTip>
-            </div>
+            <div className="help">Agents can find, read and message your other chats, here and on your linked machines.</div>
           )}
         </div>
         {on !== null && <Switch checked={on} onChange={(v) => void put(v)} label={OTHER_CHATS} />}

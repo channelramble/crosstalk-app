@@ -16,11 +16,17 @@
 - **The iPhone app got a thorough going-over.** Chats no longer slide sideways. A long press on words selects them, and
   they no longer come off under your finger like a picture. Swiping back works from anywhere in a chat and in Settings,
   and closes a sheet. Pictures and files open with a tap, and a long press copies, saves or shares them. Tables, long
-  lists and headings read well on a small screen and with large text. The note that it's reconnecting no longer covers
-  the buttons.
-- **On a request,** "Always allow …" sits next to Approve and Deny where there's room, and a waiting question says that it
-  waits for your answer, not your approval.
+  lists and headings read well on a small screen and with large text. The page before shows under your finger as you
+  swipe back in Settings. The note that it's reconnecting no longer covers the buttons.
+- **On a request,** you read why, then the command, once. The folder shows only when it isn't the chat's own. "Always
+  allow …" sits next to Approve and Deny where there's room, and a waiting question says that it waits for your answer,
+  not your approval.
+- **Fields to type in** are easier to see, in light and dark.
 - **A message to Claude Duet** while it's busy with another chat tells you what to send it.
+- **Your own backup, looked after.** Put a program at `~/.crosstalk/bin/backup.sh` and Crosstalk runs it every hour.
+  Settings → Machines → Storage shows when the last copy was made and runs one now, and your phone hears about it when
+  there's been none for a day. [The guide](https://github.com/channelramble/crosstalk-app/blob/main/docs/GETTING-STARTED.md#backups)
+  says what to copy.
 
 Coming from 0.17.1 or older? Then 0.17.2 below is new to you too: Claude Duet as an agent in your chats.
 

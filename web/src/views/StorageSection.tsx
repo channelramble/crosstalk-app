@@ -5,6 +5,7 @@ import { api } from "../api";
 import { useStore } from "../store";
 import { AskTwiceDialog, formatBytes, timeAgo } from "../ui";
 import { useReconnected } from "../useReconnected";
+import { BackupCard } from "./BackupCard";
 import { useMachineName } from "./MachinePicker";
 
 const KIND: Record<StorageItem["kind"], { label: string; pill: string }> = {
@@ -65,6 +66,11 @@ export function StorageSection() {
       const t = setTimeout(() => void load(), 2000);
       return () => clearTimeout(t);
     }
+    // A backup takes longer than the rest, so it's asked about less often.
+    if (report.backup?.running) {
+      const t = setTimeout(() => void load(), 5000);
+      return () => clearTimeout(t);
+    }
     const w = waiting.current;
     if (!w) return;
     if (w.kind === "clean") {
@@ -97,6 +103,13 @@ export function StorageSection() {
       setReport(await api<StorageReport>("POST", "/api/storage/clean"));
     } catch (e) {
       waiting.current = null;
+      toast("error", message(e));
+    }
+  };
+  const backUp = async () => {
+    try {
+      setReport(await api<StorageReport>("POST", "/api/storage/backup"));
+    } catch (e) {
       toast("error", message(e));
     }
   };
@@ -198,6 +211,8 @@ export function StorageSection() {
           </details>
         )}
       </div>
+
+      {report.backup && <BackupCard backup={report.backup} onRun={() => void backUp()} />}
 
       <div className="card">
         <div className="row" style={{ alignItems: "center" }}>

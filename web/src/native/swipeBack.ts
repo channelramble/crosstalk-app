@@ -4,6 +4,7 @@
 // that side: a swipe back begun there goes back too, once the finger lets go. Over a sheet it closes the sheet.
 
 import { reduced } from "../motion";
+import { under, type Before } from "./pageBefore";
 
 /** A swipe has to be this much more across than up or down. */
 const ACROSS = 1.4;
@@ -32,7 +33,7 @@ function sideways(el: Element | null, within: Element): HTMLElement | null {
 }
 
 export function swipeBack(screen: SwipeBack): () => void {
-  type Swipe = { x: number; y: number; on: boolean; by: number; at: number; speed: number; go: () => void; page: HTMLElement | null };
+  type Swipe = { x: number; y: number; on: boolean; by: number; at: number; speed: number; go: () => void; page: HTMLElement | null; before?: Before | null };
   let swipe: Swipe | null = null;
 
   const start = (e: TouchEvent) => {
@@ -70,7 +71,10 @@ export function swipeBack(screen: SwipeBack): () => void {
       if (x < Math.abs(y) * ACROSS) { swipe = null; return; }
       swipe.on = true;
       // It no longer scrolls up and down under the finger.
-      if (swipe.page) swipe.page.dataset.swiped = "";
+      if (swipe.page) {
+        swipe.page.dataset.swiped = "";
+        swipe.before = under(swipe.page);
+      }
     }
     const by = Math.max(0, x);
     const time = e.timeStamp - swipe.at;
@@ -78,6 +82,7 @@ export function swipeBack(screen: SwipeBack): () => void {
     swipe.by = by;
     swipe.at = e.timeStamp;
     if (swipe.page) swipe.page.style.transform = `translateX(${by}px)`;
+    swipe.before?.at(by / innerWidth);
   };
   const end = (e: TouchEvent, off = e.type === "touchcancel") => {
     const s = swipe;
@@ -85,14 +90,20 @@ export function swipeBack(screen: SwipeBack): () => void {
     if (!s?.on) return;
     const speed = e.timeStamp - s.at > 80 ? 0 : s.speed;
     const goes = !off && swipeGoesBack(s.by, speed, innerWidth);
-    const { page } = s;
+    const { page, before } = s;
     if (!page) { if (goes) s.go(); return; }
     const rest = () => {
       page.style.removeProperty("transform");
       delete page.dataset.swiped;
+      before?.away();
+      // It's there already: it doesn't come in once more.
+      if (before) page.querySelector<HTMLElement>(":scope > .m-tab-back")?.style.setProperty("animation", "none");
     };
-    const slide = (from: number, to: number, duration: number) =>
-      page.animate([{ transform: `translateX(${from}px)` }, { transform: `translateX(${to}px)` }], { duration, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "forwards" });
+    const slide = (from: number, to: number, duration: number) => {
+      const how = { duration, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "forwards" } as const;
+      before?.slide(from / innerWidth, to / innerWidth, how);
+      return page.animate([{ transform: `translateX(${from}px)` }, { transform: `translateX(${to}px)` }], how);
+    };
     if (reduced()) { rest(); if (goes) s.go(); return; }
     const last = slide(s.by, goes ? innerWidth : 0, goes ? 200 : 260);
     const done = () => {

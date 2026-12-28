@@ -633,7 +633,7 @@ export function Composer({ room, members, busy, working, queued, onRoomSettings,
           <span>{answersLine(answering)}</span>
         </p>
       )}
-      <div className={`composer${sendWords ? " asking" : ""}`}>
+      <div className={`composer${sendWords ? " asking" : ""}${showStop && hasDraft ? " full" : ""}`}>
         {phonePicker && <>
           <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={e => { addFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} aria-label="Take a photo" />
           <input ref={photos} type="file" accept="image/*,video/*" multiple hidden onChange={e => { addFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} aria-label="Photo library" />

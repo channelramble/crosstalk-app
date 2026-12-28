@@ -4,6 +4,7 @@ import { useLayoutEffect, useEffect, useRef, useState, type RefObject } from "re
 import { Check, MessageCircleQuestion, ShieldAlert, ShieldCheck, ShieldX } from "lucide-react";
 import { PROVIDER_INFO, type AgentQuestion, type Approval, type ApprovalDecision, type Member } from "@crosstalk/shared";
 import { api } from "../api";
+import { commandRequest, shortPath, type CommandRequest } from "../commandRequest";
 import { hubStore, useStore } from "../store";
 import { MemberAvatar, useInterval } from "../ui";
 import { Diff } from "./ActivityBlock";
@@ -81,10 +82,14 @@ function PermissionCard({ approval: a, member, showRoom, machine }: CardProps) {
           </span>
         )}
       </div>
-      <div className="small" style={{ fontWeight: 600, marginBottom: 6, wordBreak: "break-word" }}>
-        {a.title}
-      </div>
-      {a.detail && a.detail !== a.title && <pre>{a.kind === "file_change" ? <Diff text={a.detail} /> : a.detail}</pre>}
+      {a.kind === "command" ? (
+        <Command {...commandRequest(a.title, a.detail)} chatFolder={room?.cwd} />
+      ) : (
+        <>
+          <div className="a-what">{a.title}</div>
+          {a.detail && a.detail !== a.title && <pre>{a.kind === "file_change" ? <Diff text={a.detail} /> : a.detail}</pre>}
+        </>
+      )}
       {pending && (
         <div className="a-actions">
           <button className="btn small primary" disabled={busy} onClick={() => decide("approve")}>
@@ -102,6 +107,21 @@ function PermissionCard({ approval: a, member, showRoom, machine }: CardProps) {
         </div>
       )}
     </div>
+  );
+}
+
+/** Why, the command itself, and the folder when that isn't the chat's own. */
+function Command({ command, why, folder, chatFolder }: CommandRequest & { chatFolder?: string | null }) {
+  return (
+    <>
+      {why && <div className="a-what">{why}</div>}
+      <pre>{command}</pre>
+      {folder && folder !== chatFolder && (
+        <div className="a-where" title={folder}>
+          in <bdi>{shortPath(folder)}</bdi>
+        </div>
+      )}
+    </>
   );
 }
 

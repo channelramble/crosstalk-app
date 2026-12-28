@@ -83,6 +83,25 @@ for (const finger of [true, false]) {
   });
 }
 
+test("a request to run a command says why once and the command once, whole", async ({ page, request, token }) => {
+  onPhones();
+  const cleanup = await chat(page, request, token, ["I'll water them."]);
+  try {
+    await expect(page.locator(".msg.agent").first()).toBeVisible();
+    await page.evaluate(async () => {
+      const { useStore } = await import("/src/store.ts" as string);
+      const s = useStore.getState(), member = Object.values(s.members).find((m: any) => m.roomId === s.roomId) as { id: string };
+      const command = "for bed in north south; do\n  water \"$bed\"\ndone";
+      s.approvals["ap-water"] = { id: "ap-water", roomId: s.roomId, memberId: member.id, turnId: null, kind: "command", title: command.replace(/\s+/g, " "), detail: "# Water both beds\n" + command, status: "pending", decision: null, decidedBy: null, createdAt: Date.now(), decidedAt: null, always: null };
+      useStore.setState({ approvals: { ...s.approvals } });
+    });
+    const card = page.locator('.approval[data-approval="ap-water"]').first();
+    await expect(card.locator(".a-what")).toHaveText("Water both beds");
+    expect(await card.locator("pre").textContent()).toBe('for bed in north south; do\n  water "$bed"\ndone');
+    expect((await card.textContent())!.split("for bed in").length).toBe(2);
+  } finally { await cleanup(); }
+});
+
 test("a table keeps its words whole and scrolls by itself", async ({ page, request, token }) => {
   onPhones();
   const cleanup = await chat(page, request, token, [
