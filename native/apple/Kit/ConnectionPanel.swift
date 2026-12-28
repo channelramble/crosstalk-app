@@ -4,6 +4,8 @@ import SwiftUI
 public struct ConnectionPanel: ViewModifier {
     @ObservedObject private var hub: Hub
     private let notes: Bool
+    /// It takes longer than usual: now there's something to do about it.
+    @State private var slow = false
 
     /// `notes`: the lines about the connection come with it, on top. False where the screens show them (ConnectionNotes).
     public init(_ hub: Hub, notes: Bool = true) { self.hub = hub; self.notes = notes }
@@ -35,22 +37,40 @@ public struct ConnectionPanel: ViewModifier {
                             } else {
                                 ProgressView("Connecting to \(hub.computerName)…")
                             }
-                            Button("Try again") { hub.reconnect() }.buttonStyle(.borderedProminent)
-                            ForEach(hub.otherComputers, id: \.self) { computer in
-                                Button("Open \(hub.computer(computer))") { hub.switchComputer(computer) }
+                            // Most of the time the chats are there in a moment, without a row of buttons in between.
+                            Group {
+                                Button("Try again") { hub.reconnect() }.buttonStyle(.borderedProminent)
+                                ForEach(hub.otherComputers, id: \.self) { computer in
+                                    Button("Open \(hub.computer(computer))") { hub.switchComputer(computer) }
+                                }
+                                Button("Pair again") { hub.repair(true) }
+                                Button("Forget this computer", role: .destructive) { hub.requestForget() }
                             }
-                            Button("Pair again") { hub.repair(true) }
-                            Button("Forget this computer", role: .destructive) { hub.requestForget() }
+                            .opacity(slow || hub.offline != nil ? 1 : 0)
+                            .disabled(!slow && hub.offline == nil)
+                            .accessibilityHidden(!slow && hub.offline == nil)
                         }
+                        .animation(.default, value: slow)
                         .frame(maxWidth: 420)
                         .padding(24)
                         .frame(maxWidth: .infinity)
                     }
                     .defaultScrollAnchor(.center, for: .alignment)
-                    .background(.background)
+                    .background(page)
                 }
             }
+            .task(id: covered) {
+                slow = false
+                guard covered else { return }
+                do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                slow = true
+            }
             .safeAreaInset(edge: .top, spacing: 0) { if notes { ConnectionNotes(hub) } }
+    }
+
+    private var page: AnyShapeStyle {
+        guard let look = hub.look, look.mode == "theme", let color = look.colors["page"].flatMap(Color.init(crosstalk:)) else { return AnyShapeStyle(.background) }
+        return AnyShapeStyle(color)
     }
 }
 

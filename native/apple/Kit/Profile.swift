@@ -19,7 +19,7 @@ import WebKit
     }
 
     func signOut() throws {
-        if production { Notifications.shared.update(nil) }
+        if production { Notifications.shared.update(nil); Look.last = nil }
         names.clear()
         let pages = windows.allObjects
         for hub in pages { hub.forgetSession() }

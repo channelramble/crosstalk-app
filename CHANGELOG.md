@@ -19,7 +19,7 @@
   lists and headings read well on a small screen and with large text. The page before shows under your finger as you
   swipe back in Settings. The note that it's reconnecting no longer covers the buttons.
 - **The iPhone app no longer closes by itself.** With notifications on it could close as soon as it opened, and again when
-  you tapped a notification.
+  you tapped a notification. It opens in your theme right away, without a flash of white and buttons while it connects.
 - **On a request,** you read why, then the command, once. The folder shows only when it isn't the chat's own. "Always
   allow …" sits next to Approve and Deny where there's room, and a waiting question says that it waits for your answer,
   not your approval.

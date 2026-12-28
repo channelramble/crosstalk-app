@@ -97,10 +97,13 @@ Run these development checks from the repository root.
 
 ```sh
 python3 -B native/apple/Scripts/e2e.py ios
+python3 -B native/apple/Scripts/opening.py
 python3 -B native/apple/Scripts/preview.py iphone --pictures pictures
 python3 -B native/apple/Scripts/preview.py ipad --pictures pictures
 python3 -B native/apple/Scripts/package.py ios dist
 ```
+
+`Scripts/opening.py` is the one that runs the app as it goes out, with notifications on: it's closed and opened again, and opened by a notification. Run it before an upload to TestFlight. The previews never ask for notifications, and iOS ends an app for some mistakes only then.
 
 The Apple test harness keeps simulator review profiles separate. Use `python3 -B native/apple/Scripts/audit.py iphone --pictures pictures` for the UI audit. Substitute `ipad` or `mac` for the other targets. The Mac test runner needs UI automation access. A window-only picture does not establish that the audit passed. Apple previews use a separate loopback port (18451) from the browser tests (8451). A manual run of the Native previews workflow also runs these audits on a hosted Apple silicon Mac, using the simulator runtime already there. The job keeps only its short report and the test windows. A captured window alone still counts as an incomplete audit.
 

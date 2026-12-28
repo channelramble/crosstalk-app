@@ -325,6 +325,7 @@ public final class Hub: NSObject, ObservableObject {
         }
         self.origin = origin
         cachedNames = profile.names.read(origin.string)
+        if look == nil, profile.production, switchedFrom == nil { look = Look.last }
         paired = true
         retry()
     }
@@ -834,6 +835,7 @@ public final class Hub: NSObject, ObservableObject {
         case .file(let action, let request): present(request, action: action)
         case .look(let value):
             look = value
+            if profile.production, switchedFrom == nil { Look.last = value }
             if value.mode == "web" { list = nil; chrome = nil }
         case .alert(let value):
             if let onAlert { onAlert(value) } else { reply(value.id, value: nil) }

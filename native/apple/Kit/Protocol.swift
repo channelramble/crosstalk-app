@@ -138,9 +138,18 @@ public struct ChatList: Decodable, Sendable {
     public let empty: String
 }
 
-public struct Look: Decodable, Sendable {
+public struct Look: Codable, Sendable {
     public let mode, scheme: String
     public let colors: [String: String]
+
+    /// The theme from last time: the app opens in it, and doesn't flash in the system's colours until the page is there.
+    static var last: Look? {
+        get { UserDefaults.standard.data(forKey: "look").flatMap { try? JSONDecoder().decode(Look.self, from: $0) } }
+        set {
+            if let newValue, newValue.mode == "theme" { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "look") }
+            else { UserDefaults.standard.removeObject(forKey: "look") }
+        }
+    }
 }
 
 public struct MenuRequest: Decodable, Sendable {
