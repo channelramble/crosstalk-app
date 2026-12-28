@@ -179,7 +179,7 @@ private struct Heading: View {
                 VStack(alignment: .leading, spacing: 0) {
                     title.font(.system(size: 15, weight: .semibold))
                     if let words = screen.subtitle, !words.isEmpty {
-                        Text(words).font(.system(size: 11.5)).foregroundStyle(paint["ink2"] ?? Color.primary.opacity(0.72))
+                        Text(words).font(.system(size: 12)).foregroundStyle((paint["ink"] ?? .primary).opacity(0.78))
                     }
                 }
                 .lineLimit(1)

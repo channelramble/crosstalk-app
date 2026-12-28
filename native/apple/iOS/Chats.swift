@@ -206,7 +206,7 @@ private struct AgentCards: View {
                     Text(agent.busy ?? agent.line).font(.caption)
                         .foregroundStyle(agent.busy == nil ? ink2 : paint.state("working"))
                 }
-                .lineLimit(1).minimumScaleFactor(0.85)
+                .lineLimit(typeSize >= .xLarge ? 2 : 1).minimumScaleFactor(0.85)
                 Spacer(minLength: 0)
             }
             if let note = agent.note { Text(note).font(.caption.weight(.medium)).foregroundStyle(paint.state("waiting")) }

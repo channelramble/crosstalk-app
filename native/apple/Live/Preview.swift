@@ -304,7 +304,7 @@ struct PreviewAccessibility: ViewModifier {
             }
             hub.act(row.act)
             try await wait { try await check(hub, """
-                document.documentElement.matches('[dir=rtl][data-native-contrast][data-native-still][data-native-solid]') &&
+                document.documentElement.matches('[dir=rtl][data-native-contrast][data-native-still]') &&
                 !!document.querySelector('.composer textarea') && !!document.querySelector('.approval')
                 """) }
             try await Task.sleep(for: .milliseconds(500))

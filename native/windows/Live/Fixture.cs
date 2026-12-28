@@ -868,7 +868,7 @@ internal sealed partial class Shell
             const approve = card.querySelector('.a-actions button.primary:enabled');
             // The card fades in. One that never gets there ends the wait.
             if (pending.length !== 1 || !card.innerText.includes('wants to run a command') ||
-                card.querySelector(':scope > .small')?.textContent.trim() !== 'make' ||
+                card.querySelector(':scope > pre')?.textContent.trim() !== 'make' ||
                 approve?.textContent.trim() !== 'Approve') return 0;
             window.fixtureApproved = true;
             return 3;
