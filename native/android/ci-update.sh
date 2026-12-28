@@ -32,13 +32,18 @@ phone shell am start -W -n "$app/.MainActivity" >/dev/null
 hand_over build/next/Crosstalk-98.0.0.apk 98.0.0 true
 became 98.0.0
 since=$SECONDS
-for _ in {1..10}; do
+for _ in {1..30}; do
     # Not through a pipe: grep would stop reading at the first match, and adb would call that an error.
     notes=$(phone shell dumpsys notification --noredact)
     if [[ $notes == *'Crosstalk 98.0.0 is in'* ]]; then back=yes; break; fi
     sleep 2
 done
-[[ ${back:-} == yes ]] || { echo 'Nothing leads back to the app.' >&2; exit 1; }
+[[ ${back:-} == yes ]] || {
+    echo 'Nothing leads back to the app.' >&2
+    phone shell run-as "$app" cat shared_prefs/app-update.xml >&2 || true
+    phone logcat -d -v brief -t 400 AndroidRuntime:E BroadcastQueue:I NotificationService:I '*:S' | tail -30 >&2
+    exit 1
+}
 echo 'The app put a newer version in its place when asked to, and says so.'
 
 # By itself: only once the app has been left.

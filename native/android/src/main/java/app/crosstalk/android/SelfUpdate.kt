@@ -235,8 +235,11 @@ internal class SelfUpdate private constructor(private val context: Context) {
                 if (shown) say(Step.READY) else say(Step.FAILED, "Android couldn’t open its installer. Try again.")
                 return@launch
             }
-            saved.edit().putBoolean("tapped", asked).apply()
-            runCatching { withContext(Dispatchers.IO) { commit(file) } }.onFailure { ended(PackageInstaller.STATUS_FAILURE) }
+            runCatching { withContext(Dispatchers.IO) {
+                // On the disk before Android ends this process: the new version looks there whether to lead back.
+                saved.edit().putBoolean("tapped", asked).commit()
+                commit(file)
+            } }.onFailure { ended(PackageInstaller.STATUS_FAILURE) }
         }
     }
 
