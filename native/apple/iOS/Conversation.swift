@@ -188,6 +188,7 @@ private struct Heading: View {
             .padding(.leading, 7).padding(.trailing, 14)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Capsule())
+            .accessibilityShowsLargeContentViewer { title }
             // Behind it, not around it: glass tints what's drawn in it, and the picture keeps its own colours.
             .background { Color.clear.modifier(GlassCapsule()) }
         } else { title.font(.headline).lineLimit(1) }

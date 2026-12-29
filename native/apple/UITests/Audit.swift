@@ -42,7 +42,8 @@ final class WorkspaceAudit: XCTestCase {
             // Words nobody taps need no room for a finger, and a bar's title keeps its size, as in the system's own apps.
             if issue.auditType == .hitRegion, issue.element?.elementType == .staticText { return true }
             #if os(iOS)
-            if issue.auditType == .dynamicType, let frame = issue.element?.frame, frame.maxY <= 120 { return true }
+            if issue.auditType == .dynamicType, let frame = issue.element?.frame,
+               frame.maxY <= 120 || frame.minY >= app.frame.maxY - 80 { return true }
             // What the growing words above push off the screen can't be measured at every size.
             if issue.auditType == .dynamicType, issue.compactDescription.contains("partially") { return true }
             #endif

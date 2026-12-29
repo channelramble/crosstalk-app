@@ -29,6 +29,7 @@ import { AskOthersButton } from "./AskSheet";
 import { BookmarkButton } from "./BookmarkButton";
 import { ChatTitle } from "./ChatTitle";
 import { LeaveLatestContext, TopButton, useTopOfMessage } from "./TopOfMessage";
+import { useDrawnFrom } from "./useDrawnFrom";
 import { useFindMessage } from "./useFindMessage";
 import { TwoStepDialog } from "./TwoStepDialog";
 import { GroupAvatar, groupState } from "./GroupAvatar";
@@ -150,6 +151,8 @@ export function ChatScreen({ room }: { room: Room }) {
   const inner = useRef<HTMLDivElement>(null);
   const messages = data?.messages ?? [];
   const latest = useLatest(messages);
+  // The newest ones are drawn with the chat, the rest right after (useDrawnFrom.ts): those before `drawnFrom` aren't yet.
+  const { start: drawnFrom, drawAll } = useDrawnFrom(messages, scroller, inner, stick);
   const resized = (el: HTMLDivElement) => {
     const size = sizeKey(el);
     if (size === lastSize.current) return false;
@@ -214,26 +217,18 @@ export function ChatScreen({ room }: { room: Room }) {
   // Opened by a search hit: back to that message (the chat stops following the newest one), flashed once.
   useFindMessage(room.id, scroller, () => {
     stick.current = false;
+    drawAll();
   });
   const lastText = messages.length ? messages[messages.length - 1].text.length : 0;
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && following(el)) toBottom(el);
-  }, [messages.length, lastText, approvals.length, room.id]);
+  }, [messages.length, lastText, approvals.length, room.id, drawnFrom]);
   useEffect(() => {
     stick.current = true;
   }, [room.id]);
-  const olderAnchor = useRef<{ height: number; top: number } | null>(null);
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (el && olderAnchor.current && !data?.loading) {
-      el.scrollTop = olderAnchor.current.top + el.scrollHeight - olderAnchor.current.height;
-      olderAnchor.current = null;
-    }
-  }, [data?.loading, messages.length]);
   const loadOlder = () => {
-    const el = scroller.current;
-    if (el) { stick.current = false; olderAnchor.current = { height: el.scrollHeight, top: el.scrollTop }; }
+    stick.current = false;
     void loadHistory(room.id, true);
   };
   useEffect(() => {
@@ -256,7 +251,7 @@ export function ChatScreen({ room }: { room: Room }) {
   // still; what arrives after it, while you follow the chat, settles in: a message by scale alone (its words readable
   // from its first frame, the scroll height and position untouched), a card or a line with a fade. Worked out while
   // drawing, like the marks below: `stick` is whether the chat followed until this message came.
-  const quietSince = useQuietSince(!data?.loaded || !!data?.loading || !connectionReady);
+  const quietSince = useQuietSince(!data?.loaded || !!data?.loading || !connectionReady || drawnFrom > 0);
   const arrivals = useRef<{ seen: Set<string> | null; at: Map<string, number> }>({ seen: null, at: new Map() });
   const drawnAt = performance.now();
   if (data?.loaded) {
@@ -473,9 +468,10 @@ export function ChatScreen({ room }: { room: Room }) {
           <LeaveLatestContext.Provider value={leaveLatest}>
           <EntranceScope since={quietSince}>
           <div className="inner" ref={inner}>
-            {data?.hasMore && (
-              <button className="btn small ghost" style={{ alignSelf: "center", margin: "4px 0 10px" }} disabled={data.loading} onClick={loadOlder}>
-                {data.loading ? "Loading…" : "Load earlier messages"}
+            {/* It stays until all there is is drawn, so that it goes in one go with the last of them coming in above. */}
+            {(data?.hasMore || drawnFrom > 0) && (
+              <button className="btn small ghost" style={{ alignSelf: "center", margin: "4px 0 10px" }} disabled={data?.loading || drawnFrom > 0} onClick={loadOlder}>
+                {data?.loading || drawnFrom > 0 ? "Loading…" : "Load earlier messages"}
               </button>
             )}
             {/* The status line above the message box says it couldn't load, and why, with Retry (and it tries again by
@@ -509,7 +505,7 @@ export function ChatScreen({ room }: { room: Room }) {
               </div>
             )}
             {messages.map((m, i) => (
-              hiddenParts.has(m.id) ? null : m.authorKind === "human" && m.via ? (
+              i < drawnFrom || hiddenParts.has(m.id) ? null : m.authorKind === "human" && m.via ? (
                 <RelayMessage key={m.id} message={m} handles={handles} arrive={arrived(m.id)} />
               ) : m.authorKind === "human" ? (
                 m.createdAt < copiedBefore ? (

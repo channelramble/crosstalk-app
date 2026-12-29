@@ -2,6 +2,7 @@ import type { ChatList, Group, Item } from "@crosstalk/shared/native";
 import { canNavigate } from "../navigation";
 import { setZoom, zoomStep, ZOOM_STEPS } from "../zoom";
 import type { Actions } from "./list";
+import { drawAllMessages } from "../drawInParts";
 
 export interface ChatCommand {
   id: string;
@@ -60,6 +61,8 @@ export function findInChat(term: string) {
   const root = document.querySelector(".main .messages");
   const selection = window.getSelection();
   if (!root || !selection || !term.trim()) return false;
+  // A chat that has just opened may still have its older messages to draw.
+  drawAllMessages();
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const ranges: Range[] = [];
   const needle = term.toLowerCase();

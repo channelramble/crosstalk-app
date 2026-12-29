@@ -113,8 +113,9 @@ test("a working reply's steps stay folded as they arrive; opened by hand they st
     for (const block of await blocks.all()) await expect(block).toHaveJSProperty("open", false);
     // The working one's line says the step it's on.
     await expect(live.locator(":scope > summary")).toContainText("npm test");
-    // A closed details still has a box in Chromium and WebKit (see scrollPlace.ts isDrawn): ask the browser instead.
-    const shown = (title: string) => page.locator(".act-row").filter({ hasText: title }).evaluate((el) => el.checkVisibility());
+    // A list's steps are drawn once it's opened. A closed details still has a box in Chromium and WebKit (see
+    // scrollPlace.ts isDrawn): ask the browser instead.
+    const shown = (title: string) => page.locator(".act-row").evaluateAll((rows, title) => rows.some((el) => el.textContent!.includes(title) && el.checkVisibility()), title);
     expect(await shown("npm run lint")).toBe(false);
     // More steps arrive: still folded, the line moving on to the newest.
     s.send({ t: "activity", activity: s.step("three", "live", { title: "npm run build", createdAt: Date.now(), updatedAt: Date.now() }) });

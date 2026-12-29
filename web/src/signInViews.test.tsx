@@ -176,10 +176,10 @@ test("in the chat, that note stands with the reply instead of folding away with 
   const alone = draw([note()]);
   expect(words(alone)).toContain("Claude Code's sign-in had gone stale in this chat: Crosstalk started it again and it carried on.");
   expect(alone).not.toContain("<details");
-  // With other steps: those fold as before, without it.
+  // With other steps: those fold as before (one line that counts them, until it's opened), without it.
   const both = draw([note(), command]);
   const details = both.slice(both.indexOf("<details"));
-  expect(details).toContain("npm test");
+  expect(details).toContain("1 command");
   expect(details).not.toContain("gone stale");
   expect(both.indexOf("gone stale")).toBeLessThan(both.indexOf("<details"));
 });

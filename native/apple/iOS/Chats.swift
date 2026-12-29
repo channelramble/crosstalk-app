@@ -164,7 +164,8 @@ private struct SectionHead: View {
         let needs = section.id == "needs"
         return HStack(spacing: 6) {
             if section.id == "pinned" { Image(systemName: "pin").font(.footnote.weight(.semibold)).accessibilityHidden(true) }
-            Text(section.title).fontWeight(.semibold)
+            // In the largest sizes it gets a little smaller rather than broken in the middle of a word.
+            Text(section.title).fontWeight(.semibold).lineLimit(1).minimumScaleFactor(0.6)
             Text(section.count ?? section.rows.count, format: .number).monospacedDigit()
                 .foregroundStyle(needs ? paint.state("waiting") : paint["ink3"] ?? .secondary)
         }

@@ -20,9 +20,11 @@ async function scenario(page: Page, request: APIRequestContext, token: string) {
   const read = () => ({ ...snapshot, members: snapshot.members.map((m: any) => (m.id === member.id && m.readSeq === undefined ? { ...m, readSeq: Math.max(0, ...history.messages.map((x: any) => x.seq)) } : m)) });
   await page.route("**/api/state", (r) => r.fulfill({ json: read() }));
   await page.route(`**/api/rooms/${room.id}/history**`, (r) => {
-    const before = Number(new URL(r.request().url()).searchParams.get("before")) || Infinity;
+    const asked = new URL(r.request().url()).searchParams;
+    const before = Number(asked.get("before")) || Infinity;
+    const limit = Number(asked.get("limit"));
     const candidates = history.messages.filter((m: any) => m.seq < before);
-    return r.fulfill({ json: { ...history, messages: candidates.slice(-80), hasMore: candidates.length > 80 } });
+    return r.fulfill({ json: { ...history, messages: candidates.slice(-limit), hasMore: candidates.length > limit } });
   });
   const open = async () => { await page.goto(`/#/room/${room.id}`); await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible(); };
   const send = (e: unknown) => live!.send(JSON.stringify(e));

@@ -143,7 +143,7 @@ export interface HubActions {
    * it, which a machine that has the message already only answers, so it never goes twice.
    */
   postMessage(roomId: string, body: { id: string; text: string; attachments?: string[] }): Promise<void>;
-  loadHistory(roomId: string, older?: boolean): Promise<void>;
+  loadHistory(roomId: string, older?: boolean, limit?: number): Promise<void>;
   /** A chat's asks (Ask others) from the hub, with the live events that came meanwhile kept. Loaded with its history. */
   loadAsks(roomId: string): Promise<void>;
   /** A step whole: its detail came shortened (Activity.detailLength), or lost its place while it streamed. */
@@ -200,6 +200,10 @@ export type LoginState = { flow: LoginFlow; ended?: false } | { flow: null; ende
 
 /** The sign-ins a dialog on screen is following (by accountKey): it says how they went, so no notice is needed. */
 export const watchedLogins = new Set<string>();
+
+/** Messages in a page of a chat's history, and how many of them a chat opens with. */
+const HISTORY_PAGE = 80;
+const OPENS_WITH = 12;
 
 const emptyRoom = (): RoomData => ({ messages: [], turns: {}, activities: {}, loaded: false, loading: false, error: null, hasMore: false, totals: null });
 
@@ -921,10 +925,15 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
         }
       },
 
-      async loadHistory(roomId, older = false) {
+      async loadHistory(roomId, older = false, limit = HISTORY_PAGE) {
         const cur = get().roomData[roomId] ?? emptyRoom();
         if (cur.loading) return;
         const generation = connectionGeneration;
+        // A chat opened for the first time gets its newest messages, and the rest of the usual page right after them
+        // (below): with all their steps, 80 messages can be megabytes, which took longer to fetch and read than to draw.
+        const opening = !older && !cur.messages.length;
+        const count = opening ? OPENS_WITH : limit;
+        let rest = false;
         const request: HistoryLoad = { gone: new Set(), goneTurns: new Set(), changed: [] };
         const { gone, goneTurns, changed } = request;
         const { tasks: knownTasks, approvals: knownApprovals } = get();
@@ -944,7 +953,7 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
             totals: RoomData["totals"];
             hasMore: boolean;
             tasks?: Record<string, BackgroundTask[]>;
-          }>("GET", `/api/rooms/${roomId}/history?limit=80&v=${PROTOCOL_VERSION}${before ? `&before=${before}` : ""}`);
+          }>("GET", `/api/rooms/${roomId}/history?limit=${count}&v=${PROTOCOL_VERSION}${before ? `&before=${before}` : ""}`);
           // Reload the range already read, so returning to the app preserves older pages. Fetching
           // authoritative pages also drops messages rewound while this device was asleep.
           const firstSeq = (cur.messages[0] as Message & { seq?: number })?.seq;
@@ -952,7 +961,7 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
             while (res.hasMore) {
               const earliest = (res.messages[0] as Message & { seq?: number })?.seq;
               if (!earliest || earliest <= firstSeq || !valid()) break;
-              const page = await call<typeof res>("GET", `/api/rooms/${roomId}/history?limit=80&v=${PROTOCOL_VERSION}&before=${earliest}`);
+              const page = await call<typeof res>("GET", `/api/rooms/${roomId}/history?limit=${HISTORY_PAGE}&v=${PROTOCOL_VERSION}&before=${earliest}`);
               if (!page.messages.length) { res.hasMore = false; break; }
               res.messages.unshift(...page.messages);
               res.turns.unshift(...page.turns);
@@ -1016,6 +1025,7 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
             };
           });
           if (!older) void get().loadAsks(roomId);
+          rest = opening && res.hasMore;
         } catch (e) {
           if (!valid()) return;
           const error = e instanceof Error ? e.message : String(e);
@@ -1023,6 +1033,8 @@ export function createHubStore(conn: Connection, hooks: HubHooks): StoreApi<HubS
         } finally {
           if (valid()) historyRequests.delete(roomId);
         }
+        // In the same breath: nobody sees the chat as done loading in between.
+        if (rest) await get().loadHistory(roomId, true, HISTORY_PAGE - OPENS_WITH);
       },
 
       async loadAsks(roomId) {

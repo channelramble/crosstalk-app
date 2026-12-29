@@ -307,6 +307,8 @@ test("Jump to latest shows when scrolled up, counts what came in since, and hide
     const jump = page.getByRole("button", { name: /^Jump to latest/ });
     await expect(page.getByText("Answer 30", { exact: true })).toBeVisible();
     await expect(jump).toHaveCount(0);
+    // (Its older messages come in right after the newest: chatOpening.spec.ts.)
+    await expect(page.getByText("Question 1", { exact: true })).toBeAttached();
     // Scrolled up: the button, with nothing new yet.
     await scroller.evaluate((el) => (el.scrollTop = 0));
     await expect(jump).toHaveAccessibleName("Jump to latest");
@@ -372,6 +374,8 @@ test("a long streaming reply redraws a few times a second, leaves other replies 
     s.send({ t: "message", message: s.message("agent", "", { id: "long", status: "streaming" }) });
     const live = page.locator(".msg.agent.streaming");
     await expect(live).toHaveCount(1);
+    // (Its older messages come in right after the newest: chatOpening.spec.ts.)
+    await expect(page.getByText("Question 1", { exact: true })).toBeAttached();
     await page.evaluate(() => {
       const w = window as unknown as { commits: number; shownAt?: number; earlierChanges: number; earlier: Element };
       w.commits = 0;

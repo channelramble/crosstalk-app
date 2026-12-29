@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.18.1
+
+- **Going to another chat is instant.** A long chat took up to half a second to show, on every switch, because all of its
+  messages and every step in them were drawn first. Now the newest messages are there at once and the older ones follow
+  above them, without anything on screen moving. A reply's steps are drawn when you open them, and a list of a thousand
+  opens as quickly as one of ten.
+
 ## 0.18.0
 
 - **The apps update themselves.** On Mac, Windows, Linux and Android the app gets a newer version of itself, checks that it's

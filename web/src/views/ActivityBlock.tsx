@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { CheckCircle2, ChevronRight, CircleAlert, FilePen, Lightbulb, ListChecks, Loader2, Terminal, Wrench, Info } from "lucide-react";
 import type { Activity, ActivityKind } from "@crosstalk/shared";
 import { useStore } from "../store";
-import { EntranceScope, useEntrance } from "../motion";
+import { EntranceScope, useEntrance, useQuietSince } from "../motion";
+import { useDrawnCount } from "../drawInParts";
 
 const ICON: Record<ActivityKind, React.ComponentType<{ size?: number }>> = {
   command: Terminal,
@@ -44,9 +45,13 @@ export function ActivityBlock({ activities, live, statusUnknown = false, thinkin
   // it's on screen; opened by hand, its steps fade in as it opens; its chevron turns. Its words never move.
   const fresh = useEntrance() ? " m-fresh" : "";
   const [tapped, setTapped] = useState(false);
+  // Its steps are drawn once it's opened, and stay from then on (one opened in it stays open). A folded list is its line
+  // alone: a long chat holds thousands of steps, which made up nearly all of the page and most of the wait when it opened.
+  const [drawn, setDrawn] = useState(startOpen);
   return (
-    <details className={`activity${fresh}${tapped ? " m-tapped" : ""}`} open={startOpen ? true : undefined}>
-      <summary onClick={() => setTapped(true)}>
+    <details className={`activity${fresh}${tapped ? " m-tapped" : ""}`} open={startOpen ? true : undefined} onToggle={(e) => e.currentTarget.open && setDrawn(true)}>
+      {/* On the tap itself, before it opens: it never shows empty for a frame (the toggle event comes a moment after). */}
+      <summary onClick={() => (setTapped(true), setDrawn(true))}>
         {live && running.length ? <Loader2 size={13} className="spin" /> : errors ? <CircleAlert size={13} color="var(--red)" /> : unconfirmed ? <Info size={13} /> : <CheckCircle2 size={13} color="var(--green)" />}
         <span className="activity-said">
           {live && current ? current.title : summary(activities)}
@@ -55,12 +60,23 @@ export function ActivityBlock({ activities, live, statusUnknown = false, thinkin
         {errors > 0 && <span className="activity-failed">{errors} failed</span>}
         <ChevronRight size={13} className="activity-chevron" />
       </summary>
-      <EntranceScope>
-        {activities.map((a) => (
-          <ActivityRow key={a.id} a={a} live={live && (a.kind !== "thinking" || thinking)} statusUnknown={statusUnknown} />
-        ))}
-      </EntranceScope>
+      {drawn && <Steps activities={activities} live={live} statusUnknown={statusUnknown} thinking={thinking} />}
     </details>
+  );
+}
+
+/** More than a screenful: a list of a thousand shows as quickly as one of ten, and the rest of it comes in below. */
+const FIRST_STEPS = 60;
+
+function Steps({ activities, live, statusUnknown, thinking }: { activities: Activity[]; live: boolean; statusUnknown: boolean; thinking: boolean }) {
+  const count = useDrawnCount(activities.length, FIRST_STEPS);
+  const quietSince = useQuietSince(count < Infinity);
+  return (
+    <EntranceScope since={quietSince}>
+      {activities.slice(0, count).map((a) => (
+        <ActivityRow key={a.id} a={a} live={live && (a.kind !== "thinking" || thinking)} statusUnknown={statusUnknown} />
+      ))}
+    </EntranceScope>
   );
 }
 
